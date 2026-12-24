@@ -13,7 +13,7 @@ import {
   type BoundingBox,
   type Point2D
 } from "@cad-web/cad-geometry";
-import { expandBlockReference } from "./blocks";
+import { expandBlockReference, type BlockAnnotationContext } from "./blocks";
 import type { BlockDefinition, BlockReferenceEntity, CadDocument, CadEntity, DimensionEntity, DimensionStyle } from "./index";
 
 /**
@@ -25,7 +25,7 @@ export function documentBoundingBox(document: CadDocument): BoundingBox | null {
   let bounds: BoundingBox | null = null;
 
   for (const entity of document.entities) {
-    const entityBounds = entityBoundingBox(entity, document.blocks);
+    const entityBounds = entityBoundingBox(entity, document.blocks, document);
 
     if (bounds === null) {
       bounds = entityBounds;
@@ -46,15 +46,15 @@ export function documentBoundingBox(document: CadDocument): BoundingBox | null {
 // O cache associa cada entidade imutável ao seu envoltório. Como as entidades nunca são mutadas,
 // mover/editar produz um novo objeto e a entrada anterior é naturalmente descartada pelo coletor.
 const boundingBoxCache = new WeakMap<CadEntity, BoundingBox>();
-// Referências de bloco dependem da definição: o cache guarda também a definição usada.
-const blockBoundingBoxCache = new WeakMap<BlockReferenceEntity, Readonly<{ definition: BlockDefinition | undefined; box: BoundingBox }>>();
+// Referências de bloco dependem das definições e dos estilos de cota: a chave é a própria geometria expandida.
+const blockBoundingBoxCache = new WeakMap<ReadonlyArray<CadEntity>, BoundingBox>();
 
 // A função devolve o envoltório da entidade, calculando-o uma única vez por objeto e reaproveitando o cache.
 // O envoltório retornado é compartilhado (imutável por convenção): os chamadores apenas leem, nunca alteram.
 // Referências de bloco precisam das definições (blocks) para o envoltório da geometria expandida.
-export function entityBoundingBox(entity: CadEntity, blocks?: ReadonlyArray<BlockDefinition>): BoundingBox {
+export function entityBoundingBox(entity: CadEntity, blocks?: ReadonlyArray<BlockDefinition>, context?: BlockAnnotationContext): BoundingBox {
   if (entity.type === "block") {
-    return blockReferenceBoundingBox(entity, blocks);
+    return blockReferenceBoundingBox(entity, blocks, context);
   }
 
   const cached = boundingBoxCache.get(entity);
@@ -67,17 +67,21 @@ export function entityBoundingBox(entity: CadEntity, blocks?: ReadonlyArray<Bloc
   return box;
 }
 
-function blockReferenceBoundingBox(reference: BlockReferenceEntity, blocks: ReadonlyArray<BlockDefinition> | undefined): BoundingBox {
-  const definition = blocks?.find((block) => block.name === reference.blockName);
-  const cached = blockBoundingBoxCache.get(reference);
+function blockReferenceBoundingBox(
+  reference: BlockReferenceEntity,
+  blocks: ReadonlyArray<BlockDefinition> | undefined,
+  context: BlockAnnotationContext | undefined
+): BoundingBox {
+  const children = expandBlockReference(blocks, reference, context);
+  const cached = blockBoundingBoxCache.get(children);
 
-  if (cached !== undefined && cached.definition === definition) {
-    return cached.box;
+  if (cached !== undefined) {
+    return cached;
   }
 
   let box: BoundingBox | null = null;
 
-  for (const entity of expandBlockReference(blocks, reference)) {
+  for (const entity of children) {
     const entityBounds = entityBoundingBox(entity, blocks);
     box = box === null
       ? entityBounds
@@ -91,7 +95,7 @@ function blockReferenceBoundingBox(reference: BlockReferenceEntity, blocks: Read
 
   // Definição ausente ou vazia: caixa mínima no ponto de inserção, para a referência continuar selecionável.
   const resolved = box ?? { minX: reference.position.x - 1, minY: reference.position.y - 1, maxX: reference.position.x + 1, maxY: reference.position.y + 1 };
-  blockBoundingBoxCache.set(reference, { definition, box: resolved });
+  blockBoundingBoxCache.set(children, resolved);
   return resolved;
 }
 
@@ -282,10 +286,10 @@ export class SpatialIndex {
   private built = true;
 
   // As definições servem ao envoltório das referências de bloco no momento da inserção.
-  constructor(private readonly blocks?: ReadonlyArray<BlockDefinition>) {}
+  constructor(private readonly blocks?: ReadonlyArray<BlockDefinition>, private readonly context?: BlockAnnotationContext) {}
 
   public insert(entity: CadEntity, blocks?: ReadonlyArray<BlockDefinition>): void {
-    const bbox = entityBoundingBox(entity, blocks ?? this.blocks);
+    const bbox = entityBoundingBox(entity, blocks ?? this.blocks, this.context);
 
     // Envoltórios inválidos (NaN/infinito) nunca intersectam uma janela e ficam fora da árvore.
     if (!Number.isFinite(bbox.minX + bbox.minY + bbox.maxX + bbox.maxY)) {
@@ -520,22 +524,28 @@ export function getEntityById(document: Pick<CadDocument, "entities">, id: strin
 
 // O cache global associa cada array imutavel de entidades ao indice espacial.
 // O WeakMap permite descarte pelo coletor quando o documento deixa de existir.
-// As definições de bloco entram na validade do cache: editar uma definição invalida o índice.
-const spatialIndexCache = new WeakMap<ReadonlyArray<CadEntity>, Readonly<{ blocks: ReadonlyArray<BlockDefinition> | undefined; index: SpatialIndex }>>();
+// As definições de bloco e os estilos de cota entram na validade do cache: editá-los invalida o índice.
+const spatialIndexCache = new WeakMap<ReadonlyArray<CadEntity>, Readonly<{ document: CadDocument; index: SpatialIndex }>>();
 
 export function getDocumentSpatialIndex(document: CadDocument): SpatialIndex {
   const cached = spatialIndexCache.get(document.entities);
 
-  if (cached !== undefined && cached.blocks === document.blocks) {
+  if (
+    cached !== undefined
+    && cached.document.blocks === document.blocks
+    && cached.document.dimensionStyles === document.dimensionStyles
+    && cached.document.units === document.units
+    && cached.document.displayUnit === document.displayUnit
+  ) {
     return cached.index;
   }
 
-  const index = new SpatialIndex(document.blocks);
+  const index = new SpatialIndex(document.blocks, document);
 
   for (const entity of document.entities) {
     index.insert(entity, document.blocks);
   }
 
-  spatialIndexCache.set(document.entities, { blocks: document.blocks, index });
+  spatialIndexCache.set(document.entities, { document, index });
   return index;
 }

@@ -60,6 +60,8 @@ export type PolylineEntity = BaseEntity & Readonly<{
   // O campo points contem todos os vertices da polyline em ordem; closed determina se fecha do ultimo ao primeiro.
   points: ReadonlyArray<Point2D>;
   closed: boolean;
+  // Polígono preenchido (setas e pontos de cota que passam por dentro de um bloco).
+  filled?: boolean;
 }>;
 
 export type SplineEntity = BaseEntity & Readonly<{

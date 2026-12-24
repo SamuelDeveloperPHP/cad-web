@@ -9,7 +9,7 @@ function countReferences(document: CadDocument, name: string): number {
 }
 
 /**
- * Lista as definições de bloco do desenho: insere (ferramenta Insert já no bloco escolhido) e remove as
+ * Lista as definições de bloco do desenho: edita no editor de blocos, insere (ferramenta Insert já no bloco escolhido) e remove as
  * definições sem uso. A criação é feita com a ferramenta Block a partir da seleção.
  */
 export function CadBlockPanel({ cad }: { cad: CadStore }) {
@@ -27,8 +27,12 @@ export function CadBlockPanel({ cad }: { cad: CadStore }) {
       </div>
       {blocks.length === 0 && <div style={{ padding: "12px 0", opacity: 0.6, fontSize: 12 }}>No blocks in this drawing.</div>}
       {blocks.map((block) => {
-        const uses = countReferences(cad.document, block.name);
-        const used = blockIsReferenced(cad.document, block.name);
+        // No editor de blocos, o desenho principal fica nos níveis de baixo e também conta.
+        const outerUses = cad.blockEdit?.outerEntities.filter((entity) => entity.type === "block" && entity.blockName === block.name).length ?? 0;
+        const uses = countReferences(cad.document, block.name) + outerUses;
+        const open = cad.blockEdit?.names.includes(block.name) === true;
+        const used = open || outerUses > 0 || blockIsReferenced(cad.document, block.name);
+        const cyclic = cad.blockEdit?.forbiddenBlockNames.has(block.name) === true;
 
         return (
           <div
@@ -40,7 +44,22 @@ export function CadBlockPanel({ cad }: { cad: CadStore }) {
               <div style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={block.name}>{block.name}</div>
               <div style={{ fontSize: 11, opacity: 0.65 }}>{block.entities.length} objects · {uses} insert{uses === 1 ? "" : "s"}</div>
             </div>
-            <button type="button" className="cad-ribbon-btn cad-ribbon-btn-secondary" onClick={() => cad.startBlockInsert(block.name)} title={`Insert ${block.name}`}>
+            <button
+              type="button"
+              className="cad-ribbon-btn cad-ribbon-btn-secondary"
+              disabled={cad.blockEdit !== null}
+              onClick={() => cad.openBlockEditor(block.name)}
+              title={cad.blockEdit !== null ? "Inside the editor, double-click a nested block to open it" : `Edit ${block.name}`}
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              className="cad-ribbon-btn cad-ribbon-btn-secondary"
+              disabled={cyclic}
+              onClick={() => cad.startBlockInsert(block.name)}
+              title={cyclic ? "A block cannot be inserted inside itself" : `Insert ${block.name}`}
+            >
               Insert
             </button>
             <button

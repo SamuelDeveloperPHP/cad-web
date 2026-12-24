@@ -12,6 +12,7 @@ import {
   SplineTool,
   InsertTool,
   BlockTool,
+  BlockBasePointTool,
   MoveTool,
   MirrorTool,
   RotateTool,
@@ -49,6 +50,7 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new SplineTool());
   registry.register(new InsertTool());
   registry.register(new BlockTool());
+  registry.register(new BlockBasePointTool());
   registry.register(new MoveTool());
   registry.register(new MirrorTool());
   registry.register(new RotateTool());

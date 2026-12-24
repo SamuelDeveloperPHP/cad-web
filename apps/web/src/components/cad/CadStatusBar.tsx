@@ -49,6 +49,7 @@ const toolLabels: Record<ActiveCadTool, string> = {
   text: "Text",
   spline: "Spline",
   block: "Block",
+  blockBase: "Base Point",
   insert: "Insert",
   move: "Move",
   mirror: "Mirror",

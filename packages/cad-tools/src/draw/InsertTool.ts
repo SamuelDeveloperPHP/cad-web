@@ -47,7 +47,7 @@ export class InsertTool implements CadTool {
     this.blockName = null;
     this.stage = "choose_block";
     context.clearPreview();
-    const blocks = context.document.blocks ?? [];
+    const blocks = insertableBlocks(context);
 
     if (blocks.length === 0) {
       context.showMessage("[Insert] No blocks in this drawing. Create one with BLOCK or import a DXF with blocks.");
@@ -107,14 +107,14 @@ export class InsertTool implements CadTool {
 
     if (this.stage === "choose_block") {
       if (text.length === 0) {
-        context.showMessage(`[Insert] Enter the block name: ${describeBlocks(context.document.blocks ?? [])}`);
+        context.showMessage(`[Insert] Enter the block name: ${describeBlocks(insertableBlocks(context))}`);
         return TOOL_RESULT_NONE;
       }
 
-      const block = (context.document.blocks ?? []).find((candidate) => candidate.name.toLowerCase() === text.toLowerCase());
+      const block = insertableBlocks(context).find((candidate) => candidate.name.toLowerCase() === text.toLowerCase());
 
       if (block === undefined) {
-        const message = `[Insert] Block "${text}" not found. ${describeBlocks(context.document.blocks ?? [])}`;
+        const message = `[Insert] Block "${text}" not found. ${describeBlocks(insertableBlocks(context))}`;
         context.showMessage(message);
         return { type: "error", message };
       }
@@ -210,6 +210,13 @@ export class InsertTool implements CadTool {
     context.showMessage(`[Insert] "${this.blockName}" inserted. Click for another, or press Esc to finish.`);
     return { type: "command", command };
   }
+}
+
+// No editor de blocos ficam de fora o bloco em edição e os que o contêm, para não criar um ciclo.
+function insertableBlocks(context: ToolContext): ReadonlyArray<BlockDefinition> {
+  const forbidden = context.blockEdit?.forbiddenBlockNames;
+  const blocks = context.document.blocks ?? [];
+  return forbidden === undefined ? blocks : blocks.filter((block) => !forbidden.has(block.name));
 }
 
 function describeBlocks(blocks: ReadonlyArray<BlockDefinition>): string {

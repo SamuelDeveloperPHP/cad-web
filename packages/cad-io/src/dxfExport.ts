@@ -249,7 +249,7 @@ function writeEntities(
         writeDimension(writer, prepared, layerNameById);
       }
     } else {
-      writeEntity(writer, entity, layerNameById, blocks);
+      writeEntity(writer, entity, layerNameById, document);
     }
   }
 
@@ -269,7 +269,7 @@ function startEntity(writer: DxfWriter, type: string, entity: CadEntity, layerNa
   }
 }
 
-function writeEntity(writer: DxfWriter, entity: CadEntity, layerNameById: Map<string, string>, blocks: ReadonlyArray<BlockDefinition>): void {
+function writeEntity(writer: DxfWriter, entity: CadEntity, layerNameById: Map<string, string>, document: CadDocument): void {
   switch (entity.type) {
     case "line":
       startEntity(writer, "LINE", entity, layerNameById);
@@ -304,7 +304,15 @@ function writeEntity(writer: DxfWriter, entity: CadEntity, layerNameById: Map<st
       break;
     }
     case "polyline":
-      writePolyline(writer, entity, layerNameById, entity.points, (entity as PolylineEntity).closed);
+      if (entity.filled === true) {
+        // Polígono preenchido convexo (seta ou ponto de cota de um bloco): leque de SOLIDs.
+        const [first, ...rest] = entity.points;
+        for (let index = 0; first !== undefined && index + 1 < rest.length; index += 1) {
+          writeSolid(writer, entity, layerNameById, first, rest[index]!, rest[index + 1]!);
+        }
+      } else {
+        writePolyline(writer, entity, layerNameById, entity.points, (entity as PolylineEntity).closed);
+      }
       break;
     case "ellipse":
       writePolyline(writer, entity, layerNameById, sampleEllipse(entity), isClosedEllipse(entity));
@@ -317,9 +325,9 @@ function writeEntity(writer: DxfWriter, entity: CadEntity, layerNameById: Map<st
       break;
     case "block": {
       // Referencia de bloco: exporta a geometria expandida (um nivel pode conter blocos aninhados).
-      // A expansao do kernel ignora cotas dentro de blocos, como na tela.
-      for (const part of expandBlockReference(blocks, entity)) {
-        writeEntity(writer, part, layerNameById, blocks);
+      // Cotas dentro do bloco ja chegam como o desenho delas (linhas, setas e texto), como na tela.
+      for (const part of expandBlockReference(document.blocks, entity, document)) {
+        writeEntity(writer, part, layerNameById, document);
       }
       break;
     }
@@ -391,7 +399,7 @@ function writeTextStyleTable(writer: DxfWriter, document: CadDocument, dimension
   const styles = new Map<string, string>();
   const add = (entity: CadEntity): void => {
     if (entity.type === "block") {
-      expandBlockReference(document.blocks ?? [], entity).forEach(add);
+      expandBlockReference(document.blocks, entity, document).forEach(add);
     } else if (entity.type === "text") {
       const style = textStyleFor(entity.fontFamily);
       styles.set(style.name, style.font);
@@ -856,12 +864,16 @@ function writeTerminator(
     return;
   }
 
-  // SOLID triangular: o quarto canto repete o terceiro.
+  writeSolid(writer, entity, layerNameById, tip, left, right);
+}
+
+// SOLID triangular: o quarto canto repete o terceiro.
+function writeSolid(writer: DxfWriter, entity: CadEntity, layerNameById: Map<string, string>, a: Point2D, b: Point2D, c: Point2D): void {
   startEntity(writer, "SOLID", entity, layerNameById);
-  writePoint(writer, 10, tip);
-  writePoint(writer, 11, left);
-  writePoint(writer, 12, right);
-  writePoint(writer, 13, right);
+  writePoint(writer, 10, a);
+  writePoint(writer, 11, b);
+  writePoint(writer, 12, c);
+  writePoint(writer, 13, c);
 }
 
 // Ponto cheio como o "donut" do AutoCAD: polyline de dois arcos de 180 graus com largura igual ao raio.

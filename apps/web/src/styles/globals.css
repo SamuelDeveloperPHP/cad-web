@@ -1239,3 +1239,41 @@ button {
   user-select: none;
   margin-left: 1px;
 }
+
+/* Barra do editor de blocos, no topo da área de desenho. */
+.cad-block-editor-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 6px 10px;
+  border: 1px solid var(--cad-accent);
+  border-radius: 8px;
+  background: var(--cad-panel-raised);
+  color: var(--cad-text);
+  font-size: 12px;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.cad-block-editor-bar button {
+  padding: 4px 10px;
+  border: 1px solid var(--cad-border);
+  border-radius: 6px;
+  background: var(--cad-surface);
+  color: var(--cad-text-strong);
+  cursor: pointer;
+}
+
+.cad-block-editor-bar button.primary {
+  border-color: var(--cad-accent);
+  background: var(--cad-accent);
+  color: #ffffff;
+}

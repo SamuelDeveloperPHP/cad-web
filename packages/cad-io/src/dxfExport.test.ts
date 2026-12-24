@@ -1,6 +1,6 @@
 import { expandBlockReference, type ArcEntity, type CadDocument, type CadEntity, type DimensionEntity, type Point2D } from "@cad-web/cad-core";
 import { describe, expect, it } from "vitest";
-import { decodeDxfBytes, encodeDxfBytes, parseDxfDocument, serializeCadDocumentToDxf } from "./index";
+import { decodeDxfBytes, encodeDxfBytes, parseDxfDocument, serializeCadDocumentToDxf, serializeCadDocumentToSvg } from "./index";
 
 const EMPTY_DXF = "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
 
@@ -278,5 +278,27 @@ describe("serializeCadDocumentToDxf (texto, camadas e cores)", () => {
 
     expect(byName.get("Eletrica")?.visible).toBe(false);
     expect(byName.get("Eletrica_2")?.locked).toBe(true);
+  });
+});
+
+describe("serializeCadDocumentToDxf (cotas dentro de blocos)", () => {
+  const doc = (): CadDocument => ({
+    ...baseDocument([{ id: "b", layerId: "0", type: "block", blockName: "CHAPA", position: { x: 0, y: 0 }, scaleX: 2, scaleY: 2 }]),
+    blocks: [{ name: "CHAPA", basePoint: { x: 0, y: 0 }, entities: [dimension("linear", linear.type === "dimension" ? linear.definition : ({} as never), { styleOverride: { arrowType: "arrow" } })] }]
+  });
+
+  it("exporta o desenho da cota com as setas preenchidas e o valor da definicao", () => {
+    const dxf = serializeCadDocumentToDxf(doc());
+
+    expect(records(dxf, "SOLID")).toHaveLength(2);
+    expect(records(dxf, "TEXT").map((r) => [r.get(1), r.get(7)])).toEqual([[expect.stringContaining("mm"), "CADWEB_ARIAL"]]);
+    expect(records(dxf, "STYLE").map((r) => r.get(2))).toEqual(["CADWEB_ARIAL"]);
+  });
+
+  it("preenche as setas tambem no SVG", () => {
+    // No SVG cada camada vira um grupo: a entidade precisa estar numa camada do desenho.
+    const drawing = doc();
+    const svg = serializeCadDocumentToSvg({ ...drawing, entities: drawing.entities.map((entity) => ({ ...entity, layerId: drawing.layers[0]!.id })) });
+    expect(svg.match(/<polygon [^>]*fill="currentColor"/g)).toHaveLength(2);
   });
 });

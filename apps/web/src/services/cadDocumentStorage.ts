@@ -305,3 +305,59 @@ export function createDocumentPersister(delayMs = 500): DocumentPersister {
     }
   };
 }
+
+// Rascunho do editor de blocos: um documento de trabalho por nível aberto (blocos aninhados).
+// dirty indica alterações do nível ainda não salvas no bloco.
+export type BlockEditDraftLevel = Readonly<{ name: string; document: CadDocument; dirty: boolean }>;
+
+const IDB_BLOCK_DRAFT_KEY = "block-edit-draft";
+
+// Gravações e remoções do rascunho são feitas em fila, para uma gravação atrasada não ressuscitar um rascunho apagado.
+let blockDraftQueue: Promise<void> = Promise.resolve();
+
+function enqueueBlockDraft(operation: () => Promise<void>): Promise<void> {
+  blockDraftQueue = blockDraftQueue.then(operation).catch(() => {
+    // O rascunho é melhor esforço; uma falha não interrompe a edição.
+  });
+  return blockDraftQueue;
+}
+
+export function persistBlockEditDraft(levels: ReadonlyArray<BlockEditDraftLevel>): Promise<void> {
+  return enqueueBlockDraft(async () => {
+    if (!isIndexedDbAvailable()) {
+      return;
+    }
+
+    const serialized: Array<{ name: string; document: string; dirty: boolean }> = [];
+
+    for (const level of levels) {
+      serialized.push({ name: level.name, document: await serializeDocumentCooperatively(level.document), dirty: level.dirty });
+    }
+
+    await idbPut(IDB_BLOCK_DRAFT_KEY, JSON.stringify(serialized));
+  });
+}
+
+export async function loadBlockEditDraft(): Promise<ReadonlyArray<BlockEditDraftLevel>> {
+  if (!isIndexedDbAvailable()) {
+    return [];
+  }
+
+  try {
+    const raw = await idbGet(IDB_BLOCK_DRAFT_KEY);
+    const stored = raw === null ? [] : (JSON.parse(raw) as ReadonlyArray<{ name: string; document: string; dirty: boolean }>);
+
+    return stored.map((level) => ({ name: level.name, document: parseCadDocument(level.document), dirty: level.dirty }));
+  } catch {
+    // Um rascunho ilegível é descartado; o desenho salvo continua intacto.
+    return [];
+  }
+}
+
+export function clearBlockEditDraft(): Promise<void> {
+  return enqueueBlockDraft(async () => {
+    if (isIndexedDbAvailable()) {
+      await idbDelete(IDB_BLOCK_DRAFT_KEY);
+    }
+  });
+}

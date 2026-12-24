@@ -25,6 +25,7 @@ const toolPrompts: Record<ActiveCadTool, string> = {
   text: "[Text] Specify insertion point",
   spline: "[Spline] Specify first point",
   block: "[Block] Select objects, then run BLOCK",
+  blockBase: "[Base] Specify the new base point",
   insert: "[Insert] Enter the block name",
   move: "[Move] Select objects or specify base point",
   mirror: "[Mirror] Select objects, then specify mirror axis",
