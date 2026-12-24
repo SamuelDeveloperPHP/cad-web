@@ -1,14 +1,31 @@
 import {
   expandBlockReference,
+  resolveDimensionStyle,
+  type AlignedDimensionDef,
+  type AngularDimensionDef,
   type BlockDefinition,
   type CadDocument,
   type CadEntity,
+  type DimensionEntity,
+  type DimensionStyle,
   type EllipseEntity,
+  type LinearDimensionDef,
+  type RadiusDimensionDef,
   type PolylineEntity,
   type SplineEntity,
   type TextEntity
 } from "@cad-web/cad-core";
-import type { Point2D } from "@cad-web/cad-geometry";
+import {
+  buildAlignedDimensionGeometry,
+  buildAngularDimensionGeometry,
+  buildDiameterDimensionGeometry,
+  buildLinearDimensionGeometry,
+  buildRadiusDimensionGeometry,
+  clipSegmentOutsideBox,
+  convertUnit,
+  estimateTextLineWidth,
+  type Point2D
+} from "@cad-web/cad-geometry";
 import { aciToHex } from "./dxfColors";
 
 // Exportacao para DXF ASCII R12 (AC1009), o formato mais compativel entre CADs.
@@ -19,13 +36,18 @@ import { aciToHex } from "./dxfColors";
 //   O inverso (que faz ida e volta exata) e, em graus: clockwise ? (50=-end, 51=-start)
 //   : (50=-start, 51=-end). O DXF sempre percorre o arco no sentido anti-horario de 50 a 51.
 // - Curvas sem primitiva nativa no R12 (elipse, spline) sao achatadas em POLYLINE (geometria exata
-//   dentro da tesselacao). Referencias de bloco sao expandidas na geometria. Cotas ainda nao sao
-//   exportadas.
+//   dentro da tesselacao). Referencias de bloco sao expandidas na geometria.
+// - Cotas viram DIMENSION nativa (editavel no CAD de destino) com um bloco anonimo *Dn que guarda o
+//   desenho exato (linhas, terminadores e texto) calculado pelo mesmo kernel usado na tela. Os estilos
+//   de cota usados vao na tabela DIMSTYLE, para uma atualizacao da cota manter a aparencia.
 
 type SegmentCount = number;
 
 const ELLIPSE_SEGMENTS: SegmentCount = 72;
 const BEZIER_SEGMENTS: SegmentCount = 24;
+// No DXF a altura do texto e a das maiusculas (cerca de 0,7 do corpo da fonte): o texto ocupa mais largura
+// no CAD de destino do que a mesma altura usada como tamanho de fonte na tela.
+const DXF_CAP_HEIGHT_RATIO = 0.7;
 
 // Formata um real sem notacao cientifica, removendo zeros a direita.
 function fmt(value: number): string {
@@ -128,25 +150,41 @@ export function serializeCadDocumentToDxf(document: CadDocument): string {
     layerNameById.set(layer.id, sanitizeLayerName(layer.name));
   }
 
-  writeHeader(writer);
-  writeTables(writer, document, layerNameById);
-  writeEntities(writer, document, layerNameById);
+  const dimensions = prepareDimensions(document);
+
+  writeHeader(writer, dimensions);
+  writeTables(writer, document, layerNameById, dimensions);
+  writeBlocks(writer, dimensions, layerNameById);
+  writeEntities(writer, document, dimensions, layerNameById);
 
   writer.tag(0, "EOF");
   return writer.toString();
 }
 
-function writeHeader(writer: DxfWriter): void {
+function writeHeader(writer: DxfWriter, dimensions: DimensionExport): void {
   writer.tag(0, "SECTION");
   writer.tag(2, "HEADER");
   writer.tag(9, "$ACADVER");
   writer.tag(1, "AC1009");
   writer.tag(9, "$INSUNITS");
   writer.tag(70, 4); // 4 = milimetros (unidade base do documento)
+  const firstStyle = dimensions.styles.values().next().value;
+  if (firstStyle !== undefined) {
+    // O R12 tira do cabecalho as casas decimais das cotas regeneradas.
+    writer.tag(9, "$LUPREC");
+    writer.tag(70, firstStyle.precision);
+    writer.tag(9, "$AUPREC");
+    writer.tag(70, firstStyle.precision);
+  }
   writer.tag(0, "ENDSEC");
 }
 
-function writeTables(writer: DxfWriter, document: CadDocument, layerNameById: Map<string, string>): void {
+function writeTables(
+  writer: DxfWriter,
+  document: CadDocument,
+  layerNameById: Map<string, string>,
+  dimensions: DimensionExport
+): void {
   writer.tag(0, "SECTION");
   writer.tag(2, "TABLES");
   writer.tag(0, "TABLE");
@@ -172,16 +210,32 @@ function writeTables(writer: DxfWriter, document: CadDocument, layerNameById: Ma
   }
 
   writer.tag(0, "ENDTAB");
+  writeDimensionStyleTable(writer, dimensions);
   writer.tag(0, "ENDSEC");
 }
 
-function writeEntities(writer: DxfWriter, document: CadDocument, layerNameById: Map<string, string>): void {
+function writeEntities(
+  writer: DxfWriter,
+  document: CadDocument,
+  dimensions: DimensionExport,
+  layerNameById: Map<string, string>
+): void {
   writer.tag(0, "SECTION");
   writer.tag(2, "ENTITIES");
 
   const blocks = document.blocks ?? [];
+  let dimensionIndex = 0;
   for (const entity of document.entities) {
-    writeEntity(writer, entity, layerNameById, blocks);
+    if (entity.type === "dimension") {
+      // As cotas preparadas seguem a ordem do documento.
+      const prepared = dimensions.items[dimensionIndex];
+      dimensionIndex += 1;
+      if (prepared !== undefined) {
+        writeDimension(writer, prepared, layerNameById);
+      }
+    } else {
+      writeEntity(writer, entity, layerNameById, blocks);
+    }
   }
 
   writer.tag(0, "ENDSEC");
@@ -248,15 +302,14 @@ function writeEntity(writer: DxfWriter, entity: CadEntity, layerNameById: Map<st
       break;
     case "block": {
       // Referencia de bloco: exporta a geometria expandida (um nivel pode conter blocos aninhados).
+      // A expansao do kernel ignora cotas dentro de blocos, como na tela.
       for (const part of expandBlockReference(blocks, entity)) {
         writeEntity(writer, part, layerNameById, blocks);
       }
       break;
     }
-    case "dimension":
-      // Cotas ainda nao sao exportadas para DXF (geometria/estilo complexos); ficam de fora por ora.
-      break;
     default:
+      // As cotas tem escrita propria (writeDimension).
       break;
   }
 }
@@ -316,7 +369,7 @@ function writeText(writer: DxfWriter, entity: TextEntity, layerNameById: Map<str
     writer.tag(20, -y);
     writer.tag(30, 0);
     writer.tag(40, entity.height);
-    writer.tag(1, line);
+    writer.tag(1, encodeDxfText(line));
     if (rotation !== 0) {
       writer.tag(50, rotation);
     }
@@ -413,4 +466,374 @@ function cubicBezier(p0: Point2D, c1: Point2D, c2: Point2D, p1: Point2D, t: numb
     x: a * p0.x + b * c1.x + c * c2.x + d * p1.x,
     y: a * p0.y + b * c1.y + c * c2.y + d * p1.y
   };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Cotas
+// ---------------------------------------------------------------------------------------------------
+
+type PreparedStyle = Readonly<{
+  name: string;
+  textHeight: number;
+  arrowSize: number;
+  extensionOffset: number;
+  extensionOvershoot: number;
+  precision: number;
+  unitSuffix: string;
+  arrowType: DimensionStyle["arrowType"];
+  // Fator de milimetros para a unidade exibida (DIMLFAC).
+  linearFactor: number;
+}>;
+
+type PreparedDimension = Readonly<{
+  entity: DimensionEntity;
+  blockName: string;
+  style: PreparedStyle;
+  geometry: DimensionDrawing;
+}>;
+
+type DimensionExport = Readonly<{
+  items: ReadonlyArray<PreparedDimension>;
+  styles: ReadonlyMap<string, PreparedStyle>;
+}>;
+
+type Segment = Readonly<{ start: Point2D; end: Point2D }>;
+
+// Desenho de uma cota em coordenadas do mundo, comum aos cinco tipos.
+type DimensionDrawing = Readonly<{
+  segments: ReadonlyArray<Segment>;
+  arc?: Readonly<{ center: Point2D; radius: number; startAngle: number; endAngle: number }>;
+  // Cada terminador tem a ponta e um ponto que indica de que lado vem o corpo da seta.
+  terminators: ReadonlyArray<Readonly<{ tip: Point2D; toward: Point2D }>>;
+  text: string;
+  textPosition: Point2D;
+  textRotation: number;
+}>;
+
+function prepareDimensions(document: CadDocument): DimensionExport {
+  const styles = new Map<string, PreparedStyle>();
+  const items: PreparedDimension[] = [];
+  const linearFactor = convertUnit(1, document.units, document.displayUnit || document.units);
+
+  for (const entity of document.entities) {
+    if (entity.type !== "dimension") {
+      continue;
+    }
+    const resolved = resolveDimensionStyle(document, entity);
+    const base = {
+      textHeight: resolved.textHeight ?? 12,
+      arrowSize: resolved.arrowSize ?? 6,
+      extensionOffset: resolved.extensionOffset ?? 2,
+      extensionOvershoot: resolved.extensionOvershoot ?? 3,
+      precision: resolved.precision ?? 2,
+      unitSuffix: resolved.unitSuffix ?? " mm",
+      arrowType: resolved.arrowType ?? "tick",
+      linearFactor
+    };
+    // Cotas com as mesmas medidas compartilham o estilo; uma sobrescrita local gera um estilo derivado.
+    const key = JSON.stringify(base);
+    let style = styles.get(key);
+    if (style === undefined) {
+      style = { ...base, name: uniqueStyleName(resolved.name, styles) };
+      styles.set(key, style);
+    }
+    items.push({ entity, blockName: `*D${items.length + 1}`, style, geometry: buildDrawing(document, entity, style) });
+  }
+
+  return { items, styles };
+}
+
+// Nomes de simbolo do R12 tem no maximo 31 caracteres e nao podem repetir.
+function uniqueStyleName(name: string, styles: ReadonlyMap<string, PreparedStyle>): string {
+  const base = sanitizeLayerName(name || "STANDARD").slice(0, 27).toUpperCase();
+  const used = new Set([...styles.values()].map((style) => style.name));
+  let candidate = base;
+  for (let index = 2; used.has(candidate); index += 1) {
+    candidate = `${base}_${index}`;
+  }
+  return candidate;
+}
+
+function buildDrawing(document: CadDocument, entity: DimensionEntity, style: PreparedStyle): DimensionDrawing {
+  const docUnit = document.units;
+  const displayUnit = document.displayUnit || document.units;
+
+  if (entity.dimensionType === "angular") {
+    const geometry = buildAngularDimensionGeometry(entity.definition as AngularDimensionDef, style);
+    const { arcStart, arcEnd, startAngle, endAngle } = geometry;
+    return {
+      segments: [geometry.extensionLine1, geometry.extensionLine2],
+      arc: { center: geometry.arcCenter, radius: geometry.radius, startAngle, endAngle },
+      // As setas seguem a tangente do arco, apontando para as linhas de extensao.
+      terminators: [
+        { tip: arcStart, toward: { x: arcStart.x - Math.sin(startAngle), y: arcStart.y + Math.cos(startAngle) } },
+        { tip: arcEnd, toward: { x: arcEnd.x + Math.sin(endAngle), y: arcEnd.y - Math.cos(endAngle) } }
+      ],
+      text: entity.textOverride || geometry.formattedText,
+      textPosition: geometry.textPosition,
+      textRotation: geometry.textRotation
+    };
+  }
+
+  const geometry =
+    entity.dimensionType === "linear"
+      ? buildLinearDimensionGeometry(entity.definition as LinearDimensionDef, style, docUnit, displayUnit)
+      : entity.dimensionType === "aligned"
+        ? buildAlignedDimensionGeometry(entity.definition as AlignedDimensionDef, style, docUnit, displayUnit)
+        : entity.dimensionType === "radius"
+          ? buildRadiusDimensionGeometry(entity.definition as RadiusDimensionDef, style, docUnit, displayUnit)
+          : buildDiameterDimensionGeometry(entity.definition as RadiusDimensionDef, style, docUnit, displayUnit);
+  const { start, end } = geometry.dimensionLine;
+
+  return {
+    segments: [geometry.extensionLine1, geometry.extensionLine2, geometry.dimensionLine, geometry.leaderLine].filter(
+      (segment): segment is Segment => segment !== undefined
+    ),
+    terminators:
+      entity.dimensionType === "radius"
+        ? [{ tip: end, toward: start }]
+        : [
+            { tip: start, toward: end },
+            { tip: end, toward: start }
+          ],
+    text: entity.textOverride || geometry.formattedText,
+    textPosition: geometry.textPosition,
+    textRotation: geometry.textRotation
+  };
+}
+
+// O R12 le o arquivo na pagina de codigo do sistema: diametro, grau e acentos vao como codigos ASCII.
+function encodeDxfText(text: string): string {
+  return text
+    .replace(/\u00d8/g, "%%c")
+    .replace(/\u00b0/g, "%%d")
+    .replace(/\u00b1/g, "%%p")
+    .replace(/[^\x20-\x7e]/g, (char) => `\\U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+}
+
+function writePoint(writer: DxfWriter, code: number, point: Point2D): void {
+  writer.tag(code, point.x);
+  writer.tag(code + 10, -point.y);
+  writer.tag(code + 20, 0);
+}
+
+function writeDimensionStyleTable(writer: DxfWriter, dimensions: DimensionExport): void {
+  if (dimensions.styles.size === 0) {
+    return;
+  }
+  writer.tag(0, "TABLE");
+  writer.tag(2, "DIMSTYLE");
+  writer.tag(70, dimensions.styles.size);
+
+  for (const style of dimensions.styles.values()) {
+    writer.tag(0, "DIMSTYLE");
+    writer.tag(2, style.name);
+    writer.tag(70, 0);
+    writer.tag(3, encodeDxfText(style.unitSuffix)); // DIMPOST
+    writer.tag(40, 1); // DIMSCALE
+    writer.tag(41, style.arrowType === "none" ? 0 : style.arrowSize); // DIMASZ
+    writer.tag(42, style.extensionOffset); // DIMEXO
+    writer.tag(44, style.extensionOvershoot); // DIMEXE
+    writer.tag(140, style.textHeight); // DIMTXT
+    writer.tag(142, style.arrowType === "tick" ? style.arrowSize * 0.5 : 0); // DIMTSZ > 0 usa marcas
+    writer.tag(144, style.linearFactor); // DIMLFAC
+    writer.tag(147, style.textHeight * 0.1); // DIMGAP
+    writer.tag(73, 0); // DIMTIH: texto alinhado a linha de cota
+    writer.tag(74, 0); // DIMTOH
+    writer.tag(77, 0); // DIMTAD: texto centrado na linha, como na tela
+    writer.tag(78, 0); // DIMZIN: mantem os zeros a direita
+  }
+
+  writer.tag(0, "ENDTAB");
+}
+
+function writeBlocks(writer: DxfWriter, dimensions: DimensionExport, layerNameById: Map<string, string>): void {
+  if (dimensions.items.length === 0) {
+    return;
+  }
+  writer.tag(0, "SECTION");
+  writer.tag(2, "BLOCKS");
+
+  for (const item of dimensions.items) {
+    writer.tag(0, "BLOCK");
+    writer.tag(8, "0");
+    writer.tag(2, item.blockName);
+    writer.tag(70, 1); // bloco anonimo
+    writePoint(writer, 10, { x: 0, y: 0 });
+    writer.tag(3, item.blockName);
+    writeDimensionDrawing(writer, item, layerNameById);
+    writer.tag(0, "ENDBLK");
+    writer.tag(8, "0");
+  }
+
+  writer.tag(0, "ENDSEC");
+}
+
+function writeDimensionDrawing(writer: DxfWriter, item: PreparedDimension, layerNameById: Map<string, string>): void {
+  const { entity, style, geometry } = item;
+
+  // Na tela o fundo do texto encobre as linhas; o DXF nao tem essa mascara, entao elas sao interrompidas.
+  const padding = style.textHeight * 0.1;
+  const textBox = {
+    center: geometry.textPosition,
+    width: estimateTextLineWidth(geometry.text, style.textHeight / DXF_CAP_HEIGHT_RATIO) + padding * 2,
+    height: style.textHeight + padding * 2,
+    rotation: geometry.textRotation
+  };
+
+  for (const segment of geometry.segments.flatMap((line) => clipSegmentOutsideBox(line, textBox))) {
+    startEntity(writer, "LINE", entity, layerNameById);
+    writePoint(writer, 10, segment.start);
+    writePoint(writer, 11, segment.end);
+  }
+
+  if (geometry.arc !== undefined) {
+    // O kernel percorre o arco com angulo crescente no mundo; com o Y invertido o DXF vai do fim ao inicio.
+    startEntity(writer, "ARC", entity, layerNameById);
+    writePoint(writer, 10, geometry.arc.center);
+    writer.tag(40, geometry.arc.radius);
+    writer.tag(50, toDxfDegrees(-geometry.arc.endAngle));
+    writer.tag(51, toDxfDegrees(-geometry.arc.startAngle));
+  }
+
+  for (const terminator of geometry.terminators) {
+    writeTerminator(writer, item, layerNameById, terminator.tip, terminator.toward);
+  }
+
+  startEntity(writer, "TEXT", entity, layerNameById);
+  writePoint(writer, 10, geometry.textPosition);
+  writer.tag(40, style.textHeight);
+  writer.tag(1, encodeDxfText(geometry.text));
+  writer.tag(50, toDxfDegrees(-geometry.textRotation));
+  writer.tag(72, 1); // centralizado na horizontal
+  writePoint(writer, 11, geometry.textPosition);
+  writer.tag(73, 2); // centralizado na vertical
+}
+
+// Mesmas medidas dos terminadores desenhados na tela (marca, seta cheia, seta aberta ou ponto).
+function writeTerminator(
+  writer: DxfWriter,
+  item: PreparedDimension,
+  layerNameById: Map<string, string>,
+  tip: Point2D,
+  toward: Point2D
+): void {
+  const { entity, style } = item;
+  const { arrowType, arrowSize } = style;
+  const line = (start: Point2D, end: Point2D): void => {
+    startEntity(writer, "LINE", entity, layerNameById);
+    writePoint(writer, 10, start);
+    writePoint(writer, 11, end);
+  };
+
+  if (arrowType === "none") {
+    return;
+  }
+  if (arrowType === "tick") {
+    const half = arrowSize * 0.5;
+    line({ x: tip.x - half, y: tip.y + half }, { x: tip.x + half, y: tip.y - half });
+    return;
+  }
+  if (arrowType === "dot") {
+    writeDot(writer, entity, layerNameById, tip, arrowSize * 0.25);
+    return;
+  }
+
+  const length = Math.hypot(toward.x - tip.x, toward.y - tip.y);
+  if (length === 0) {
+    return;
+  }
+  const nx = (toward.x - tip.x) / length;
+  const ny = (toward.y - tip.y) / length;
+  const halfWidth = arrowSize * 0.3;
+  const left = { x: tip.x + nx * arrowSize - ny * halfWidth, y: tip.y + ny * arrowSize + nx * halfWidth };
+  const right = { x: tip.x + nx * arrowSize + ny * halfWidth, y: tip.y + ny * arrowSize - nx * halfWidth };
+
+  if (arrowType === "open") {
+    line(left, tip);
+    line(tip, right);
+    return;
+  }
+
+  // SOLID triangular: o quarto canto repete o terceiro.
+  startEntity(writer, "SOLID", entity, layerNameById);
+  writePoint(writer, 10, tip);
+  writePoint(writer, 11, left);
+  writePoint(writer, 12, right);
+  writePoint(writer, 13, right);
+}
+
+// Ponto cheio como o "donut" do AutoCAD: polyline de dois arcos de 180 graus com largura igual ao raio.
+function writeDot(
+  writer: DxfWriter,
+  entity: CadEntity,
+  layerNameById: Map<string, string>,
+  center: Point2D,
+  radius: number
+): void {
+  startEntity(writer, "POLYLINE", entity, layerNameById);
+  writer.tag(66, 1);
+  writePoint(writer, 10, { x: 0, y: 0 });
+  writer.tag(70, 1);
+  writer.tag(40, radius);
+  writer.tag(41, radius);
+  for (const x of [center.x - radius / 2, center.x + radius / 2]) {
+    writer.tag(0, "VERTEX");
+    writer.tag(8, layerName(entity, layerNameById));
+    writePoint(writer, 10, { x, y: center.y });
+    writer.tag(42, 1); // bulge: meia circunferencia
+  }
+  writer.tag(0, "SEQEND");
+  writer.tag(8, layerName(entity, layerNameById));
+}
+
+// A entidade DIMENSION: pontos de definicao por tipo e a referencia ao bloco anonimo com o desenho.
+function writeDimension(writer: DxfWriter, item: PreparedDimension, layerNameById: Map<string, string>): void {
+  const { entity, style, geometry, blockName } = item;
+  // Tipo do codigo 70: 0 linear, 1 alinhada, 3 diametro, 4 raio, 5 angular por tres pontos.
+  const typeCode = { linear: 0, aligned: 1, diameter: 3, radius: 4, angular: 5 }[entity.dimensionType];
+  const userText = entity.dimensionType === "radius" || entity.dimensionType === "diameter" ? 128 : 0;
+  const dimensionLine = geometry.segments[entity.dimensionType === "linear" || entity.dimensionType === "aligned" ? 2 : 0];
+
+  startEntity(writer, "DIMENSION", entity, layerNameById);
+  writer.tag(2, blockName);
+
+  if (entity.dimensionType === "angular") {
+    const def = entity.definition as AngularDimensionDef;
+    writePoint(writer, 10, def.arcPoint);
+  } else if (entity.dimensionType === "radius") {
+    writePoint(writer, 10, (entity.definition as RadiusDimensionDef).center);
+  } else {
+    // Linear/alinhada: ponto da linha de cota junto a segunda extensao. Diametro: extremo oposto ao codigo 15.
+    writePoint(writer, 10, dimensionLine!.end);
+  }
+
+  writePoint(writer, 11, geometry.textPosition);
+  writer.tag(70, typeCode + userText);
+  // Sem sobrescrita, o codigo 1 fica ausente e o CAD de destino mostra a medida calculada.
+  if (entity.textOverride) {
+    writer.tag(1, encodeDxfText(entity.textOverride));
+  }
+  writer.tag(3, style.name);
+
+  if (entity.dimensionType === "linear" || entity.dimensionType === "aligned") {
+    const def = entity.definition as AlignedDimensionDef;
+    writePoint(writer, 13, def.firstPoint);
+    writePoint(writer, 14, def.secondPoint);
+    if (entity.dimensionType === "linear") {
+      // A orientacao (inclusive a automatica) sai da linha de cota calculada.
+      const horizontal = dimensionLine!.start.y === dimensionLine!.end.y;
+      writer.tag(50, horizontal ? 0 : 90);
+    }
+  } else if (entity.dimensionType === "angular") {
+    const def = entity.definition as AngularDimensionDef;
+    writePoint(writer, 13, def.firstPoint);
+    writePoint(writer, 14, def.secondPoint);
+    writePoint(writer, 15, def.vertex);
+  } else {
+    // Raio: ponto sobre o circulo, na direcao da guia. Diametro: primeiro extremo da corda.
+    writePoint(writer, 15, entity.dimensionType === "radius" ? dimensionLine!.end : dimensionLine!.start);
+    const def = entity.definition as RadiusDimensionDef;
+    writer.tag(40, Math.max(0, Math.hypot(def.leaderEndPoint.x - def.center.x, def.leaderEndPoint.y - def.center.y) - def.radius));
+  }
 }

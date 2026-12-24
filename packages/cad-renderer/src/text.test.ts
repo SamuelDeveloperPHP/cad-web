@@ -132,6 +132,33 @@ describe("dimension terminators", () => {
   });
 });
 
+describe("angular dimension arc", () => {
+  it("draws the arc on the side of the arc point, not mirrored", () => {
+    const { context, calls } = createRecordingContext();
+    renderDocument2D(
+      context,
+      documentWith([
+        {
+          id: "d2",
+          layerId: "layer_0",
+          type: "dimension",
+          dimensionType: "angular",
+          styleOverride: { arrowType: "none" },
+          // O arco vai de 0 a 45 graus no mundo (Y para baixo), a mesma orientação da tela.
+          definition: { vertex: { x: 0, y: 0 }, firstPoint: { x: 50, y: 0 }, secondPoint: { x: 50, y: 50 }, arcPoint: { x: 30, y: 10 } }
+        }
+      ]),
+      viewport
+    );
+    const [arc] = calls.filter((call) => call.method === "arc");
+    const [, , , start, end, anticlockwise] = arc!.args as [number, number, number, number, number, boolean];
+
+    expect(start).toBeCloseTo(0, 9);
+    expect(end).toBeCloseTo(Math.PI / 4, 9);
+    expect(anticlockwise).toBe(false);
+  });
+});
+
 describe("spline rendering", () => {
   it("draws the Bézier chain with bezierCurveTo and closes closed splines", () => {
     const { context, calls } = createRecordingContext();

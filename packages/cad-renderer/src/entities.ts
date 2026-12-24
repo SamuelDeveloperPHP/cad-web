@@ -86,8 +86,8 @@ export function renderDimensionEntity(
     const center = worldToScreen(geom.arcCenter, viewport);
     const radius = geom.radius * viewport.scale;
     context.beginPath();
-    // O Canvas recebe angulos em radianos no sistema visual atual.
-    context.arc(center.x, center.y, radius, -geom.startAngle, -geom.endAngle, geom.sweepFlag === 0);
+    // Mundo e tela têm o Y para baixo: os ângulos vão para o Canvas sem inverter o sinal.
+    context.arc(center.x, center.y, radius, geom.startAngle, geom.endAngle, geom.sweepFlag === 0);
     context.stroke();
     
     dimStart = worldToScreen(geom.arcStart, viewport);
