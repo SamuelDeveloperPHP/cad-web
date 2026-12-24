@@ -185,7 +185,11 @@ describe("serializeCadDocumentToDxf (cotas)", () => {
     expect(first!.filter((e) => e.type === "line").length).toBe(6);
     const text = first!.find((e) => e.type === "text");
     expect(text?.type === "text" && text.content).toBe("100.00 mm");
-    if (text?.type === "text") near(text.position, 50, -20);
+    if (text?.type === "text") {
+      near(text.position, 50, -20);
+      // Ida e volta mantem o tamanho original.
+      expect(text.height).toBeCloseTo(12, 6);
+    }
 
     const arc = second!.find((e) => e.type === "arc");
     expect(arc).toBeDefined();
@@ -204,7 +208,10 @@ describe("serializeCadDocumentToDxf (cotas)", () => {
     expect(texts).toEqual(["%%c 10.00 mm", "90.00%%d", "V\\U+00E3o <> livre"]);
     expect(records(dxf, "DIMENSION")[2]!.get(1)).toBe("V\\U+00E3o <> livre");
     expect(records(dxf, "DIMSTYLE")).toHaveLength(1);
-    expect(records(dxf, "DIMSTYLE")[0]!.get(140)).toBe("12");
+    // Altura das maiusculas equivalente ao corpo 12 da tela, na mesma fonte.
+    expect(records(dxf, "DIMSTYLE")[0]!.get(140)).toBe("8.592");
+    expect(records(dxf, "TEXT").map((r) => [r.get(40), r.get(7)])).toContainEqual(["8.592", "CADWEB_DIM"]);
+    expect(records(dxf, "STYLE")[0]!.get(3)).toBe("arial.ttf");
     // Nenhum byte fora do ASCII.
     expect(/^[\x00-\x7f]*$/.test(dxf)).toBe(true);
   });

@@ -3,6 +3,12 @@
  * do MTEXT (\P, \f, \C, \H, \S, chaves...), reduzidos a texto simples (várias linhas separadas por \n).
  */
 
+// Estilo de texto das cotas exportadas pelo CAD-WEB. No DXF a altura é a das maiúsculas; na tela a altura da cota
+// é o corpo da fonte Arial, cujas maiúsculas medem 0,716 do corpo. O exportador multiplica pela razão e o
+// importador divide ao reconhecer o estilo, para a ida e volta manter o tamanho.
+export const DXF_DIMENSION_TEXT_STYLE = "CADWEB_DIM";
+export const DXF_DIMENSION_CAP_RATIO = 0.716;
+
 const SPECIAL_CODES: Readonly<Record<string, string>> = { d: "°", p: "±", c: "Ø", "%": "%" };
 
 // Escapes de caractere comuns aos dois tipos de texto.

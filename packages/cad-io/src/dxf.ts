@@ -11,7 +11,7 @@ import {
 import { fitPointsToBezierChain, visualDegreesToWorldRadians, type Point2D } from "@cad-web/cad-geometry";
 import { aciToHex, trueColorToHex } from "./dxfColors";
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
-import { decodeDxfText, stripMtextFormatting } from "./dxfText";
+import { decodeDxfText, stripMtextFormatting, DXF_DIMENSION_CAP_RATIO, DXF_DIMENSION_TEXT_STYLE } from "./dxfText";
 import { validateCadDocument } from "./json";
 
 /**
@@ -711,7 +711,7 @@ class DxfConverter {
       type: "text",
       position: this.point(anchor.x, anchor.y, flip),
       content,
-      height: this.length(height),
+      height: this.length(record.str(7) === DXF_DIMENSION_TEXT_STYLE ? height / DXF_DIMENSION_CAP_RATIO : height),
       ...(rotation !== 0 ? { rotation } : {}),
       horizontalAlign: horizontal === 1 || horizontal === 4 ? "center" : horizontal === 2 ? "right" : "left",
       verticalAlign: horizontal === 4 ? "middle" : vertical === 1 ? "bottom" : vertical === 2 ? "middle" : vertical === 3 ? "top" : "baseline"

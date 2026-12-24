@@ -27,6 +27,7 @@ import {
   type Point2D
 } from "@cad-web/cad-geometry";
 import { aciToHex } from "./dxfColors";
+import { DXF_DIMENSION_CAP_RATIO, DXF_DIMENSION_TEXT_STYLE } from "./dxfText";
 
 // Exportacao para DXF ASCII R12 (AC1009), o formato mais compativel entre CADs.
 //
@@ -45,9 +46,6 @@ type SegmentCount = number;
 
 const ELLIPSE_SEGMENTS: SegmentCount = 72;
 const BEZIER_SEGMENTS: SegmentCount = 24;
-// No DXF a altura do texto e a das maiusculas (cerca de 0,7 do corpo da fonte): o texto ocupa mais largura
-// no CAD de destino do que a mesma altura usada como tamanho de fonte na tela.
-const DXF_CAP_HEIGHT_RATIO = 0.7;
 
 // Formata um real sem notacao cientifica, removendo zeros a direita.
 function fmt(value: number): string {
@@ -210,6 +208,7 @@ function writeTables(
   }
 
   writer.tag(0, "ENDTAB");
+  writeDimensionTextStyle(writer, dimensions);
   writeDimensionStyleTable(writer, dimensions);
   writer.tag(0, "ENDSEC");
 }
@@ -617,6 +616,27 @@ function writePoint(writer: DxfWriter, code: number, point: Point2D): void {
   writer.tag(code + 20, 0);
 }
 
+// Estilo com a mesma fonte da tela, para o texto da cota ter a mesma altura e largura no CAD de destino.
+function writeDimensionTextStyle(writer: DxfWriter, dimensions: DimensionExport): void {
+  if (dimensions.items.length === 0) {
+    return;
+  }
+  writer.tag(0, "TABLE");
+  writer.tag(2, "STYLE");
+  writer.tag(70, 1);
+  writer.tag(0, "STYLE");
+  writer.tag(2, DXF_DIMENSION_TEXT_STYLE);
+  writer.tag(70, 0);
+  writer.tag(40, 0); // altura livre
+  writer.tag(41, 1); // fator de largura
+  writer.tag(50, 0);
+  writer.tag(71, 0);
+  writer.tag(42, dimensions.items[0]!.style.textHeight * DXF_DIMENSION_CAP_RATIO);
+  writer.tag(3, "arial.ttf");
+  writer.tag(4, "");
+  writer.tag(0, "ENDTAB");
+}
+
 function writeDimensionStyleTable(writer: DxfWriter, dimensions: DimensionExport): void {
   if (dimensions.styles.size === 0) {
     return;
@@ -634,7 +654,7 @@ function writeDimensionStyleTable(writer: DxfWriter, dimensions: DimensionExport
     writer.tag(41, style.arrowType === "none" ? 0 : style.arrowSize); // DIMASZ
     writer.tag(42, style.extensionOffset); // DIMEXO
     writer.tag(44, style.extensionOvershoot); // DIMEXE
-    writer.tag(140, style.textHeight); // DIMTXT
+    writer.tag(140, style.textHeight * DXF_DIMENSION_CAP_RATIO); // DIMTXT: altura das maiusculas
     writer.tag(142, style.arrowType === "tick" ? style.arrowSize * 0.5 : 0); // DIMTSZ > 0 usa marcas
     writer.tag(144, style.linearFactor); // DIMLFAC
     writer.tag(147, style.textHeight * 0.1); // DIMGAP
@@ -676,7 +696,7 @@ function writeDimensionDrawing(writer: DxfWriter, item: PreparedDimension, layer
   const padding = style.textHeight * 0.1;
   const textBox = {
     center: geometry.textPosition,
-    width: estimateTextLineWidth(geometry.text, style.textHeight / DXF_CAP_HEIGHT_RATIO) + padding * 2,
+    width: estimateTextLineWidth(geometry.text, style.textHeight) + padding * 2,
     height: style.textHeight + padding * 2,
     rotation: geometry.textRotation
   };
@@ -702,7 +722,8 @@ function writeDimensionDrawing(writer: DxfWriter, item: PreparedDimension, layer
 
   startEntity(writer, "TEXT", entity, layerNameById);
   writePoint(writer, 10, geometry.textPosition);
-  writer.tag(40, style.textHeight);
+  writer.tag(40, style.textHeight * DXF_DIMENSION_CAP_RATIO);
+  writer.tag(7, DXF_DIMENSION_TEXT_STYLE);
   writer.tag(1, encodeDxfText(geometry.text));
   writer.tag(50, toDxfDegrees(-geometry.textRotation));
   writer.tag(72, 1); // centralizado na horizontal
