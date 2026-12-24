@@ -515,3 +515,53 @@ export function buildAngularDimensionGeometry(
     visualPoints
   };
 }
+
+export type RotatedBox = Readonly<{
+  center: Point2D;
+  width: number;
+  height: number;
+  rotation: number;
+}>;
+
+// A função devolve os trechos do segmento que ficam fora do retângulo girado (Liang-Barsky no referencial
+// da caixa). Serve para interromper a linha de cota onde o texto é desenhado, sem máscara de fundo.
+export function clipSegmentOutsideBox(
+  segment: Readonly<{ start: Point2D; end: Point2D }>,
+  box: RotatedBox
+): ReadonlyArray<Readonly<{ start: Point2D; end: Point2D }>> {
+  const cos = Math.cos(box.rotation);
+  const sin = Math.sin(box.rotation);
+  const toLocal = (point: Point2D): Point2D => {
+    const dx = point.x - box.center.x;
+    const dy = point.y - box.center.y;
+    return { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
+  };
+  const a = toLocal(segment.start);
+  const b = toLocal(segment.end);
+  let enter = 0;
+  let leave = 1;
+
+  for (const [origin, delta, half] of [
+    [a.x, b.x - a.x, box.width / 2],
+    [a.y, b.y - a.y, box.height / 2]
+  ] as const) {
+    if (Math.abs(delta) < 1e-12) {
+      // Um segmento paralelo a este par de lados, e fora deles, não cruza a caixa.
+      if (Math.abs(origin) >= half) return [segment];
+      continue;
+    }
+    const first = (-half - origin) / delta;
+    const second = (half - origin) / delta;
+    enter = Math.max(enter, Math.min(first, second));
+    leave = Math.min(leave, Math.max(first, second));
+  }
+
+  if (enter >= leave) return [segment];
+
+  const pointAt = (t: number): Point2D =>
+    addVector(segment.start, scaleVector(subtractPoints(segment.end, segment.start), t));
+  const pieces: { start: Point2D; end: Point2D }[] = [];
+  if (enter > 1e-9) pieces.push({ start: segment.start, end: pointAt(enter) });
+  if (leave < 1 - 1e-9) pieces.push({ start: pointAt(leave), end: segment.end });
+  return pieces;
+}

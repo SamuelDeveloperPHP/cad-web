@@ -1,4 +1,4 @@
-import type { ArcEntity, CadDocument, CadEntity, Point2D } from "@cad-web/cad-core";
+import { expandBlockReference, type ArcEntity, type CadDocument, type CadEntity, type DimensionEntity, type Point2D } from "@cad-web/cad-core";
 import { describe, expect, it } from "vitest";
 import { parseDxfDocument, serializeCadDocumentToDxf } from "./index";
 
@@ -123,5 +123,89 @@ describe("serializeCadDocumentToDxf (round-trip)", () => {
       near(xs[0]!, 0, 0);
       near(xs[3]!, 10, 4);
     }
+  });
+});
+
+const baseDocument = (entities: ReadonlyArray<CadEntity>): CadDocument => ({ ...parseDxfDocument(EMPTY_DXF), entities });
+
+function dimension(dimensionType: DimensionEntity["dimensionType"], definition: DimensionEntity["definition"], extra: Partial<DimensionEntity> = {}): DimensionEntity {
+  return { id: `dim_${dimensionType}`, layerId: "0", type: "dimension", dimensionType, definition, ...extra };
+}
+
+// Le os pares codigo/valor de cada registro do tipo pedido.
+function records(dxf: string, type: string): ReadonlyArray<Map<number, string>> {
+  const lines = dxf.split("\n");
+  const found: Map<number, string>[] = [];
+  let current: Map<number, string> | null = null;
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = Number(lines[i]);
+    const value = lines[i + 1]!;
+    if (code === 0) {
+      current = value === type ? new Map() : null;
+      if (current !== null) found.push(current);
+    } else if (current !== null) {
+      current.set(code, value);
+    }
+  }
+  return found;
+}
+
+const linear = dimension("linear", { firstPoint: { x: 0, y: 0 }, secondPoint: { x: 100, y: 0 }, dimensionLinePoint: { x: 50, y: -20 }, orientation: "auto" });
+const vertical = dimension("linear", { firstPoint: { x: 0, y: 0 }, secondPoint: { x: 30, y: 40 }, dimensionLinePoint: { x: 60, y: 20 }, orientation: "vertical" });
+const aligned = dimension("aligned", { firstPoint: { x: 0, y: 0 }, secondPoint: { x: 30, y: 40 }, dimensionLinePoint: { x: 40, y: 0 } });
+const radius = dimension("radius", { center: { x: 10, y: 10 }, radius: 5, leaderEndPoint: { x: 30, y: 10 } });
+const diameter = dimension("diameter", { center: { x: 10, y: 10 }, radius: 5, leaderEndPoint: { x: 10, y: -20 } });
+const angular = dimension("angular", { vertex: { x: 0, y: 0 }, firstPoint: { x: 50, y: 0 }, secondPoint: { x: 0, y: 50 }, arcPoint: { x: 20, y: 20 } });
+
+describe("serializeCadDocumentToDxf (cotas)", () => {
+  it("grava uma DIMENSION por cota, cada uma com o seu bloco anonimo e tipo", () => {
+    const dxf = serializeCadDocumentToDxf(baseDocument([linear, vertical, aligned, radius, diameter, angular]));
+    const dimensions = records(dxf, "DIMENSION");
+
+    expect(dimensions.map((r) => r.get(2))).toEqual(["*D1", "*D2", "*D3", "*D4", "*D5", "*D6"]);
+    expect(records(dxf, "BLOCK").map((r) => r.get(2))).toEqual(["*D1", "*D2", "*D3", "*D4", "*D5", "*D6"]);
+    expect(dimensions.map((r) => r.get(70))).toEqual(["0", "0", "1", "132", "131", "5"]);
+    // Linear: origens das extensoes, linha de cota junto a segunda (Y invertido) e orientacao.
+    expect([13, 23, 14, 24, 10, 20, 50].map((c) => dimensions[0]!.get(c))).toEqual(["0", "0", "100", "0", "100", "20", "0"]);
+    expect(dimensions[1]!.get(50)).toBe("90");
+    // Raio: centro e ponto sobre o circulo. Diametro: os dois extremos da corda.
+    expect([10, 20, 15, 25].map((c) => dimensions[3]!.get(c))).toEqual(["10", "-10", "15", "-10"]);
+    expect([15, 25, 10, 20].map((c) => dimensions[4]!.get(c))).toEqual(["10", "-15", "10", "-5"]);
+    // Sem sobrescrita a medida fica a cargo do CAD de destino.
+    expect(dimensions.every((r) => r.get(1) === undefined)).toBe(true);
+  });
+
+  it("desenha no bloco o texto, as marcas e o arco angular no lado certo", () => {
+    const document = parseDxfDocument(serializeCadDocumentToDxf(baseDocument([linear, angular])));
+    const references = document.entities.filter((e) => e.type === "block");
+    expect(references.length).toBe(2);
+    const [first, second] = references.map((e) => (e.type === "block" ? expandBlockReference(document.blocks ?? [], e) : []));
+
+    // Duas extensoes, a linha de cota interrompida no texto (dois trechos) e duas marcas.
+    expect(first!.filter((e) => e.type === "line").length).toBe(6);
+    const text = first!.find((e) => e.type === "text");
+    expect(text?.type === "text" && text.content).toBe("100.00 mm");
+    if (text?.type === "text") near(text.position, 50, -20);
+
+    const arc = second!.find((e) => e.type === "arc");
+    expect(arc).toBeDefined();
+    if (arc?.type === "arc") {
+      // O meio do arco importado continua no quadrante do ponto de cota (x e y positivos no mundo).
+      const middle = arcPoints(arc, 2)[1]!;
+      near(middle, 20, 20, 4);
+    }
+  });
+
+  it("usa os codigos %%c e %%d, \\U+ para acentos e grava o estilo", () => {
+    const override = dimension("aligned", aligned.definition, { textOverride: "Vão <> livre" });
+    const dxf = serializeCadDocumentToDxf(baseDocument([diameter, angular, override]));
+    const texts = records(dxf, "TEXT").map((r) => r.get(1));
+
+    expect(texts).toEqual(["%%c 10.00 mm", "90.00%%d", "V\\U+00E3o <> livre"]);
+    expect(records(dxf, "DIMENSION")[2]!.get(1)).toBe("V\\U+00E3o <> livre");
+    expect(records(dxf, "DIMSTYLE")).toHaveLength(1);
+    expect(records(dxf, "DIMSTYLE")[0]!.get(140)).toBe("12");
+    // Nenhum byte fora do ASCII.
+    expect(/^[\x00-\x7f]*$/.test(dxf)).toBe(true);
   });
 });

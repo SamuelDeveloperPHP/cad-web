@@ -5,6 +5,7 @@ import {
   buildDiameterDimensionGeometry,
   buildLinearDimensionGeometry,
   buildRadiusDimensionGeometry,
+  clipSegmentOutsideBox,
   formatDimensionValue,
   getDimensionGripPoints,
   updateDimensionByGrip
@@ -198,5 +199,34 @@ describe("Dimensions Geometry", () => {
       expect(updated.definition.arcPoint).toEqual({ x: 6, y: 6 });
       expect(updated.definition.vertex).toEqual({ x: 0, y: 0 });
     });
+  });
+});
+
+describe("clipSegmentOutsideBox", () => {
+  const box = { center: { x: 50, y: 0 }, width: 20, height: 10, rotation: 0 };
+
+  it("splits a segment that crosses the box", () => {
+    expect(clipSegmentOutsideBox({ start: { x: 0, y: 0 }, end: { x: 100, y: 0 } }, box)).toEqual([
+      { start: { x: 0, y: 0 }, end: { x: 40, y: 0 } },
+      { start: { x: 60, y: 0 }, end: { x: 100, y: 0 } }
+    ]);
+  });
+
+  it("trims a segment that ends inside and keeps one that misses", () => {
+    expect(clipSegmentOutsideBox({ start: { x: 0, y: 0 }, end: { x: 50, y: 0 } }, box)).toEqual([
+      { start: { x: 0, y: 0 }, end: { x: 40, y: 0 } }
+    ]);
+    const miss = { start: { x: 0, y: 8 }, end: { x: 100, y: 8 } };
+    expect(clipSegmentOutsideBox(miss, box)).toEqual([miss]);
+  });
+
+  it("follows the box rotation", () => {
+    const pieces = clipSegmentOutsideBox(
+      { start: { x: 50, y: -40 }, end: { x: 50, y: 40 } },
+      { ...box, rotation: -Math.PI / 2 }
+    );
+    expect(pieces).toHaveLength(2);
+    expect(pieces[0]!.end.y).toBeCloseTo(-10, 9);
+    expect(pieces[1]!.start.y).toBeCloseTo(10, 9);
   });
 });
