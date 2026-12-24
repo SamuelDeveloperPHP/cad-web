@@ -2,7 +2,7 @@ import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityComman
 import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useRef, useState } from "react";
 import { useCadStore } from "../../state/useCadStore";
-import { downloadCadDocument, downloadDxfDocument, downloadSvgDocument, readCadDocumentFile, readDxfDocumentFile, readSvgDocumentFile } from "../../services/cadJsonExport";
+import { downloadAttributesCsv, downloadCadDocument, downloadDxfDocument, downloadSvgDocument, readCadDocumentFile, readDxfDocumentFile, readSvgDocumentFile } from "../../services/cadJsonExport";
 import { createToolKeyboardEvent } from "../../tools/toolEvents";
 import { CadCanvas } from "./CadCanvas";
 import { CadCommandLine } from "./CadCommandLine";
@@ -12,6 +12,7 @@ import { CadRightPanel } from "./CadRightPanel";
 import { CadStatusBar } from "./CadStatusBar";
 import { CadTopMenu } from "./CadTopMenu";
 import { CadCloudPanel } from "./CadCloudPanel";
+import { CadAttributeDialogs } from "./CadBlockPanel";
 
 type DisplayUnitInput = ConstructorParameters<typeof ChangeDisplayUnitCommand>[0];
 
@@ -38,6 +39,11 @@ export function CadEditor() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // Com uma janela de atributos aberta, as teclas são dela.
+      if (cad.attributeDialog !== null) {
+        return;
+      }
+
       // Teclas digitadas em campos editáveis (linha de comando, textarea do conteúdo do texto, selects)
       // não viram atalhos: "l" ou Delete ali são texto, não Line nem Erase.
       const target = event.target;
@@ -165,6 +171,14 @@ export function CadEditor() {
             downloadDxfDocument(cad.document);
           }
         }}
+        onExportCsv={() => {
+          if (confirmLargeExport() && !downloadAttributesCsv(cad.document)) {
+            window.alert("Nenhuma inserção com atributos no desenho.");
+          }
+        }}
+        attributeDisplay={cad.document.attributeDisplay ?? "normal"}
+        onAttributeDisplayChange={(mode) => cad.runCommandLine(`attdisp ${mode}`)}
+        onEditAttributes={() => cad.runCommandLine("eattedit")}
         onImport={handleImportClick}
         onImportSvg={handleImportSvgClick}
         onImportDxf={handleImportDxfClick}
@@ -325,6 +339,8 @@ export function CadEditor() {
           {dxfReport.lines.map((line) => <p key={line}>{line}</p>)}
         </aside>
       )}
+
+      <CadAttributeDialogs cad={cad} />
 
       <CadCloudPanel cad={cad} open={cloudOpen && cad.blockEdit === null} onClose={() => setCloudOpen(false)} />
     </section>

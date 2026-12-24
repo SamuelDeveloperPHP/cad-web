@@ -30,7 +30,18 @@ import {
   type BlockReferenceEntity,
   type CadDocument,
   type CadEntity,
-  type LineEntity
+  type LineEntity,
+  ReorderBlockAttributesCommand,
+  SetAttributeDisplayCommand,
+  attributeDefinitions,
+  attributeInDrawing,
+  attributeValueFromDrawing,
+  SyncBlockAttributesCommand,
+  createAttributeValues,
+  normalizeAttributeTag,
+  pointInBlockDefinition,
+  referenceAttributes,
+  type TextEntity
 } from "./index";
 
 const line = (id: string, start: Point2D, end: Point2D, layerId = "layer_0"): LineEntity => ({ id, layerId, type: "line", start, end });
@@ -387,5 +398,184 @@ describe("block editing", () => {
     expect(blockRedefinitionProblem({ ...edit, entities: [] }, "nut")).toBe("empty");
     expect(blockRedefinitionProblem({ ...edit, entities: [self] }, "nut")).toBe("cycle");
     expect(blockRedefinitionProblem(edit, "nut")).toBeNull();
+  });
+});
+
+describe("block attributes", () => {
+  const attdef = (id: string, tag: string, extra: Partial<TextEntity["attribute"]> = {}, position: Point2D = { x: 10, y: 0 }): TextEntity => ({
+    id,
+    layerId: "layer_0",
+    type: "text",
+    position,
+    content: tag,
+    height: 4,
+    attribute: { tag, defaultValue: `${tag}-default`, ...extra }
+  });
+  const PUMP: BlockDefinition = {
+    name: "pump",
+    basePoint: { x: 0, y: 0 },
+    entities: [
+      line("body", { x: 0, y: 0 }, { x: 10, y: 0 }),
+      attdef("a1", "TAG"),
+      attdef("a2", "MODEL", { invisible: true }, { x: 10, y: 6 }),
+      attdef("a3", "MAKER", { constant: true, defaultValue: "ACME" }, { x: 10, y: 12 })
+    ]
+  };
+  const insert = (extra: Partial<BlockReferenceEntity> = {}): BlockReferenceEntity => ({
+    id: "p1",
+    layerId: "equipment",
+    type: "block",
+    blockName: "pump",
+    position: { x: 100, y: 100 },
+    attributes: createAttributeValues(PUMP, { TAG: "B-101", MODEL: "X2" })!,
+    ...extra
+  });
+  const texts = (entities: ReadonlyArray<CadEntity>) => entities.filter((entity): entity is TextEntity => entity.type === "text");
+  const documentWith = (...entities: CadEntity[]): CadDocument => ({ ...createEmptyDocument(), blocks: [PUMP], entities });
+
+  it("shows the values of the insert, following ATTDISP", () => {
+    expect(texts(expandBlockReference([PUMP], insert())).map((text) => text.content)).toEqual(["B-101", "ACME"]);
+    expect(texts(expandBlockReference([PUMP], insert(), { attributeDisplay: "on" })).map((text) => text.content)).toEqual(["B-101", "X2", "ACME"]);
+    expect(texts(expandBlockReference([PUMP], insert(), { attributeDisplay: "off" }))).toEqual([]);
+
+    const [tag] = texts(expandBlockReference([PUMP], insert()));
+    expect(tag!.position).toEqual({ x: 110, y: 100 });
+    expect(tag!.layerId).toBe("equipment");
+    expect(tag!.attribute).toBeUndefined();
+  });
+
+  it("stores values only for non-constant attributes and falls back to the default", () => {
+    expect(createAttributeValues(PUMP)).toEqual({ TAG: { value: "TAG-default" }, MODEL: { value: "MODEL-default" } });
+    const bare = insert();
+    const { attributes: _attributes, ...without } = bare;
+    expect(referenceAttributes([PUMP], without).map((entry) => entry.value)).toEqual(["TAG-default", "MODEL-default", "ACME"]);
+  });
+
+  it("applies the overrides of the insert in definition coordinates", () => {
+    const reference = insert({
+      rotation: Math.PI / 2,
+      scaleX: 2,
+      scaleY: 2,
+      attributes: { TAG: { value: "B-7", position: { x: 0, y: 5 }, height: 3, color: "#ff0000", layerId: "notes" }, MODEL: { invisible: false, value: "M" } }
+    });
+    const [tag, model] = texts(expandBlockReference([PUMP], reference));
+
+    expect(tag).toMatchObject({ content: "B-7", height: 6, color: "#ff0000", layerId: "notes" });
+    expectPoints([tag!.position], [{ x: 90, y: 100 }]);
+    expect(model!.content).toBe("M");
+  });
+
+  it("finds definition coordinates back from a drawing point", () => {
+    const reference = insert({ rotation: 0.7, scaleX: -1.5, scaleY: 2 });
+    const [tag] = texts(expandBlockReference([PUMP], reference));
+    expectPoints([pointInBlockDefinition(reference, PUMP, tag!.position)], [{ x: 10, y: 0 }]);
+  });
+
+  it("keeps mirrored attributes readable in the mirrored region", () => {
+    // Espelho no eixo vertical: a leitura continua da esquerda para a direita e a âncora passa à direita.
+    const [horizontal] = texts(expandBlockReference([PUMP], insert({ scaleX: -1 })));
+    expect(horizontal!.rotation ?? 0).toBeCloseTo(0, 9);
+    expect(horizontal!.horizontalAlign).toBe("right");
+
+    // Espelho no eixo horizontal: o texto passa a pender da linha de base.
+    const [vertical] = texts(expandBlockReference([PUMP], insert({ scaleY: -1 })));
+    expect(vertical!.rotation ?? 0).toBeCloseTo(0, 9);
+    expect(vertical!.verticalAlign).toBe("top");
+  });
+
+  it("explodes to the definitions and bursts to the values", () => {
+    const exploded = explodeBlockReference([PUMP], insert(), (_source, index) => `e${index}`);
+    expect(texts(exploded).map((text) => [text.content, text.attribute?.tag])).toEqual([["TAG", "TAG"], ["MODEL", "MODEL"], ["MAKER", "MAKER"]]);
+
+    const burst = explodeBlockReference([PUMP], insert(), (_source, index) => `b${index}`, undefined, "value");
+    expect(texts(burst).map((text) => [text.content, text.attribute])).toEqual([["B-101", undefined], ["ACME", undefined]]);
+  });
+
+  it("keeps values when the block is redefined, following renamed tags", () => {
+    const document = documentWith(insert());
+    const edit = createBlockEditDocument(document, "pump")!;
+    const renamed = { ...edit, entities: edit.entities.map((entity) => (entity.id === "a1" ? attdef("a1", "CODE") : entity)) };
+    const history = new CommandHistory(document);
+    const saved = history.execute(new RedefineBlockCommand("pump", renamed));
+    const reference = saved.entities[0] as BlockReferenceEntity;
+
+    expect(reference.attributes).toEqual({ MODEL: { value: "X2" }, CODE: { value: "B-101" } });
+    expect(history.undo()).toEqual(document);
+  });
+
+  it("refuses a definition with a repeated tag", () => {
+    const edit = createBlockEditDocument(documentWith(insert()), "pump")!;
+    expect(blockRedefinitionProblem({ ...edit, entities: [...edit.entities, attdef("a4", "TAG")] }, "pump")).toBe("duplicate-tag");
+    expect(normalizeAttributeTag("  tag do equipamento ")).toBe("TAG_DO_EQUIPAMENTO");
+  });
+
+  it("synchronizes overrides away, keeping values, with undo", () => {
+    const document = documentWith(insert({ attributes: { TAG: { value: "B-9", position: { x: 1, y: 1 } }, OLD: { value: "gone" } } }));
+    const history = new CommandHistory(document);
+    const synced = history.execute(new SyncBlockAttributesCommand("pump"));
+
+    expect((synced.entities[0] as BlockReferenceEntity).attributes).toEqual({ TAG: { value: "B-9" }, MODEL: { value: "MODEL-default" } });
+    expect(history.undo()).toEqual(document);
+  });
+
+  it("reorders attribute definitions in place", () => {
+    const document = documentWith(insert());
+    const history = new CommandHistory(document);
+    const reordered = history.execute(new ReorderBlockAttributesCommand("pump", ["MAKER", "TAG", "MODEL"]));
+
+    expect(reordered.blocks![0]!.entities.map((entity) => entity.id)).toEqual(["body", "a3", "a1", "a2"]);
+    expect(history.undo()).toEqual(document);
+  });
+
+  it("changes ATTDISP with undo and refreshes cached geometry", () => {
+    const document = documentWith(insert());
+    const history = new CommandHistory(document);
+    const before = getDocumentSpatialIndex(document);
+    const off = history.execute(new SetAttributeDisplayCommand("off"));
+
+    expect(off.attributeDisplay).toBe("off");
+    expect(getDocumentSpatialIndex(off)).not.toBe(before);
+    expect(history.undo()).toEqual(document);
+  });
+
+  it("moves attribute overrides off a deleted layer, with undo", () => {
+    const base = documentWith(insert({ attributes: { TAG: { value: "1", layerId: "notes" } } }));
+    const document: CadDocument = { ...base, layers: [...base.layers, { id: "notes", name: "Notes", color: "#fff", visible: true, locked: false, order: 1 }] };
+    const history = new CommandHistory(document);
+    const deleted = history.execute(new DeleteLayerCommand("notes"));
+
+    expect((deleted.entities[0] as BlockReferenceEntity).attributes).toEqual({ TAG: { value: "1" } });
+    expect(history.undo()).toEqual(document);
+  });
+
+  it("carries the values through move, mirror and nested inserts", () => {
+    const moved = moveEntity(insert(), { x: 5, y: 5 }) as BlockReferenceEntity;
+    const mirrored = mirrorEntity(insert(), { x: 0, y: 0 }, { x: 0, y: 1 }) as BlockReferenceEntity;
+    expect(moved.attributes!.TAG!.value).toBe("B-101");
+    expect(mirrored.attributes!.TAG!.value).toBe("B-101");
+
+    const skid: BlockDefinition = { name: "skid", basePoint: { x: 0, y: 0 }, entities: [insert({ id: "inner", position: { x: 0, y: 0 } })] };
+    const outer: BlockReferenceEntity = { id: "o", layerId: "layer_0", type: "block", blockName: "skid", position: { x: 1, y: 1 } };
+    expect(texts(expandBlockReference([PUMP, skid], outer)).map((text) => text.content)).toEqual(["B-101", "ACME"]);
+  });
+
+  it("stores height, rotation and justification typed as seen in the drawing", () => {
+    const definition = attributeDefinitions([{
+      id: "a", layerId: "layer_0", type: "text", position: { x: 0, y: 0 }, content: "TAG", height: 2,
+      attribute: { tag: "TAG", defaultValue: "x" }
+    }])[0]!;
+    const block: BlockDefinition = { name: "b", basePoint: { x: 0, y: 0 }, entities: [definition] };
+
+    // Inserções giradas, com escalas diferentes em X e Y e espelhadas.
+    for (const [scaleX, scaleY, turn] of [[2, 2, 0.4], [3, 1.5, 1.1], [-2, 2, -0.3], [1, -2, 2.5]] as const) {
+      const reference: BlockReferenceEntity = { id: "r", layerId: "layer_0", type: "block", blockName: "b", position: { x: 5, y: 7 }, rotation: turn, scaleX, scaleY };
+      const stored = attributeValueFromDrawing(reference, block, definition, { value: "v" }, { height: 8, rotation: -0.25, horizontalAlign: "right" });
+      const placed = attributeInDrawing({ ...reference, attributes: { TAG: stored } }, block, definition);
+
+      expect(placed.height).toBeCloseTo(8, 9);
+      expect(placed.rotation).toBeCloseTo(-0.25, 9);
+      expect(placed.horizontalAlign).toBe("right");
+      expect(stored.value).toBe("v");
+    }
   });
 });

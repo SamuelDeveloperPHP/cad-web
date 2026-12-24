@@ -4,6 +4,9 @@ import {
   ReplaceEntitiesCommand,
   ReplaceEntityCommand,
   UpdateEntityCommand,
+  blockReferenceGrips,
+  updateBlockReferenceByGrip,
+  type CadDocument,
   type CadEntity,
   type DimensionEntity,
   type EntityId
@@ -59,7 +62,8 @@ type PendingSelection = Readonly<{
   boxing: boolean;
 }>;
 
-// Entidades com grips editáveis: cotas (seleção única) e as geometrias com grips do kernel.
+// Entidades com grips editáveis: cotas (seleção única), inserções de bloco (inserção e atributos) e as
+// geometrias com grips do kernel.
 type GripEntity = CadEntity;
 
 type GripHit = Readonly<{
@@ -422,7 +426,7 @@ export class SelectTool implements CadTool {
     let entities: ReadonlyArray<CadEntity> | null;
 
     if (grip.operation === "stretch") {
-      const stretched = stretchGrip(grip, point);
+      const stretched = stretchGrip(grip, point, context.document);
       entities = stretched === null ? null : [stretched];
     } else {
       const transform = gripTransformFromPoint(grip.operation, grip.basePoint, point, context.unitScale);
@@ -441,7 +445,7 @@ export class SelectTool implements CadTool {
 
   private commitStretch(point: Point2D, context: ToolContext): ToolResult {
     const grip = this.grip!;
-    const updated = stretchGrip(grip, point);
+    const updated = stretchGrip(grip, point, context.document);
 
     if (updated === null) {
       return this.inputError(context, "[Grip] Invalid geometry for this point.");
@@ -602,11 +606,15 @@ export class SelectTool implements CadTool {
 }
 
 // Stretch: o grip vai para gripPoint + (ponto − base); com a base no próprio grip, o grip vai ao ponto.
-function stretchGrip(grip: GripEditState, point: Point2D): GripEntity | null {
+function stretchGrip(grip: GripEditState, point: Point2D, document: CadDocument): GripEntity | null {
   const target = { x: grip.gripPoint.x + point.x - grip.basePoint.x, y: grip.gripPoint.y + point.y - grip.basePoint.y };
 
   if (grip.baseEntity.type === "dimension") {
     return updateDimensionByGrip(grip.baseEntity as any, grip.gripId, target) as DimensionEntity;
+  }
+
+  if (grip.baseEntity.type === "block") {
+    return updateBlockReferenceByGrip(document.blocks, grip.baseEntity, grip.gripId, target);
   }
 
   if (!supportsEntityGrips(grip.baseEntity)) {
@@ -663,11 +671,15 @@ export function gripEntitiesOfSelection(document: ToolContext["document"], selec
     return [entities[0]!];
   }
 
-  const editable = entities.filter((entity) => supportsEntityGrips(entity));
+  const editable = entities.filter((entity) => entity.type === "block" || supportsEntityGrips(entity));
   return editable.length <= MAX_GRIP_ENTITIES ? editable : [];
 }
 
-function gripsOf(entity: GripEntity): ReadonlyArray<Readonly<{ id: string; point: Point2D }>> {
+function gripsOf(entity: GripEntity, document: CadDocument): ReadonlyArray<Readonly<{ id: string; point: Point2D }>> {
+  if (entity.type === "block") {
+    return blockReferenceGrips(document.blocks, entity, document.attributeDisplay);
+  }
+
   if (entity.type === "dimension") {
     return getDimensionGripPoints(entity as any);
   }
@@ -686,7 +698,7 @@ function findGripHit(context: ToolContext, event: ToolPointerEvent): GripHit | n
       continue;
     }
 
-    for (const grip of gripsOf(entity)) {
+    for (const grip of gripsOf(entity, context.document)) {
       const gripScreenPoint = worldToScreenPoint(grip.point, context.viewport);
       const gripDistance = distanceBetweenScreenPoints(event.screenPoint, gripScreenPoint);
 

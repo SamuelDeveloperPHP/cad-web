@@ -2,6 +2,9 @@ import {
   ClearDocumentCommand,
   CommandHistory,
   RedefineBlockCommand,
+  SetAttributeDisplayCommand,
+  SyncBlockAttributesCommand,
+  attributeDefinitions,
   blockNamesContaining,
   blockRedefinitionProblem,
   createBlockEditDocument,
@@ -25,6 +28,8 @@ import {
 import {
   InsertTool,
   ObjectSnapService,
+  type AttributeDefinitionRequest,
+  type AttributeValuesRequest,
   type CadPreview,
   type ToolContext,
   type ToolKeyboardEvent,
@@ -52,10 +57,21 @@ import {
   type GuideSettings
 } from "../services/guideSettingsStorage";
 import { createWebToolRegistry } from "../tools/toolRegistry";
+import { downloadAttributesCsv } from "../services/cadJsonExport";
 
-export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular";
+export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular";
+
+// Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
+// definição ou dos atributos de uma inserção.
+export type AttributeDialog =
+  | Readonly<{ kind: "values"; request: AttributeValuesRequest }>
+  | Readonly<{ kind: "define"; request: AttributeDefinitionRequest }>
+  | Readonly<{ kind: "editDefinition"; entityId: string }>
+  | Readonly<{ kind: "editReference"; entityId: string }>;
 
 const ACTIVE_CAD_TOOLS: ReadonlySet<string> = new Set<ActiveCadTool>([
+  "burst",
+  "attdef",
   "select",
   "line",
   "polyline",
@@ -166,6 +182,10 @@ export type CadStore = Readonly<{
   importDocument(document: CadDocument, options?: Readonly<{ zoomToFit?: boolean }>): boolean;
   blockEdit: BlockEditState | null;
   openBlockEditor(name: string): void;
+  attributeDialog: AttributeDialog | null;
+  // Abre a janela da definição de atributo ou dos atributos da inserção; false quando a entidade não tem.
+  openAttributeEditor(entityId: string): boolean;
+  closeAttributeDialog(): void;
   saveBlockEditor(): void;
   cancelBlockEditor(): void;
   // true (com aviso) quando há um bloco em edição: abrir, salvar em arquivo ou nuvem e desenho novo esperam.
@@ -237,6 +257,7 @@ export function useCadStore(): CadStore {
   const viewportInitializedRef = useRef(false);
   const viewportHistoryRef = useRef<Viewport[]>([]);
   const [activeTool, setActiveToolState] = useState<ActiveCadTool>("select");
+  const [attributeDialog, setAttributeDialog] = useState<AttributeDialog | null>(null);
   const [mouseWorld, setMouseWorld] = useState<Point2D>({ x: 0, y: 0 });
   const [selectedEntityIds, setSelectedEntityIds] = useState<ReadonlyArray<string>>([]);
   const [preview, setPreview] = useState<CadPreview | null>(null);
@@ -497,6 +518,13 @@ export function useCadStore(): CadStore {
             runCommandLineRef.current?.(answer.trim());
           }
         }, 0);
+      },
+      // Adiadas para depois do clique que as pediu, que senão tiraria o foco da janela recém-aberta.
+      requestAttributeValues: (request) => {
+        window.setTimeout(() => setAttributeDialog({ kind: "values", request }), 0);
+      },
+      requestAttributeDefinition: (request) => {
+        window.setTimeout(() => setAttributeDialog({ kind: "define", request }), 0);
       },
       cancelCurrentTool: () => setPreview(null)
     }),
@@ -923,7 +951,9 @@ export function useCadStore(): CadStore {
         ? "O bloco precisa de pelo menos um objeto."
         : problem === "cycle"
           ? "O bloco não pode conter ele mesmo."
-          : "O bloco não existe mais.");
+          : problem === "duplicate-tag"
+            ? "Há atributos com o mesmo identificador. Renomeie antes de salvar."
+            : "O bloco não existe mais.");
       return;
     }
 
@@ -951,6 +981,79 @@ export function useCadStore(): CadStore {
 
     closeBlockEditorLevel(level);
   }, [closeBlockEditorLevel]);
+
+  const closeAttributeDialog = useCallback(() => setAttributeDialog(null), []);
+
+  const openAttributeEditor = useCallback((entityId: string) => {
+    const entity = document.entities.find((candidate) => candidate.id === entityId);
+    const isDefinition = entity?.type === "text" && entity.attribute !== undefined;
+    const isReference = entity?.type === "block"
+      && attributeDefinitions(findBlockDefinition(document.blocks, entity.blockName)?.entities ?? []).length > 0;
+
+    if (entity === undefined || (!isDefinition && !isReference)) {
+      return false;
+    }
+
+    if (document.layers.find((layer) => layer.id === entity.layerId)?.locked === true) {
+      showMessage("A camada está bloqueada.");
+      return true;
+    }
+
+    setSelectedEntityIds([entityId]);
+    setAttributeDialog({ kind: isDefinition ? "editDefinition" : "editReference", entityId });
+    return true;
+  }, [document, showMessage]);
+
+  // Comandos de atributos da linha de comando; true quando o texto era um deles.
+  const runAttributeCommand = useCallback((command: string) => {
+    const match = /^(eattedit|attedit|ddatte|battman|attsync|attdisp|attext|eattext)(?:\s+(.+))?$/i.exec(command.trim());
+
+    if (match === null) {
+      return false;
+    }
+
+    const name = match[1]!.toLowerCase();
+    const argument = match[2]?.trim().toLowerCase();
+    const selected = document.entities.find((entity) => entity.type === "block" && selectedEntityIds.includes(entity.id));
+
+    if (name === "attext" || name === "eattext") {
+      showMessage(downloadAttributesCsv(document)
+        ? "Lista de atributos exportada em CSV."
+        : "Nenhuma inserção com atributos no desenho.");
+      return true;
+    }
+
+    if (name === "attdisp") {
+      const mode = argument === "normal" || argument === "on" || argument === "off" ? argument : null;
+
+      if (mode === null) {
+        showMessage(`ATTDISP: digite attdisp normal, on ou off (atual: ${document.attributeDisplay ?? "normal"}).`);
+      } else {
+        applyCommand(new SetAttributeDisplayCommand(mode));
+        showMessage(`Exibição dos atributos: ${mode}.`);
+      }
+      return true;
+    }
+
+    if (name === "attsync") {
+      const block = argument === undefined
+        ? (selected?.type === "block" ? selected.blockName : undefined)
+        : (document.blocks ?? []).find((candidate) => candidate.name.toLowerCase() === argument)?.name;
+
+      if (block === undefined) {
+        showMessage("Selecione uma inserção ou digite ATTSYNC seguido do nome do bloco.");
+      } else {
+        applyCommand(new SyncBlockAttributesCommand(block));
+        showMessage(`Atributos do bloco "${block}" sincronizados com a definição.`);
+      }
+      return true;
+    }
+
+    if (selected === undefined || !openAttributeEditor(selected.id)) {
+      showMessage("Selecione uma inserção de bloco com atributos.");
+    }
+    return true;
+  }, [applyCommand, document, openAttributeEditor, selectedEntityIds, showMessage]);
 
   const cancelInteraction = useCallback(() => {
     const context = createToolContext();
@@ -1003,6 +1106,10 @@ export function useCadStore(): CadStore {
 
       if (normalizedCommand === "bclose") {
         cancelBlockEditor();
+        return;
+      }
+
+      if (runAttributeCommand(command)) {
         return;
       }
 
@@ -1090,7 +1197,7 @@ export function useCadStore(): CadStore {
         processToolResult(toolRegistry.resolve(activeTool)?.onCommandInput(command, context) ?? { type: "none" });
       }
     },
-    [activeTool, cancelBlockEditor, openBlockEditor, saveBlockEditor, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
+    [activeTool, cancelBlockEditor, openBlockEditor, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
   );
 
   const getActiveToolContextMenu = useCallback((): ReadonlyArray<ToolMenuItem> | null => {
@@ -1160,6 +1267,9 @@ export function useCadStore(): CadStore {
       openBlockEditor,
       saveBlockEditor,
       cancelBlockEditor,
+      attributeDialog,
+      openAttributeEditor,
+      closeAttributeDialog,
       isBlockedByBlockEdit,
       cancelInteraction,
       runCommandLine,
@@ -1187,6 +1297,9 @@ export function useCadStore(): CadStore {
       openBlockEditor,
       saveBlockEditor,
       cancelBlockEditor,
+      attributeDialog,
+      openAttributeEditor,
+      closeAttributeDialog,
       isBlockedByBlockEdit,
       mouseWorld,
       panByScreenDelta,

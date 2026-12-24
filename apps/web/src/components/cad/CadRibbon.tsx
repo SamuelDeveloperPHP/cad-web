@@ -43,7 +43,10 @@ import {
   Type,
   Upload,
   Waves,
-  type LucideIcon
+  type LucideIcon,
+  Tag,
+  Ungroup,
+  SquarePen
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { ActiveCadTool } from "../../state/useCadStore";
@@ -57,6 +60,10 @@ type CadRibbonProps = Readonly<{
   onExport(): void;
   onExportSvg(): void;
   onExportDxf(): void;
+  onExportCsv(): void;
+  attributeDisplay: "normal" | "on" | "off";
+  onAttributeDisplayChange(mode: "normal" | "on" | "off"): void;
+  onEditAttributes(): void;
   onImport(): void;
   onImportSvg(): void;
   onImportDxf(): void;
@@ -157,6 +164,11 @@ const blockTools: ReadonlyArray<RibbonTool> = [
   { id: "insert", label: "Insert", icon: Component }
 ];
 
+const attributeTools: ReadonlyArray<RibbonTool> = [
+  { id: "attdef", label: "Definir", icon: Tag },
+  { id: "burst", label: "Burst", icon: Ungroup }
+];
+
 const dimensionTools: ReadonlyArray<RibbonTool> = [
   { id: "dimLinear", label: "Linear", icon: Ruler },
   { id: "dimAligned", label: "Alinhada", icon: Ruler },
@@ -176,8 +188,16 @@ export function CadRibbon(props: CadRibbonProps) {
   const exportActions: ReadonlyArray<RibbonAction> = [
     { label: "JSON", icon: Upload, onSelect: props.onExport, title: "Exportar JSON" },
     { label: "SVG", icon: Upload, onSelect: props.onExportSvg, title: "Exportar SVG" },
-    { label: "DXF", icon: Upload, onSelect: props.onExportDxf, title: "Exportar DXF (ASCII R12)" }
+    { label: "DXF", icon: Upload, onSelect: props.onExportDxf, title: "Exportar DXF (ASCII R12)" },
+    { label: "Atributos (CSV)", icon: Upload, onSelect: props.onExportCsv, title: "Exportar a lista de atributos dos blocos" }
   ];
+  const displayLabels = { normal: "Normal", on: "Mostrar todos", off: "Ocultar todos" } as const;
+  const displayActions: ReadonlyArray<RibbonAction> = (["normal", "on", "off"] as const).map((mode) => ({
+    label: `${props.attributeDisplay === mode ? "• " : ""}${displayLabels[mode]}`,
+    icon: mode === "off" ? EyeOff : Eye,
+    onSelect: () => props.onAttributeDisplayChange(mode),
+    title: `ATTDISP ${mode}`
+  }));
 
   return (
     <div className="cad-ribbon-shell">
@@ -242,11 +262,23 @@ export function CadRibbon(props: CadRibbonProps) {
         )}
 
         {activeTab === "inserir" && (
-          <RibbonGroup title="Blocos">
-            {blockTools.map((tool) => (
-              <RibbonToolButton key={tool.id} tool={tool} activeTool={props.activeTool} onToolChange={props.onToolChange} />
-            ))}
-          </RibbonGroup>
+          <>
+            <RibbonGroup title="Blocos">
+              {blockTools.map((tool) => (
+                <RibbonToolButton key={tool.id} tool={tool} activeTool={props.activeTool} onToolChange={props.onToolChange} />
+              ))}
+            </RibbonGroup>
+            <RibbonGroup title="Atributos">
+              {attributeTools.map((tool) => (
+                <RibbonToolButton key={tool.id} tool={tool} activeTool={props.activeTool} onToolChange={props.onToolChange} />
+              ))}
+              <button className="cad-ribbon-btn" type="button" onClick={props.onEditAttributes} title="Editar os atributos da inserção selecionada (EATTEDIT)">
+                <SquarePen size={20} />
+                <span>Editar</span>
+              </button>
+              <RibbonActionMenu label="Exibir" icon={Eye} actions={displayActions} />
+            </RibbonGroup>
+          </>
         )}
 
         {activeTab === "precisao" && (

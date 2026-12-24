@@ -7,7 +7,7 @@ import {
   type Point2D,
   type SnapType
 } from "@cad-web/cad-geometry";
-import { resolveDimensionStyle, type CadDocument, type DimensionEntity, type EntityId } from "@cad-web/cad-core";
+import { blockReferenceGrips, resolveDimensionStyle, type CadDocument, type DimensionEntity, type EntityId } from "@cad-web/cad-core";
 import type { Viewport } from "./types";
 import { worldToScreen } from "./viewport";
 import type { ScreenSize } from "./types";
@@ -243,7 +243,7 @@ export function renderEntityGrips2D(
   }
 
   const selected = new Set(selectedEntityIds);
-  const entities = document.entities.filter((entity) => selected.has(entity.id) && supportsEntityGrips(entity));
+  const entities = document.entities.filter((entity) => selected.has(entity.id) && (entity.type === "block" || supportsEntityGrips(entity)));
 
   if (entities.length === 0 || entities.length > (options.maxEntities ?? 50)) {
     return;
@@ -262,7 +262,11 @@ export function renderEntityGrips2D(
     }
 
     const shape = entity as unknown as GripEntityShape;
-    const frame = shape.type === "spline" ? splineControlFrame(shape) : [];
+    // Inserções de bloco: grips do ponto de inserção e de cada atributo visível.
+    const grips = entity.type === "block"
+      ? blockReferenceGrips(document.blocks, entity, document.attributeDisplay).map((grip) => ({ ...grip, shape: "square" as const }))
+      : getEntityGripPoints(shape);
+    const frame = entity.type !== "block" && shape.type === "spline" ? splineControlFrame(shape) : [];
 
     if (frame.length > 0) {
       context.strokeStyle = "rgba(148, 163, 184, 0.75)";
@@ -285,7 +289,7 @@ export function renderEntityGrips2D(
     context.fillStyle = "#0f172a";
     context.strokeStyle = "#60a5fa";
 
-    for (const grip of getEntityGripPoints(shape)) {
+    for (const grip of grips) {
       const point = worldToScreen(grip.point, viewport);
 
       if (grip.shape === "circle") {

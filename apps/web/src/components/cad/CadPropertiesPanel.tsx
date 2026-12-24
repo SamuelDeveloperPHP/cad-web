@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { blockReferenceScale, findBlockDefinition, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
+import { blockReferenceScale, findBlockDefinition, referenceAttributes, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
 import { lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
 import { workingLengthFormat } from "../../services/workingUnits";
 
@@ -38,7 +38,7 @@ const selectStyle = (disabled: boolean): React.CSSProperties => ({
 });
 
 // Área de texto de várias linhas que confirma no blur ou com Ctrl+Enter (Enter sozinho quebra a linha).
-function PropertyTextArea({ value, readOnly, onChange }: { value: string, readOnly?: boolean, onChange: (val: string) => void }) {
+function PropertyTextArea({ value, readOnly, allowEmpty, onChange }: { value: string, readOnly?: boolean, allowEmpty?: boolean, onChange: (val: string) => void }) {
   const [localValue, setLocalValue] = useState(value);
 
   useEffect(() => {
@@ -47,7 +47,8 @@ function PropertyTextArea({ value, readOnly, onChange }: { value: string, readOn
 
   const commit = () => {
     // O texto não pode ficar vazio (o formato exige conteúdo); nesse caso o valor anterior volta.
-    if (localValue.trim() === "") {
+    // Valores de atributo (allowEmpty) podem ficar vazios.
+    if (localValue.trim() === "" && allowEmpty !== true) {
       setLocalValue(value);
       return;
     }
@@ -527,6 +528,22 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
             <PropertyRow label="Rotation (°)"><PropertyInput value={worldRadiansToVisualDegrees(reference.rotation ?? 0).toFixed(2)} readOnly={isLocked} type="number" onChange={val => update({ rotation: visualDegreesToWorldRadians(parseNumber(val, worldRadiansToVisualDegrees(reference.rotation ?? 0))) })} /></PropertyRow>
             <PropertyRow label="Scale X"><PropertyInput value={scale.x} readOnly={isLocked} type="number" onChange={val => update({ scaleX: parseScale(val, scale.x) })} /></PropertyRow>
             <PropertyRow label="Scale Y"><PropertyInput value={scale.y} readOnly={isLocked} type="number" onChange={val => update({ scaleY: parseScale(val, scale.y) })} /></PropertyRow>
+            {referenceAttributes(cad.document.blocks, reference).map(({ definition: attdef, stored, value }) => {
+              const { tag, constant, multiline } = attdef.attribute;
+              const setValue = (next: string) => update({ attributes: { ...reference.attributes, [tag]: { ...stored, value: next } } });
+              return (
+                <PropertyRow key={`${reference.id}-${tag}`} label={tag}>
+                  {multiline === true && constant !== true
+                    ? <PropertyTextArea value={value} readOnly={isLocked} allowEmpty onChange={setValue} />
+                    : <PropertyInput value={value} readOnly={isLocked || constant === true} onChange={setValue} />}
+                </PropertyRow>
+              );
+            })}
+            {referenceAttributes(cad.document.blocks, reference).length > 0 && !isLocked && (
+              <div style={{ padding: 8 }}>
+                <button type="button" className="cad-cloud-btn" onClick={() => cad.openAttributeEditor(reference.id)}>Editar atributos…</button>
+              </div>
+            )}
           </>
         );
       })()}
@@ -535,9 +552,22 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
         const text = entity as TextEntity;
         return (
           <>
-            <PropertyRow label="Contents">
-              <PropertyTextArea value={text.content} readOnly={isLocked} onChange={val => handleUpdateSingle(text.id, { content: val } as any)} />
-            </PropertyRow>
+            {text.attribute === undefined ? (
+              <PropertyRow label="Contents">
+                <PropertyTextArea value={text.content} readOnly={isLocked} onChange={val => handleUpdateSingle(text.id, { content: val } as any)} />
+              </PropertyRow>
+            ) : (
+              <>
+                <PropertyRow label="Tag"><PropertyInput value={text.attribute.tag} readOnly /></PropertyRow>
+                <PropertyRow label="Prompt"><PropertyInput value={text.attribute.prompt ?? ""} readOnly /></PropertyRow>
+                <PropertyRow label="Default"><PropertyInput value={text.attribute.defaultValue} readOnly /></PropertyRow>
+                {!isLocked && (
+                  <div style={{ padding: 8 }}>
+                    <button type="button" className="cad-cloud-btn" onClick={() => cad.openAttributeEditor(text.id)}>Editar atributo…</button>
+                  </div>
+                )}
+              </>
+            )}
             <PropertyRow label={unitLabel("Height")}>
               <PropertyInput value={len.format(text.height)} readOnly={isLocked} type="number" onChange={val => { const h = len.parse(val, text.height); if (h > 0) handleUpdateSingle(text.id, { height: h } as any); }} />
             </PropertyRow>

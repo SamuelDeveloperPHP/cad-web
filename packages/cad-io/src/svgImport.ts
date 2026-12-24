@@ -52,6 +52,7 @@ type DocumentMeta = Partial<Pick<CadDocument, "units" | "displayUnit" | "activeL
   layers?: ReadonlyArray<CadLayer>;
   dimensionStyles?: ReadonlyArray<DimensionStyle>;
   blocks?: unknown;
+  attributeDisplay?: unknown;
 };
 
 const INHERITED_PROPERTIES = [
@@ -707,6 +708,7 @@ class SvgImporter {
       : dimensionStyles[0]!.id;
 
     const blocks = sanitizeBlocks(this.meta?.blocks);
+    const attributeDisplay = this.meta?.attributeDisplay === "on" || this.meta?.attributeDisplay === "off" ? this.meta.attributeDisplay : undefined;
 
     const document: CadDocument = {
       schemaVersion: CAD_IO_SCHEMA_VERSION,
@@ -718,6 +720,7 @@ class SvgImporter {
       dimensionStyles,
       activeDimensionStyleId,
       ...(blocks.length > 0 ? { blocks } : {}),
+      ...(attributeDisplay !== undefined ? { attributeDisplay } : {}),
       entities: this.entities
     };
 

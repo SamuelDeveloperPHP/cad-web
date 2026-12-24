@@ -23,11 +23,20 @@ import { TOOL_RESULT_NONE, type ToolResult } from "../contracts/ToolResult";
 type ExplodePhase = "selecting_objects" | "execute_explode";
 
 export class ExplodeTool implements CadTool {
-  readonly id = "explode";
-  readonly name = "Explode";
-  readonly aliases = ["x", "explode", "explodir"];
+  readonly id: string;
+  readonly name: string;
+  readonly aliases: string[];
 
   private phase: ExplodePhase = "selecting_objects";
+  private readonly label: string;
+
+  // mode "burst": só blocos, com os atributos virando texto com o valor (o BURST do AutoCAD).
+  constructor(private readonly mode: "explode" | "burst" = "explode") {
+    this.id = mode;
+    this.name = mode === "burst" ? "Burst" : "Explode";
+    this.aliases = mode === "burst" ? ["burst", "explodiratributos"] : ["x", "explode", "explodir"];
+    this.label = `[${this.name}]`;
+  }
 
   activate(context: ToolContext): void {
     // O metodo executa imediatamente se houver selecao valida, senao pede selecao.
@@ -39,7 +48,7 @@ export class ExplodeTool implements CadTool {
       return;
     }
 
-    context.showMessage("[Explode] Select objects");
+    context.showMessage(`${this.label} Select objects`);
   }
 
   deactivate(context: ToolContext): void {
@@ -63,7 +72,7 @@ export class ExplodeTool implements CadTool {
   onKeyDown(event: ToolKeyboardEvent, context: ToolContext): ToolResult {
     if (event.key === "Escape") {
       context.clearPreview();
-      context.showMessage("[Explode] Cancelled");
+      context.showMessage(`${this.label} Cancelled`);
       return { type: "cancel" };
     }
 
@@ -85,7 +94,7 @@ export class ExplodeTool implements CadTool {
 
   private runExplode(context: ToolContext): ToolResult {
     if (context.selection.entityIds.length === 0) {
-      context.showMessage("[Explode] Select objects");
+      context.showMessage(`${this.label} Select objects`);
       return TOOL_RESULT_NONE;
     }
 
@@ -109,7 +118,7 @@ export class ExplodeTool implements CadTool {
         continue;
       }
 
-      const pair = explodeEntityToPair(entity, context.document);
+      const pair = this.mode === "burst" && entity.type !== "block" ? null : explodeEntityToPair(entity, context.document, this.mode === "burst");
 
       if (pair === null) {
         unsupportedCount += 1;
@@ -122,21 +131,23 @@ export class ExplodeTool implements CadTool {
     if (explosions.length === 0) {
       // O fluxo da prioridade a layer locked porque normalmente sinaliza acao corretiva imediata.
       if (lockedCount > 0) {
-        context.showMessage("[Explode] Layer is locked");
-        return { type: "error", message: "[Explode] Layer is locked" };
+        context.showMessage(`${this.label} Layer is locked`);
+        return { type: "error", message: `${this.label} Layer is locked` };
       }
 
       // Como no AutoCAD, elipses, círculos, arcos, linhas e textos já são primitivas e não se decompõem.
-      const message = unsupportedCount > 0
-        ? "[Explode] Nothing to explode: only blocks, rectangles and polylines can be exploded (splines, ellipses, circles, arcs, lines and texts are already primitives)"
-        : "[Explode] Nothing to explode";
+      const message = this.mode === "burst"
+        ? "[Burst] Nothing to burst: select block inserts"
+        : unsupportedCount > 0
+          ? "[Explode] Nothing to explode: only blocks, rectangles and polylines can be exploded (splines, ellipses, circles, arcs, lines and texts are already primitives)"
+          : "[Explode] Nothing to explode";
       context.showMessage(message);
       return { type: "error", message };
     }
 
     if (unsupportedCount > 0 || lockedCount > 0) {
       // O aviso discreto e exibido quando parte da selecao foi ignorada, sem bloquear o sucesso parcial.
-      context.showMessage("[Explode] Some entities are not supported");
+      context.showMessage(`${this.label} Some entities are not supported`);
     }
 
     const command = new ExplodeEntitiesCommand(explosions);
@@ -174,11 +185,11 @@ function collectSelectedEntities(document: CadDocument, ids: ReadonlyArray<Entit
   return result;
 }
 
-function explodeEntityToPair(entity: CadEntity, document: CadDocument): ExplodeEntityPair | null {
+function explodeEntityToPair(entity: CadEntity, document: CadDocument, burst = false): ExplodeEntityPair | null {
   // O metodo decide se o tipo da entidade e suportado e gera o par original/resultado para o command.
   if (entity.type === "block") {
     // Um nível, como no AutoCAD: blocos aninhados continuam sendo referências.
-    const results = explodeBlockReference(document.blocks, entity, (source, index) => createExplodeId(source.type, entity.id, index), document);
+    const results = explodeBlockReference(document.blocks, entity, (source, index) => createExplodeId(source.type, entity.id, index), document, burst ? "value" : "definition");
     return results.length === 0 ? null : { originalEntity: entity, resultEntities: results };
   }
 

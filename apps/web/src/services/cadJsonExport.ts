@@ -1,6 +1,6 @@
-import type { CadDocument } from "@cad-web/cad-core";
+import { extractBlockAttributes, type CadDocument } from "@cad-web/cad-core";
 import { parseDxfBuffer, parseJsonDocument } from "./documentParser";
-import { encodeDxfBytes, parseSvgDocument, serializeCadDocument, serializeCadDocumentToDxf, serializeCadDocumentToSvg, type DxfImportResult } from "@cad-web/cad-io";
+import { encodeDxfBytes, parseSvgDocument, serializeBlockAttributesToCsv, serializeCadDocument, serializeCadDocumentToDxf, serializeCadDocumentToSvg, type DxfImportResult } from "@cad-web/cad-io";
 
 export function downloadCadDocument(document: CadDocument): void {
   const blob = new Blob([serializeCadDocument(document)], {
@@ -33,6 +33,21 @@ export function downloadDxfDocument(document: CadDocument): void {
 
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+// Lista de atributos (quantitativos); false quando nenhuma inserção tem atributos.
+export function downloadAttributesCsv(document: CadDocument): boolean {
+  if (extractBlockAttributes(document).rows.length === 0) {
+    return false;
+  }
+
+  const blob = new Blob([serializeBlockAttributesToCsv(document)], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = documentCreateDownloadAnchor(url, "cad-web-atributos.csv");
+
+  anchor.click();
+  URL.revokeObjectURL(url);
+  return true;
 }
 
 export async function readCadDocumentFile(file: File): Promise<CadDocument> {

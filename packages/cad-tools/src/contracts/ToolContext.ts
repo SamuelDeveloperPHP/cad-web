@@ -1,4 +1,4 @@
-import type { CadDocument, EntityId } from "@cad-web/cad-core";
+import type { AttributeDefinition, CadDocument, EntityId, TextEntity } from "@cad-web/cad-core";
 import type { Point2D, SnapEntity, SnapResult } from "@cad-web/cad-geometry";
 import type { ToolPointerEvent } from "./ToolEvent";
 import type { CadCommand, CadPreview } from "./ToolResult";
@@ -34,6 +34,34 @@ export type NumericInputRequest = Readonly<{
   max?: number;
 }>;
 
+// Atributo cujo valor a inserção pergunta.
+export type AttributeValueField = Readonly<{
+  tag: string;
+  prompt: string;
+  defaultValue: string;
+  verify?: boolean;
+  multiline?: boolean;
+}>;
+
+export type AttributeValuesRequest = Readonly<{
+  blockName: string;
+  fields: ReadonlyArray<AttributeValueField>;
+  onConfirm(values: Readonly<Record<string, string>>): void;
+  onCancel(): void;
+}>;
+
+// O que o ATTDEF define antes de posicionar: o atributo e a aparência do texto (já em unidades do desenho).
+export type AttributeDefinitionSettings = Readonly<{ attribute: AttributeDefinition }>
+  & Readonly<Pick<TextEntity, "height" | "rotation" | "horizontalAlign">>;
+
+export type AttributeDefinitionRequest = Readonly<{
+  initial: AttributeDefinitionSettings | null;
+  // Identificadores que não podem se repetir (os do bloco aberto no editor).
+  usedTags: ReadonlyArray<string>;
+  onConfirm(settings: AttributeDefinitionSettings): void;
+  onCancel(): void;
+}>;
+
 export interface ToolContext {
   // O contexto fornece apenas capacidades controladas para impedir que ferramentas alterem o documento diretamente.
   readonly document: CadDocument;
@@ -60,6 +88,9 @@ export interface ToolContext {
 
   showMessage(message: string): void;
   requestNumericInput(options: NumericInputRequest): void;
+  // Janelas de atributos. Sem elas (ex.: testes e automação) a inserção usa os valores padrão.
+  requestAttributeValues?(request: AttributeValuesRequest): void;
+  requestAttributeDefinition?(request: AttributeDefinitionRequest): void;
 
   cancelCurrentTool(): void;
 }
