@@ -27,6 +27,8 @@ export type CadJsonDocument = Readonly<{
   activeDimensionStyleId?: string;
   // Definições de bloco (opcional: documentos sem blocos não trazem o campo).
   blocks?: ReadonlyArray<BlockDefinition>;
+  // Exibição dos atributos (ATTDISP); ausente = "normal".
+  attributeDisplay?: CadDocument["attributeDisplay"];
   entities: ReadonlyArray<CadEntity>;
 }>;
 
@@ -61,6 +63,7 @@ export function toCadJsonDocument(document: CadDocument, options: CadJsonExportO
     dimensionStyles: document.dimensionStyles,
     activeDimensionStyleId: document.activeDimensionStyleId,
     ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {}),
+    ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {}),
     entities: document.entities
   };
 }
@@ -96,6 +99,9 @@ export function* createCadJsonChunks(
   }
   if (nativeDocument.blocks) {
     yield `${indent}"blocks": ${JSON.stringify(nativeDocument.blocks)}${separator}`;
+  }
+  if (nativeDocument.attributeDisplay) {
+    yield `${indent}"attributeDisplay": ${JSON.stringify(nativeDocument.attributeDisplay)}${separator}`;
   }
   yield `${indent}"entities": [${newline}`;
 
@@ -152,6 +158,7 @@ export function validateCadDocument(document: CadDocument): void {
   }
 
   validateBlockDefinitions(document.blocks);
+  assertOneOf(document.attributeDisplay, ["normal", "on", "off"], "$.attributeDisplay");
 }
 
 function validateBlockDefinitions(blocks: unknown): void {
@@ -213,6 +220,7 @@ function fromNativeCadJsonDocument(source: Record<string, unknown>): CadDocument
     dimensionStyles: (source.dimensionStyles as ReadonlyArray<DimensionStyle>) ?? [createFallbackDimensionStyle()],
     activeDimensionStyleId: (source.activeDimensionStyleId as string) ?? "dimstyle_standard",
     ...(source.blocks !== undefined ? { blocks: source.blocks as ReadonlyArray<BlockDefinition> } : {}),
+    ...(source.attributeDisplay !== undefined ? { attributeDisplay: source.attributeDisplay as NonNullable<CadDocument["attributeDisplay"]> } : {}),
     entities: source.entities as ReadonlyArray<CadEntity>
   };
 
@@ -454,6 +462,8 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
       }
     }
 
+    validateAttributeValues((entity as { attributes?: unknown }).attributes, `${path}.attributes`);
+
     return;
   }
 
@@ -479,10 +489,85 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
       }
     }
 
+    validateAttributeDefinition((entity as { attribute?: unknown }).attribute, `${path}.attribute`);
     return;
   }
 
   throw new CadIoValidationError(`CAD entity type '${(entity as any).type}' is not supported by this schema`, `${path}.type`);
+}
+
+// Definição de atributo: identificador sem espaços, valor padrão (pode ser vazio) e os modos.
+function validateAttributeDefinition(value: unknown, path: string): void {
+  if (value === undefined) {
+    return;
+  }
+
+  if (!isRecord(value)) {
+    throw new CadIoValidationError("Attribute definition must be an object", path);
+  }
+
+  assertString(value.tag, `${path}.tag`);
+
+  if (/\s/.test(value.tag)) {
+    throw new CadIoValidationError("Attribute tag must not contain spaces", `${path}.tag`);
+  }
+
+  if (typeof value.defaultValue !== "string") {
+    throw new CadIoValidationError("Attribute default value must be a string", `${path}.defaultValue`);
+  }
+
+  if (value.prompt !== undefined && typeof value.prompt !== "string") {
+    throw new CadIoValidationError("Attribute prompt must be a string", `${path}.prompt`);
+  }
+
+  for (const flag of ["invisible", "constant", "verify", "preset", "multiline"]) {
+    if (value[flag] !== undefined && typeof value[flag] !== "boolean") {
+      throw new CadIoValidationError("Attribute mode must be a boolean", `${path}.${flag}`);
+    }
+  }
+}
+
+// Valores e ajustes dos atributos de uma inserção, pelo identificador.
+function validateAttributeValues(value: unknown, path: string): void {
+  if (value === undefined) {
+    return;
+  }
+
+  if (!isRecord(value) || Array.isArray(value)) {
+    throw new CadIoValidationError("Block attributes must be an object", path);
+  }
+
+  for (const [tag, entry] of Object.entries(value)) {
+    const entryPath = `${path}.${tag}`;
+
+    if (!isRecord(entry)) {
+      throw new CadIoValidationError("Attribute value must be an object", entryPath);
+    }
+
+    for (const field of ["value", "color", "layerId"]) {
+      if (entry[field] !== undefined && typeof entry[field] !== "string") {
+        throw new CadIoValidationError("Value must be a string", `${entryPath}.${field}`);
+      }
+    }
+
+    if (entry.position !== undefined) {
+      validatePoint(entry.position, `${entryPath}.position`);
+    }
+
+    if (entry.height !== undefined) {
+      assertPositiveNumber(entry.height, `${entryPath}.height`);
+    }
+
+    if (entry.rotation !== undefined) {
+      assertFiniteNumber(entry.rotation, `${entryPath}.rotation`);
+    }
+
+    assertOneOf(entry.horizontalAlign, ["left", "center", "right"], `${entryPath}.horizontalAlign`);
+
+    if (entry.invisible !== undefined && typeof entry.invisible !== "boolean") {
+      throw new CadIoValidationError("Attribute visibility must be a boolean", `${entryPath}.invisible`);
+    }
+  }
 }
 
 function validatePoint(value: unknown, path: string): void {

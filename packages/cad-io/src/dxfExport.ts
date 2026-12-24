@@ -1,9 +1,15 @@
 import {
-  expandBlockReference,
+  attributeDefinitions,
+  attributeInDrawing,
+  dimensionPrimitives,
+  findBlockDefinition,
+  isAttributeDefinition,
   resolveDimensionStyle,
   type AlignedDimensionDef,
   type AngularDimensionDef,
+  type AttributeDefinitionEntity,
   type BlockDefinition,
+  type BlockReferenceEntity,
   type CadDocument,
   type CadEntity,
   type DimensionEntity,
@@ -38,7 +44,10 @@ import { DXF_DEFAULT_TEXT_STYLE, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } fro
 //   O inverso (que faz ida e volta exata) e, em graus: clockwise ? (50=-end, 51=-start)
 //   : (50=-start, 51=-end). O DXF sempre percorre o arco no sentido anti-horario de 50 a 51.
 // - Curvas sem primitiva nativa no R12 (elipse, spline) sao achatadas em POLYLINE (geometria exata
-//   dentro da tesselacao). Referencias de bloco sao expandidas na geometria.
+//   dentro da tesselacao).
+// - Blocos saem como BLOCK + INSERT nativos, com ATTDEF na definicao e ATTRIB em cada insercao. Dentro do
+//   bloco, as entidades da camada base vao para a camada "0" (a que herda a camada da insercao no CAD).
+//   O R12 nao tem atributo de varias linhas: o valor sai em uma linha.
 // - Cotas viram DIMENSION nativa (editavel no CAD de destino) com um bloco anonimo *Dn que guarda o
 //   desenho exato (linhas, terminadores e texto) calculado pelo mesmo kernel usado na tela. Os estilos
 //   de cota usados vao na tabela DIMSTYLE, para uma atualizacao da cota manter a aparencia.
@@ -144,6 +153,13 @@ function uniqueSymbolName(name: string, used: Set<string>): string {
   return candidate;
 }
 
+// O que a escrita de entidades precisa: o documento e os nomes R12 de camadas e blocos.
+type ExportContext = Readonly<{
+  document: CadDocument;
+  layerNameById: Map<string, string>;
+  blockNames: ReadonlyMap<string, string>;
+}>;
+
 class DxfWriter {
   private readonly lines: string[] = [];
 
@@ -167,17 +183,23 @@ export function serializeCadDocumentToDxf(document: CadDocument): string {
   }
 
   const dimensions = prepareDimensions(document);
+  const usedBlockNames = new Set<string>();
+  const context: ExportContext = {
+    document,
+    layerNameById,
+    blockNames: new Map((document.blocks ?? []).map((block) => [block.name, uniqueSymbolName(block.name, usedBlockNames)]))
+  };
 
-  writeHeader(writer, dimensions);
+  writeHeader(writer, document, dimensions);
   writeTables(writer, document, layerNameById, dimensions);
-  writeBlocks(writer, dimensions, layerNameById);
-  writeEntities(writer, document, dimensions, layerNameById);
+  writeBlocks(writer, context, dimensions);
+  writeEntities(writer, context, dimensions);
 
   writer.tag(0, "EOF");
   return writer.toString();
 }
 
-function writeHeader(writer: DxfWriter, dimensions: DimensionExport): void {
+function writeHeader(writer: DxfWriter, document: CadDocument, dimensions: DimensionExport): void {
   writer.tag(0, "SECTION");
   writer.tag(2, "HEADER");
   writer.tag(9, "$ACADVER");
@@ -186,6 +208,10 @@ function writeHeader(writer: DxfWriter, dimensions: DimensionExport): void {
   writer.tag(3, "ANSI_1252");
   writer.tag(9, "$INSUNITS");
   writer.tag(70, 4); // 4 = milimetros (unidade base do documento)
+  if (document.attributeDisplay !== undefined) {
+    writer.tag(9, "$ATTMODE");
+    writer.tag(70, { off: 0, normal: 1, on: 2 }[document.attributeDisplay]);
+  }
   if (dimensions.styles.size > 0) {
     // O R12 nao tem casas decimais por estilo de cota: vale a maior, para uma cota regenerada nao perder casas.
     const precision = Math.max(...[...dimensions.styles.values()].map((style) => style.precision));
@@ -229,16 +255,11 @@ function writeTables(
   writer.tag(0, "ENDSEC");
 }
 
-function writeEntities(
-  writer: DxfWriter,
-  document: CadDocument,
-  dimensions: DimensionExport,
-  layerNameById: Map<string, string>
-): void {
+function writeEntities(writer: DxfWriter, context: ExportContext, dimensions: DimensionExport): void {
+  const { document, layerNameById } = context;
   writer.tag(0, "SECTION");
   writer.tag(2, "ENTITIES");
 
-  const blocks = document.blocks ?? [];
   let dimensionIndex = 0;
   for (const entity of document.entities) {
     if (entity.type === "dimension") {
@@ -249,7 +270,7 @@ function writeEntities(
         writeDimension(writer, prepared, layerNameById);
       }
     } else {
-      writeEntity(writer, entity, layerNameById, document);
+      writeEntity(writer, entity, context);
     }
   }
 
@@ -269,7 +290,8 @@ function startEntity(writer: DxfWriter, type: string, entity: CadEntity, layerNa
   }
 }
 
-function writeEntity(writer: DxfWriter, entity: CadEntity, layerNameById: Map<string, string>, document: CadDocument): void {
+function writeEntity(writer: DxfWriter, entity: CadEntity, context: ExportContext): void {
+  const { layerNameById } = context;
   switch (entity.type) {
     case "line":
       startEntity(writer, "LINE", entity, layerNameById);
@@ -321,20 +343,109 @@ function writeEntity(writer: DxfWriter, entity: CadEntity, layerNameById: Map<st
       writePolyline(writer, entity, layerNameById, sampleSpline(entity), (entity as SplineEntity).closed);
       break;
     case "text":
-      writeText(writer, entity, layerNameById);
-      break;
-    case "block": {
-      // Referencia de bloco: exporta a geometria expandida (um nivel pode conter blocos aninhados).
-      // Cotas dentro do bloco ja chegam como o desenho delas (linhas, setas e texto), como na tela.
-      for (const part of expandBlockReference(document.blocks, entity, document)) {
-        writeEntity(writer, part, layerNameById, document);
+      if (isAttributeDefinition(entity)) {
+        writeAttributeDefinition(writer, entity, layerNameById);
+      } else {
+        writeText(writer, entity, layerNameById);
       }
       break;
-    }
+    case "block":
+      writeInsert(writer, entity, context);
+      break;
+    case "dimension":
+      // No desenho as cotas tem escrita propria (writeDimension); dentro de um bloco vai o desenho delas,
+      // como na tela.
+      for (const part of dimensionPrimitives(entity, context.document)) {
+        writeEntity(writer, part, context);
+      }
+      break;
     default:
-      // As cotas tem escrita propria (writeDimension).
       break;
   }
+}
+
+// Flags do codigo 70 de ATTDEF e ATTRIB.
+function attributeFlags(definition: AttributeDefinitionEntity, invisible: boolean): number {
+  const { constant, verify, preset } = definition.attribute;
+  return (invisible ? 1 : 0) | (constant === true ? 2 : 0) | (verify === true ? 4 : 0) | (preset === true ? 8 : 0);
+}
+
+// Campos de texto comuns a ATTDEF e ATTRIB, posicionados na linha de base como os TEXT.
+function writeAttributeText(writer: DxfWriter, text: TextEntity, value: string, tag: string, flags: number, prompt: string | null): void {
+  const content = value.replace(/[\r\n]+/g, " ");
+  // O layout usa o texto em uma linha so; um valor vazio ainda precisa da ancora.
+  const line = textLayout({ ...text, content: content === "" ? tag : content }).lines[0]!;
+  const rotation = toDxfDegrees(-(text.rotation ?? 0));
+  const horizontal = { left: 0, center: 1, right: 2 }[text.horizontalAlign ?? "left"];
+
+  writePoint(writer, 10, line.origin);
+  writer.tag(40, text.height * DXF_TEXT_CAP_RATIO);
+  writer.tag(1, encodeDxfText(content));
+  if (prompt !== null) {
+    writer.tag(3, encodeDxfText(prompt));
+  }
+  writer.tag(2, encodeDxfText(tag));
+  writer.tag(70, flags);
+  if (rotation !== 0) {
+    writer.tag(50, rotation);
+  }
+  writer.tag(7, textStyleFor(text.fontFamily).name);
+  if (horizontal !== 0) {
+    writer.tag(72, horizontal);
+    writePoint(writer, 11, line.origin);
+  }
+}
+
+function writeAttributeDefinition(writer: DxfWriter, entity: AttributeDefinitionEntity, layerNameById: Map<string, string>): void {
+  const { tag, prompt, defaultValue, invisible } = entity.attribute;
+  startEntity(writer, "ATTDEF", entity, layerNameById);
+  writeAttributeText(writer, entity, defaultValue, tag, attributeFlags(entity, invisible === true), prompt ?? "");
+}
+
+/**
+ * INSERT com um ATTRIB por atributo nao constante (os constantes sao desenhados pela definicao). O INSERT
+ * gira no sentido oposto ao do documento porque o Y e invertido; as escalas nao mudam.
+ */
+function writeInsert(writer: DxfWriter, entity: BlockReferenceEntity, context: ExportContext): void {
+  const { document, layerNameById } = context;
+  const definition = findBlockDefinition(document.blocks, entity.blockName);
+  const name = context.blockNames.get(entity.blockName);
+
+  if (definition === undefined || name === undefined) {
+    return;
+  }
+
+  const attributes = attributeDefinitions(definition.entities).filter((attribute) => attribute.attribute.constant !== true);
+
+  startEntity(writer, "INSERT", entity, layerNameById);
+  if (attributes.length > 0) {
+    writer.tag(66, 1);
+  }
+  writer.tag(2, name);
+  writePoint(writer, 10, entity.position);
+  writer.tag(41, entity.scaleX ?? 1);
+  writer.tag(42, entity.scaleY ?? 1);
+  writer.tag(43, 1);
+  const rotation = toDxfDegrees(-(entity.rotation ?? 0));
+  if (rotation !== 0) {
+    writer.tag(50, rotation);
+  }
+
+  if (attributes.length === 0) {
+    return;
+  }
+
+  for (const attribute of attributes) {
+    const stored = entity.attributes?.[attribute.attribute.tag];
+    const text = attributeInDrawing(entity, definition, attribute);
+    const invisible = stored?.invisible ?? attribute.attribute.invisible ?? false;
+
+    startEntity(writer, "ATTRIB", text, layerNameById);
+    writeAttributeText(writer, text, text.content, attribute.attribute.tag, attributeFlags(attribute, invisible), null);
+  }
+
+  writer.tag(0, "SEQEND");
+  writer.tag(8, layerName(entity, layerNameById));
 }
 
 // POLYLINE R12 (POLYLINE + VERTEX + SEQEND), com Y invertido em cada vertice.
@@ -398,14 +509,19 @@ function textStyleFor(fontFamily: string | undefined): Readonly<{ name: string; 
 function writeTextStyleTable(writer: DxfWriter, document: CadDocument, dimensions: DimensionExport): void {
   const styles = new Map<string, string>();
   const add = (entity: CadEntity): void => {
-    if (entity.type === "block") {
-      expandBlockReference(document.blocks, entity, document).forEach(add);
-    } else if (entity.type === "text") {
+    if (entity.type === "text") {
       const style = textStyleFor(entity.fontFamily);
       styles.set(style.name, style.font);
     }
   };
   document.entities.forEach(add);
+  for (const block of document.blocks ?? []) {
+    block.entities.forEach(add);
+    // As cotas dentro de blocos saem como o desenho delas, com o texto no estilo padrao.
+    if (block.entities.some((entity) => entity.type === "dimension")) {
+      styles.set(DXF_DEFAULT_TEXT_STYLE, "arial.ttf");
+    }
+  }
   if (dimensions.items.length > 0) {
     styles.set(DXF_DEFAULT_TEXT_STYLE, "arial.ttf");
   }
@@ -748,12 +864,21 @@ function writeDimensionStyleTable(writer: DxfWriter, dimensions: DimensionExport
   writer.tag(0, "ENDTAB");
 }
 
-function writeBlocks(writer: DxfWriter, dimensions: DimensionExport, layerNameById: Map<string, string>): void {
-  if (dimensions.items.length === 0) {
+function writeBlocks(writer: DxfWriter, context: ExportContext, dimensions: DimensionExport): void {
+  const { document, layerNameById } = context;
+  const definitions = document.blocks ?? [];
+  if (dimensions.items.length === 0 && definitions.length === 0) {
     return;
   }
   writer.tag(0, "SECTION");
   writer.tag(2, "BLOCKS");
+
+  // Dentro do bloco, a camada base vira a "0", que no CAD herda a camada da insercao.
+  const inside: ExportContext = { ...context, layerNameById: new Map(layerNameById).set("layer_0", "0").set("", "0") };
+
+  for (const block of definitions) {
+    writeBlockDefinition(writer, block, inside);
+  }
 
   for (const item of dimensions.items) {
     writer.tag(0, "BLOCK");
@@ -768,6 +893,23 @@ function writeBlocks(writer: DxfWriter, dimensions: DimensionExport, layerNameBy
   }
 
   writer.tag(0, "ENDSEC");
+}
+
+function writeBlockDefinition(writer: DxfWriter, block: BlockDefinition, context: ExportContext): void {
+  const name = context.blockNames.get(block.name)!;
+  const hasAttributes = attributeDefinitions(block.entities).some((entity) => entity.attribute.constant !== true);
+
+  writer.tag(0, "BLOCK");
+  writer.tag(8, "0");
+  writer.tag(2, name);
+  writer.tag(70, hasAttributes ? 2 : 0);
+  writePoint(writer, 10, block.basePoint);
+  writer.tag(3, name);
+  for (const entity of block.entities) {
+    writeEntity(writer, entity, context);
+  }
+  writer.tag(0, "ENDBLK");
+  writer.tag(8, "0");
 }
 
 // A cota com a cor de linha do estilo, quando ha; sem ela vale a cor da entidade ou da camada.

@@ -1,11 +1,14 @@
 import {
   CreateBlockCommand,
   SetBlockBasePointCommand,
+  createAttributeValues,
+  duplicateAttributeTag,
   type BlockDefinition,
   type BlockReferenceEntity,
   type CadEntity
 } from "@cad-web/cad-core";
 import type { Point2D } from "@cad-web/cad-geometry";
+import { promptedFields } from "../draw/InsertTool";
 import type { CadTool } from "../contracts/CadTool";
 import type { ToolContext } from "../contracts/ToolContext";
 import type { ToolKeyboardEvent, ToolPointerEvent } from "../contracts/ToolEvent";
@@ -49,6 +52,14 @@ export class BlockTool implements CadTool {
 
     if (this.sources.length === 0) {
       context.showMessage("[Block] Select objects first, then run BLOCK.");
+      return;
+    }
+
+    const repeated = duplicateAttributeTag(this.sources);
+
+    if (repeated !== null) {
+      this.sources = [];
+      context.showMessage(`[Block] Two attribute definitions use the tag "${repeated}". Rename one before creating the block.`);
       return;
     }
 
@@ -136,17 +147,31 @@ export class BlockTool implements CadTool {
       blockName: name,
       position: this.basePoint!
     };
-    const command = new CreateBlockCommand(definition, this.sources.map((entity) => entity.id), reference);
+    const count = this.sources.length;
+    const sourceIds = this.sources.map((entity) => entity.id);
+    const create = (values?: Readonly<Record<string, string>>): ToolResult => {
+      const attributes = createAttributeValues(definition, values);
+      const command = new CreateBlockCommand(definition, sourceIds, { ...reference, ...(attributes !== undefined ? { attributes } : {}) });
 
-    context.executeCommand(command);
-    context.selectEntities([reference.id]);
+      context.executeCommand(command);
+      context.selectEntities([reference.id]);
+      context.showMessage(`[Block] Block "${name}" created with ${count} object${count === 1 ? "" : "s"}. Use INSERT to place it.`);
+      return { type: "command", command };
+    };
+
     context.clearPreview();
-    context.showMessage(`[Block] Block "${name}" created with ${this.sources.length} object${this.sources.length === 1 ? "" : "s"}. Use INSERT to place it.`);
     this.sources = [];
     this.basePoint = null;
     this.stage = "base_point";
+    const fields = promptedFields(definition);
 
-    return { type: "command", command };
+    if (fields.length > 0 && context.requestAttributeValues !== undefined) {
+      // Fechar a janela mantém os valores padrão: o bloco em si já foi pedido.
+      context.requestAttributeValues({ blockName: name, fields, onConfirm: (values) => create(values), onCancel: () => create() });
+      return TOOL_RESULT_NONE;
+    }
+
+    return create();
   }
 
   private fail(context: ToolContext, message: string): ToolResult {

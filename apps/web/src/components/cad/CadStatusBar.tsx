@@ -65,6 +65,8 @@ const toolLabels: Record<ActiveCadTool, string> = {
   arrayPolar: "Array Polar",
   arrayPath: "Path Array",
   explode: "Explode",
+  burst: "Burst",
+  attdef: "Attribute",
   erase: "Erase",
   pan: "Pan",
   zoomWindow: "Zoom Window",

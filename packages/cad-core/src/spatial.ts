@@ -536,6 +536,7 @@ export function getDocumentSpatialIndex(document: CadDocument): SpatialIndex {
     && cached.document.dimensionStyles === document.dimensionStyles
     && cached.document.units === document.units
     && cached.document.displayUnit === document.displayUnit
+    && cached.document.attributeDisplay === document.attributeDisplay
   ) {
     return cached.index;
   }

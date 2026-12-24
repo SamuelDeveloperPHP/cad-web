@@ -27,6 +27,7 @@ import {
   ArrayPolarTool,
   PathArrayTool,
   ExplodeTool,
+  AttributeDefinitionTool,
   EraseTool,
   DimLinearTool,
   DimAlignedTool,
@@ -65,6 +66,8 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new ArrayPolarTool());
   registry.register(new PathArrayTool());
   registry.register(new ExplodeTool());
+  registry.register(new ExplodeTool("burst"));
+  registry.register(new AttributeDefinitionTool());
   registry.register(new EraseTool());
   registry.register(new DimLinearTool());
   registry.register(new DimAlignedTool());

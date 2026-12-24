@@ -1,14 +1,24 @@
 import {
+  attributeDefinitions,
+  attributeInDrawing,
+  blockReferenceMatrix,
   createEmptyDocument,
   decomposeBlockLinear,
+  findBlockDefinition,
+  isAttributeDefinition,
+  normalizeAttributeTag,
+  pointInBlockDefinition,
+  type AttributeDefinitionEntity,
+  type AttributeValue,
   type BlockDefinition,
   type BlockReferenceEntity,
   type CadDisplayUnit,
   type CadDocument,
   type CadEntity,
-  type CadLayer
+  type CadLayer,
+  type TextEntity
 } from "@cad-web/cad-core";
-import { fitPointsToBezierChain, visualDegreesToWorldRadians, type Point2D } from "@cad-web/cad-geometry";
+import { fitPointsToBezierChain, textLayout, visualDegreesToWorldRadians, type Point2D } from "@cad-web/cad-geometry";
 import { aciToHex, trueColorToHex } from "./dxfColors";
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
 import { decodeDxfText, stripMtextFormatting, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } from "./dxfText";
@@ -25,6 +35,8 @@ import { validateCadDocument } from "./json";
  *   escala, rotação, matriz de linhas × colunas e extrusão (0,0,−1)) e as entidades LINE, LWPOLYLINE, POLYLINE
  *   (2D, com bulge → arcos), CIRCLE, ARC, ELLIPSE, SPLINE, TEXT, MTEXT, SOLID/TRACE, LEADER, HATCH (contornos) e
  *   DIMENSION (a geometria do bloco anônimo) são importados; o restante é contado no relatório.
+ * - Atributos: ATTDEF vira definição de atributo, os ATTRIB viram os valores (e ajustes) de cada inserção e
+ *   $ATTMODE vira a exibição dos atributos.
  * - Entidades do espaço papel e invisíveis são ignoradas.
  */
 
@@ -217,18 +229,19 @@ const UNIT_TO_MM: Readonly<Record<number, Readonly<{ name: string; factor: numbe
   21: { name: "US survey feet", factor: 304.8006 }
 };
 
-function readInsertUnits(groups: Groups, section: Readonly<{ start: number; end: number }> | undefined): number {
+// Valor inteiro de uma variável do cabeçalho; undefined quando ausente.
+function readHeaderInteger(groups: Groups, section: Readonly<{ start: number; end: number }> | undefined, variable: string): number | undefined {
   if (section === undefined) {
-    return 0;
+    return undefined;
   }
 
   for (let index = section.start; index < section.end; index += 1) {
-    if (groups.codes[index] === 9 && groups.values[index]!.trim() === "$INSUNITS") {
+    if (groups.codes[index] === 9 && groups.values[index]!.trim() === variable) {
       return Number(groups.values[index + 1]?.trim() ?? 0) || 0;
     }
   }
 
-  return 0;
+  return undefined;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -264,6 +277,11 @@ function mapLineType(name: string | undefined): CadEntity["lineType"] | null {
   return /DASH|HIDDEN|CENTER|PHANTOM|DIVIDE|BORDER|ACAD_ISO/.test(upper) ? "dashed" : "solid";
 }
 
+type ImportedAttribute = Readonly<{ tag: string; flags: number; text: TextEntity }>;
+
+// anchor é a inserção à qual os ATTRIB se referem (a primeira de uma matriz de inserções).
+type PendingAttributes = Readonly<{ anchor: BlockReferenceEntity; attributes: ReadonlyArray<ImportedAttribute> }>;
+
 class DxfConverter {
   readonly layers: CadLayer[] = [];
   private readonly layerIds = new Map<string, string>();
@@ -271,6 +289,8 @@ class DxfConverter {
   private readonly skipped = new Map<string, number>();
   private readonly warnings: string[] = [];
   private counter = 0;
+  // ATTRIB de cada referência, resolvidos depois que todas as definições foram lidas.
+  readonly pendingAttributes = new WeakMap<BlockReferenceEntity, PendingAttributes>();
 
   constructor(private readonly scale: number) {}
 
@@ -457,7 +477,9 @@ class DxfConverter {
       case "MTEXT":
         return this.mtext(record, flip);
       case "INSERT":
-        return this.insert(record, flip);
+        return this.insert(record, flip, children);
+      case "ATTDEF":
+        return this.attributeDefinition(record, flip);
       case "DIMENSION":
         return this.dimension(record);
       case "SOLID":
@@ -693,29 +715,77 @@ class DxfConverter {
 
   private text(record: DxfRecord, flip: boolean): CadEntity[] {
     const content = decodeDxfText(record.str(1) ?? "");
-    const height = record.num(40, 0);
 
-    if (content.trim() === "" || !(height > EPSILON)) {
+    if (content.trim() === "" || !(record.num(40, 0) > EPSILON)) {
       return [];
     }
 
+    return [{ ...this.base(record, "text"), type: "text", content, ...this.textPlacement(record, flip, 73) }];
+  }
+
+  // Posição, altura, rotação e alinhamentos de TEXT (vertical no grupo 73) e de ATTDEF/ATTRIB (grupo 74).
+  private textPlacement(record: DxfRecord, flip: boolean, verticalCode: 73 | 74): Pick<TextEntity, "position" | "height" | "rotation" | "horizontalAlign" | "verticalAlign"> {
+    const height = record.num(40, 0);
     const horizontal = record.num(72, 0);
-    const vertical = record.num(73, 0);
+    const vertical = record.num(verticalCode, 0);
     // Com alinhamento diferente do padrão, o ponto de inserção é o segundo (11,21); 3 (aligned) e 5 (fit) ficam à esquerda.
     const useAlignmentPoint = (horizontal !== 0 || vertical !== 0) && horizontal !== 3 && horizontal !== 5 && record.str(11) !== undefined;
     const anchor = useAlignmentPoint ? { x: record.num(11, 0), y: record.num(21, 0) } : { x: record.num(10, 0), y: record.num(20, 0) };
     const rotation = visualDegreesToWorldRadians(flip ? 180 - record.num(50, 0) : record.num(50, 0));
 
-    return [{
-      ...this.base(record, "text"),
-      type: "text",
+    return {
       position: this.point(anchor.x, anchor.y, flip),
-      content,
       height: this.length((record.str(7) ?? "").trim().toUpperCase().startsWith(DXF_TEXT_STYLE_PREFIX) ? height / DXF_TEXT_CAP_RATIO : height),
       ...(rotation !== 0 ? { rotation } : {}),
       horizontalAlign: horizontal === 1 || horizontal === 4 ? "center" : horizontal === 2 ? "right" : "left",
       verticalAlign: horizontal === 4 ? "middle" : vertical === 1 ? "bottom" : vertical === 2 ? "middle" : vertical === 3 ? "top" : "baseline"
+    };
+  }
+
+  // ATTDEF: o texto exibido é o identificador; valor padrão (1), pergunta (3) e modos (70).
+  private attributeDefinition(record: DxfRecord, flip: boolean): CadEntity[] {
+    const tag = normalizeAttributeTag(decodeDxfText(record.str(2) ?? ""));
+
+    if (tag === "" || !(record.num(40, 0) > EPSILON)) {
+      this.skip("ATTDEF (without tag or height)");
+      return [];
+    }
+
+    const flags = record.num(70, 0);
+    const prompt = decodeDxfText(record.str(3) ?? "");
+
+    return [{
+      ...this.base(record, "attdef"),
+      type: "text",
+      content: tag,
+      ...this.textPlacement(record, flip, 74),
+      attribute: {
+        tag,
+        defaultValue: decodeDxfText(record.str(1) ?? ""),
+        ...(prompt !== "" ? { prompt } : {}),
+        ...((flags & 1) !== 0 ? { invisible: true } : {}),
+        ...((flags & 2) !== 0 ? { constant: true } : {}),
+        ...((flags & 4) !== 0 ? { verify: true } : {}),
+        ...((flags & 8) !== 0 ? { preset: true } : {})
+      }
     }];
+  }
+
+  private attribute(record: DxfRecord): ImportedAttribute | null {
+    const tag = normalizeAttributeTag(decodeDxfText(record.str(2) ?? ""));
+
+    if (tag === "" || !(record.num(40, 0) > EPSILON)) {
+      return null;
+    }
+
+    const flip = record.num(230, 1) < 0;
+    const { id, layerId, color } = this.base(record, "attrib");
+
+    return {
+      tag,
+      flags: record.num(70, 0),
+      text: { id, layerId, ...(color !== undefined ? { color } : {}), type: "text", content: decodeDxfText(record.str(1) ?? ""), ...this.textPlacement(record, flip, 74) }
+    };
   }
 
   private mtext(record: DxfRecord, flip: boolean): CadEntity[] {
@@ -755,7 +825,7 @@ class DxfConverter {
     }];
   }
 
-  private insert(record: DxfRecord, flip: boolean): CadEntity[] {
+  private insert(record: DxfRecord, flip: boolean, children: ReadonlyArray<DxfRecord>): CadEntity[] {
     const name = (record.str(2) ?? "").trim();
 
     if (name === "") {
@@ -812,6 +882,16 @@ class DxfConverter {
         };
 
         results.push(reference);
+      }
+    }
+
+    const attributes = children.flatMap((child) => this.attribute(child) ?? []);
+    const anchor = results[0] as BlockReferenceEntity | undefined;
+
+    if (anchor !== undefined) {
+      // Guardados mesmo sem ATTRIB: uma inserção sem eles não mostra atributos, como no AutoCAD.
+      for (const reference of results) {
+        this.pendingAttributes.set(reference as BlockReferenceEntity, { anchor, attributes });
       }
     }
 
@@ -976,7 +1056,7 @@ function dedupe(points: ReadonlyArray<Point2D>): Point2D[] {
   return result;
 }
 
-// Percorre as entidades de uma seção agrupando POLYLINE/VERTEX/SEQEND e descartando ATTRIB de INSERT.
+// Percorre as entidades de uma seção agrupando POLYLINE/VERTEX/SEQEND e INSERT/ATTRIB/SEQEND.
 function entityStream(records: ReadonlyArray<DxfRecord>): Array<Readonly<{ record: DxfRecord; children: ReadonlyArray<DxfRecord> }>> {
   const result: Array<{ record: DxfRecord; children: ReadonlyArray<DxfRecord> }> = [];
 
@@ -1000,11 +1080,14 @@ function entityStream(records: ReadonlyArray<DxfRecord>): Array<Readonly<{ recor
     }
 
     if (record.type === "INSERT" && record.num(66, 0) === 1) {
-      result.push({ record, children: [] });
+      const children: DxfRecord[] = [];
 
       while (index + 1 < records.length && records[index + 1]!.type === "ATTRIB") {
         index += 1;
+        children.push(records[index]!);
       }
+
+      result.push({ record, children });
 
       if (records[index + 1]?.type === "SEQEND") {
         index += 1;
@@ -1029,6 +1112,135 @@ function isValidEntity(entity: CadEntity): boolean {
 }
 
 // ------------------------------------------------------------------------------------------------
+// Atributos
+// ------------------------------------------------------------------------------------------------
+
+type PreparedAttributes = Readonly<{
+  blocks: ReadonlyArray<BlockDefinition>;
+  // Identificador como veio no arquivo, por definição de atributo (antes de desfazer repetições).
+  sourceTags: ReadonlyMap<AttributeDefinitionEntity, string>;
+}>;
+
+// Identificadores repetidos num bloco ganham sufixo (TAG_2), porque os valores são guardados por identificador.
+function prepareAttributeDefinitions(blocks: ReadonlyArray<BlockDefinition>): PreparedAttributes {
+  const sourceTags = new Map<AttributeDefinitionEntity, string>();
+  const prepared = blocks.map((block) => {
+    const used = new Set<string>();
+
+    if (!block.entities.some(isAttributeDefinition)) {
+      return block;
+    }
+
+    const entities = block.entities.map((entity) => {
+      if (!isAttributeDefinition(entity)) {
+        return entity;
+      }
+
+      const source = entity.attribute.tag;
+      let tag = source;
+
+      for (let suffix = 2; used.has(tag); suffix += 1) {
+        tag = `${source}_${suffix}`;
+      }
+
+      used.add(tag);
+      const next = tag === source ? entity : { ...entity, content: tag, attribute: { ...entity.attribute, tag } };
+      sourceTags.set(next, source);
+      return next;
+    });
+
+    return { ...block, entities };
+  });
+
+  return { blocks: prepared, sourceTags };
+}
+
+/**
+ * Dá à referência os valores dos seus ATTRIB. Um ATTRIB sem definição correspondente no bloco continua
+ * visível como texto solto.
+ */
+function resolveAttributes(entity: CadEntity, prepared: PreparedAttributes, pending: WeakMap<BlockReferenceEntity, PendingAttributes>): CadEntity[] {
+  const source = entity.type === "block" ? pending.get(entity) : undefined;
+
+  if (entity.type !== "block" || source === undefined) {
+    return [entity];
+  }
+
+  const definition = findBlockDefinition(prepared.blocks, entity.blockName)!;
+  const remaining = [...source.attributes];
+  const values: Record<string, AttributeValue> = {};
+
+  for (const attribute of attributeDefinitions(definition.entities)) {
+    const sourceTag = prepared.sourceTags.get(attribute) ?? attribute.attribute.tag;
+    const index = remaining.findIndex((candidate) => candidate.tag === sourceTag);
+    const found = index === -1 ? undefined : remaining.splice(index, 1)[0];
+
+    if (attribute.attribute.constant !== true) {
+      values[attribute.attribute.tag] = found === undefined ? { value: "" } : attributeValue(source.anchor, definition, attribute, found);
+    }
+  }
+
+  // Os ATTRIB que sobraram pertencem só à primeira inserção de uma matriz.
+  const loose = entity === source.anchor
+    ? remaining.filter(({ flags, text }) => (flags & 1) === 0 && text.content.trim() !== "").map(({ text }) => text)
+    : [];
+
+  return [Object.keys(values).length === 0 ? entity : { ...entity, attributes: values }, ...loose];
+}
+
+// O ATTRIB está em coordenadas do desenho: o que difere do lugar previsto pela definição vira ajuste.
+function attributeValue(reference: BlockReferenceEntity, definition: BlockDefinition, attribute: AttributeDefinitionEntity, imported: ImportedAttribute): AttributeValue {
+  const { text, flags } = imported;
+  const tag = attribute.attribute.tag;
+  const tolerance = 1e-5;
+  const place = (stored: AttributeValue) => attributeInDrawing({ ...reference, attributes: { [tag]: stored } }, definition, attribute);
+  let value: AttributeValue = { value: text.content };
+  const expected = place(value);
+  const { a, b, c, d } = blockReferenceMatrix(reference, definition);
+  const mirrored = a * d - b * c < 0;
+
+  if (Math.abs(text.height - expected.height) > tolerance * Math.max(1, expected.height)) {
+    value = { ...value, height: (attribute.height * text.height) / expected.height };
+  }
+
+  const turn = Math.atan2(Math.sin((text.rotation ?? 0) - (expected.rotation ?? 0)), Math.cos((text.rotation ?? 0) - (expected.rotation ?? 0)));
+
+  if (Math.abs(turn) > tolerance) {
+    value = { ...value, rotation: (attribute.rotation ?? 0) + (mirrored ? -turn : turn) };
+  }
+
+  const align = text.horizontalAlign ?? "left";
+
+  if (align !== (expected.horizontalAlign ?? "left")) {
+    const flipped = (expected.horizontalAlign ?? "left") !== (attribute.horizontalAlign ?? "left");
+    value = { ...value, horizontalAlign: flipped && align !== "center" ? (align === "left" ? "right" : "left") : align };
+  }
+
+  // Compara as origens da linha de base, que não dependem do alinhamento vertical usado em cada lado.
+  const placed = place(value);
+  const wanted = textLayout(text).lines[0]!.origin;
+  const current = textLayout({ ...placed, content: text.content }).lines[0]!.origin;
+
+  if (distance(wanted, current) > tolerance * Math.max(1, placed.height)) {
+    const anchor = { x: placed.position.x + wanted.x - current.x, y: placed.position.y + wanted.y - current.y };
+    value = { ...value, position: pointInBlockDefinition(reference, definition, anchor) };
+  }
+
+  if (text.color !== undefined && text.color !== expected.color) {
+    value = { ...value, color: text.color };
+  }
+
+  // Na camada "0" o ATTRIB herda a camada da inserção, como o que foi previsto.
+  if ((text.layerId === "layer_0" ? reference.layerId : text.layerId) !== expected.layerId) {
+    value = { ...value, layerId: text.layerId };
+  }
+
+  const invisible = (flags & 1) !== 0;
+
+  return invisible === (attribute.attribute.invisible === true) ? value : { ...value, invisible };
+}
+
+// ------------------------------------------------------------------------------------------------
 // API
 // ------------------------------------------------------------------------------------------------
 
@@ -1048,7 +1260,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     throw new DxfImportError("Invalid DXF: no SECTION found. Is this an ASCII DXF file?");
   }
 
-  const unitCode = readInsertUnits(groups, sections.get("HEADER"));
+  const unitCode = readHeaderInteger(groups, sections.get("HEADER"), "$INSUNITS") ?? 0;
   const unit = UNIT_TO_MM[unitCode];
   const scale = unit?.factor ?? 1;
   const converter = new DxfConverter(scale);
@@ -1136,8 +1348,11 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     missingReferences += 1;
     return false;
   };
-  const cleanedEntities = entities.filter(keepReference);
-  const cleanedBlocks = blocks.map((block) => ({ ...block, entities: block.entities.filter(keepReference) }));
+  const attributes = prepareAttributeDefinitions(blocks);
+  const resolve = (list: ReadonlyArray<CadEntity>) => list.filter(keepReference).flatMap((entity) => resolveAttributes(entity, attributes, converter.pendingAttributes));
+  const cleanedEntities = resolve(entities);
+  const cleanedBlocks = attributes.blocks.map((block) => ({ ...block, entities: resolve(block.entities) }));
+  const attributeMode = readHeaderInteger(groups, sections.get("HEADER"), "$ATTMODE");
 
   if (missingReferences > 0) {
     converter.skip("INSERT (block not defined)", missingReferences);
@@ -1146,6 +1361,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   const document: CadDocument = {
     ...createEmptyDocument(options.documentId ?? "dxf_import"),
     ...(unit?.display !== undefined ? { displayUnit: unit.display } : {}),
+    ...(attributeMode === 0 ? { attributeDisplay: "off" as const } : attributeMode === 2 ? { attributeDisplay: "on" as const } : {}),
     layers: converter.layers,
     activeLayerId: "layer_0",
     ...(cleanedBlocks.length > 0 ? { blocks: cleanedBlocks } : {}),

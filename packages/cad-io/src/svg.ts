@@ -48,7 +48,8 @@ export function* createSvgExportChunks(
         activeLayerId: document.activeLayerId,
         dimensionStyles: document.dimensionStyles,
         activeDimensionStyleId: document.activeDimensionStyleId,
-        ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {})
+        ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {}),
+        ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {})
       }))}"`
     : "";
 

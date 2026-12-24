@@ -273,7 +273,7 @@ export function CadCanvas({ cad }: CadCanvasProps) {
     const handleKeyDown = (event: KeyboardEvent) => {
       const store = cadRef.current;
 
-      if (!(store.guideSettings.dynamicInput && store.activeToolReferencePoint !== null)) {
+      if (!(store.guideSettings.dynamicInput && store.activeToolReferencePoint !== null) || store.attributeDialog !== null) {
         return;
       }
 
@@ -504,9 +504,17 @@ export function CadCanvas({ cad }: CadCanvasProps) {
       return;
     }
     const entity = cad.document.entities.find((e) => e.id === id);
-    // Duplo clique em um bloco abre o editor dele (dentro do editor, abre o bloco aninhado).
+    // Duplo clique em um bloco com atributos edita os atributos; sem eles, abre o editor do bloco (dentro do
+    // editor, o do bloco aninhado).
     if (entity?.type === "block") {
-      cad.openBlockEditor(entity.blockName);
+      if (!cad.openAttributeEditor(entity.id)) {
+        cad.openBlockEditor(entity.blockName);
+      }
+      return;
+    }
+    // Uma definição de atributo abre a janela dela.
+    if (entity?.type === "text" && entity.attribute !== undefined) {
+      cad.openAttributeEditor(entity.id);
       return;
     }
     if (entity === undefined || entity.type !== "text") {
