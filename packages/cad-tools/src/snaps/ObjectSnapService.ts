@@ -8,7 +8,7 @@ import {
   type SnapResult,
   type SnapSettings
 } from "@cad-web/cad-geometry";
-import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, type BlockDefinition, type CadEntity } from "@cad-web/cad-core";
+import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, type BlockAnnotationContext, type BlockDefinition, type CadEntity } from "@cad-web/cad-core";
 import type { ToolContext } from "../contracts/ToolContext";
 import type { ToolPointerEvent } from "../contracts/ToolEvent";
 import type { SnapService } from "../contracts/ToolContext";
@@ -59,7 +59,7 @@ export class ObjectSnapService implements SnapService {
 
     // O corte vale antes da expansão dos blocos (poupa expandir milhares de referências) e depois dela.
     if (candidates.length > MAX_SNAP_CANDIDATES) {
-      candidates = nearestCandidates(candidates, event.worldPoint, MAX_SNAP_CANDIDATES, context.document.blocks);
+      candidates = nearestCandidates(candidates, event.worldPoint, MAX_SNAP_CANDIDATES, context.document.blocks, context.document);
     }
 
     // Referências de bloco viram a geometria expandida (só as peças perto do cursor): os snaps pegam as
@@ -71,7 +71,7 @@ export class ObjectSnapService implements SnapService {
           return [entity];
         }
 
-        return expandBlockReference(context.document.blocks, entity).filter((child) => {
+        return expandBlockReference(context.document.blocks, entity, context.document).filter((child) => {
           const box = entityBoundingBox(child);
           return !hidden.has(child.layerId || "layer_0")
             && box.minX <= searchBox.maxX && box.maxX >= searchBox.minX && box.minY <= searchBox.maxY && box.maxY >= searchBox.minY;
@@ -104,10 +104,11 @@ export function nearestCandidates(
   candidates: ReadonlyArray<CadEntity>,
   point: Point2D,
   limit: number,
-  blocks?: ReadonlyArray<BlockDefinition>
+  blocks?: ReadonlyArray<BlockDefinition>,
+  context?: BlockAnnotationContext
 ): ReadonlyArray<CadEntity> {
   const ranked = candidates.map((entity, order) => {
-    const box = entityBoundingBox(entity, blocks);
+    const box = entityBoundingBox(entity, blocks, context);
     const dx = Math.max(box.minX - point.x, 0, point.x - box.maxX);
     const dy = Math.max(box.minY - point.y, 0, point.y - box.maxY);
     return { entity, order, distance: dx * dx + dy * dy };

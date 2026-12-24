@@ -68,7 +68,7 @@ Ao implementar, explique:
 
 Este repositório pode crescer muito. Ao usar Codex:
 
-1. Trabalhar sempre por MVP/tarefa pequena.
+1. Entregar cada funcionalidade na versão completa (sem MVP); dividir o trabalho em etapas testadas.
 2. Ler apenas arquivos diretamente relacionados à tarefa.
 3. Não reescrever arquivos grandes sem necessidade.
 4. Não imprimir arquivos completos na resposta final.

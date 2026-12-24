@@ -178,7 +178,7 @@ function explodeEntityToPair(entity: CadEntity, document: CadDocument): ExplodeE
   // O metodo decide se o tipo da entidade e suportado e gera o par original/resultado para o command.
   if (entity.type === "block") {
     // Um nível, como no AutoCAD: blocos aninhados continuam sendo referências.
-    const results = explodeBlockReference(document.blocks, entity, (source, index) => createExplodeId(source.type, entity.id, index));
+    const results = explodeBlockReference(document.blocks, entity, (source, index) => createExplodeId(source.type, entity.id, index), document);
     return results.length === 0 ? null : { originalEntity: entity, resultEntities: results };
   }
 

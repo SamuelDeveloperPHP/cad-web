@@ -1,6 +1,6 @@
 import { createEmptyDocument, expandBlockReference, type BlockDefinition, type BlockReferenceEntity, type CadDocument, type CadEntity } from "@cad-web/cad-core";
 import { describe, expect, it } from "vitest";
-import { BlockTool, ExplodeTool, InsertTool } from "../src";
+import { BlockBasePointTool, BlockTool, ExplodeTool, InsertTool, ToolRegistry } from "../src";
 import { createKeyboardEvent, createMockToolContext, createPointerEvent } from "./testContext";
 
 const LINE_A: CadEntity = { id: "a", layerId: "layer_0", type: "line", start: { x: 10, y: 10 }, end: { x: 20, y: 10 } };
@@ -64,18 +64,15 @@ describe("BlockTool", () => {
     expect(context.commands).toHaveLength(0);
   });
 
-  it("needs a selection, ignores dimensions and cancels with Esc", () => {
+  it("needs a selection, accepts dimensions and cancels with Esc", () => {
     const empty = create([LINE_A], []);
     expect(empty.context.messages.at(-1)).toContain("Select objects first");
     expect(empty.tool.onPointerDown(createPointerEvent({ x: 0, y: 0 }), empty.context).type).toBe("none");
 
-    const onlyDimension = create([DIMENSION], ["d"]);
-    expect(onlyDimension.context.messages.at(-1)).toContain("Select objects first");
-
     const mixed = create([LINE_A, DIMENSION], ["a", "d"]);
     mixed.tool.onPointerDown(createPointerEvent({ x: 0, y: 0 }), mixed.context);
     mixed.tool.onCommandInput("only_line", mixed.context);
-    expect((mixed.context.commands[0] as any).definition.entities).toEqual([LINE_A]);
+    expect((mixed.context.commands[0] as any).definition.entities).toEqual([LINE_A, DIMENSION]);
     expect(mixed.tool.onKeyDown(createKeyboardEvent("Escape"), mixed.context).type).toBe("cancel");
   });
 });
@@ -178,5 +175,41 @@ describe("ExplodeTool with blocks", () => {
     expect(next.entities.find((entity) => entity.type === "block")).toMatchObject({ blockName: "inner", position: { x: 104, y: 100 }, scaleX: 6, scaleY: 2 });
     expect(next.blocks).toHaveLength(2);
     expect(context.commands[0]!.undo(next).entities).toEqual([reference]);
+  });
+});
+
+describe("block editor tools", () => {
+  const blocks: BlockDefinition[] = [
+    { name: "nut", basePoint: { x: 0, y: 0 }, entities: [LINE_A] },
+    { name: "washer", basePoint: { x: 0, y: 0 }, entities: [LINE_B] }
+  ];
+  const editing = { name: "nut", forbiddenBlockNames: new Set(["nut"]) };
+
+  it("does not offer the block being edited to INSERT", () => {
+    const context = { ...createMockToolContext({ document: documentWith([], blocks) }), blockEdit: editing };
+    const tool = new InsertTool();
+    tool.activate(context);
+
+    expect(tool.onCommandInput("nut", context).type).toBe("error");
+    expect(tool.onCommandInput("washer", context).type).not.toBe("error");
+  });
+
+  it("is found by the id the app uses to activate it", () => {
+    const registry = new ToolRegistry();
+    registry.register(new BlockBasePointTool());
+
+    expect(registry.resolve("blockBase")?.id).toBe("blockBase");
+  });
+
+  it("changes the base point from a click or typed x,y", () => {
+    const document = documentWith([LINE_A], blocks);
+    const base = createMockToolContext({ document });
+    const context = { ...base, blockEdit: editing };
+    const tool = new BlockBasePointTool();
+    tool.activate(context);
+    tool.onPointerDown(createPointerEvent({ x: 3, y: 4 }), context);
+    tool.onCommandInput("1,2", context);
+
+    expect(base.commands.map((command) => command.execute(document).blocks![0]!.basePoint)).toEqual([{ x: 3, y: 4 }, { x: 1, y: -2 }]);
   });
 });

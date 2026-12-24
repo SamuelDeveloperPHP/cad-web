@@ -1,8 +1,19 @@
 import { rotationMatrix, scaleMatrix, reflectionMatrix, transformPoint, type Point2D } from "@cad-web/cad-geometry";
 import { describe, expect, it } from "vitest";
 import {
+  CommandHistory,
   CreateBlockCommand,
   DeleteBlockDefinitionCommand,
+  DeleteLayerCommand,
+  RedefineBlockCommand,
+  SetBlockBasePointCommand,
+  blockNamesContaining,
+  blockRedefinitionProblem,
+  createBlockEditDocument,
+  dimensionPrimitives,
+  explodeBlockReference,
+  transformDimensionByMatrix,
+  type DimensionEntity,
   blockIsReferenced,
   createEmptyDocument,
   decomposeBlockLinear,
@@ -92,8 +103,9 @@ describe("expandBlockReference", () => {
 
   it("caches the expansion per reference and definition", () => {
     const ref = reference();
-    expect(expandBlockReference([VALVE], ref)).toBe(expandBlockReference([VALVE], ref));
-    expect(expandBlockReference([{ ...VALVE }], ref)).not.toBe(expandBlockReference([VALVE], ref));
+    const blocks = [VALVE];
+    expect(expandBlockReference(blocks, ref)).toBe(expandBlockReference(blocks, ref));
+    expect(expandBlockReference([{ ...VALVE }], ref)).not.toBe(expandBlockReference(blocks, ref));
   });
 });
 
@@ -237,5 +249,143 @@ describe("block commands", () => {
     expect(command.undo(command.execute(withBlocks)).blocks).toEqual([VALVE, other]);
     expect(blockIsReferenced(withBlocks, "valve")).toBe(true);
     expect(blockIsReferenced(withBlocks, "other")).toBe(false);
+  });
+});
+
+const DIM: DimensionEntity = {
+  id: "d1", layerId: "layer_0", type: "dimension", dimensionType: "linear",
+  definition: { firstPoint: { x: 0, y: 0 }, secondPoint: { x: 100, y: 0 }, dimensionLinePoint: { x: 50, y: -10 }, orientation: "horizontal" }
+};
+
+describe("dimensions inside blocks", () => {
+  const blocks: BlockDefinition[] = [{ name: "plate", basePoint: { x: 0, y: 0 }, entities: [DIM] }];
+  const insert = (extra: Partial<BlockReferenceEntity> = {}) => reference({ blockName: "plate", position: { x: 0, y: 0 }, ...extra });
+  const textOf = (entities: ReadonlyArray<CadEntity>) => entities.find((entity) => entity.type === "text") as Extract<CadEntity, { type: "text" }>;
+
+  it("draws the dimension and keeps the value measured in the definition when scaled", () => {
+    const text = textOf(expandBlockReference(blocks, insert({ scaleX: 2, scaleY: 2 })));
+
+    expect(text.content).toBe("100.00 mm");
+    expect(text.height).toBeCloseTo(24, 9);
+    expect(text.position.x).toBeCloseTo(100, 9);
+  });
+
+  it("keeps the text readable in mirrored and turned insertions", () => {
+    for (const extra of [{ scaleX: -1 }, { rotation: Math.PI }]) {
+      expect(Math.cos(textOf(expandBlockReference(blocks, insert(extra))).rotation ?? 0)).toBeCloseTo(1, 9);
+    }
+  });
+
+  it("follows the dimension style of the drawing, also when it changes", () => {
+    const document = createEmptyDocument("d");
+    const reference_ = insert();
+    const taller = { ...document, dimensionStyles: document.dimensionStyles.map((style) => ({ ...style, textHeight: 30 })) };
+
+    expect(textOf(expandBlockReference(blocks, reference_, document)).height).toBe(12);
+    expect(textOf(expandBlockReference(blocks, reference_, taller)).height).toBe(30);
+    expect(entityBoundingBox(reference_, blocks, taller).minY).toBeLessThan(entityBoundingBox(reference_, blocks, document).minY);
+  });
+
+  it("fills arrows and dots and breaks the line at the text", () => {
+    const arrows = dimensionPrimitives({ ...DIM, styleOverride: { arrowType: "arrow" } });
+    expect(arrows.filter((part) => part.type === "polyline" && part.filled === true)).toHaveLength(2);
+    // Duas linhas de extensão e a linha de cota em dois trechos.
+    expect(arrows.filter((part) => part.type === "line")).toHaveLength(4);
+    const dots = dimensionPrimitives({ ...DIM, styleOverride: { arrowType: "dot" } });
+    expect(dots.filter((part) => part.type === "polyline" && part.filled === true)).toHaveLength(2);
+  });
+
+  it("explodes every dimension type to the same drawing in turned and mirrored insertions", () => {
+    const at = (x: number, y: number) => ({ x, y });
+    const dimension = (id: string, dimensionType: DimensionEntity["dimensionType"], definition: unknown): DimensionEntity =>
+      // Com setas: o traço inclinado (tick) é sempre "/" numa cota solta e gira junto com o desenho do bloco.
+      ({ id, layerId: "layer_0", type: "dimension", dimensionType, definition: definition as DimensionEntity["definition"], styleOverride: { arrowType: "arrow" } });
+    const all = [
+      dimension("l", "linear", { firstPoint: at(0, 0), secondPoint: at(70, 20), dimensionLinePoint: at(35, -20), orientation: "horizontal" }),
+      dimension("a", "aligned", { firstPoint: at(100, 20), secondPoint: at(160, -10), dimensionLinePoint: at(120, -30) }),
+      dimension("r", "radius", { center: at(220, 0), radius: 20, leaderEndPoint: at(250, -30) }),
+      dimension("d", "diameter", { center: at(310, 0), radius: 20, leaderEndPoint: at(340, -30) }),
+      dimension("g", "angular", { vertex: at(390, 20), firstPoint: at(450, 20), secondPoint: at(420, -30), arcPoint: at(430, 0) })
+    ];
+    // Só pontos das linhas e a posição do texto, arredondados e sem depender da ordem.
+    const drawing = (entities: ReadonlyArray<CadEntity>) => entities.flatMap((entity) => {
+      const points = entity.type === "line" ? [entity.start, entity.end] : entity.type === "text" ? [entity.position] : [];
+      return points.map((point) => `${entity.type} ${(point.x + 0).toFixed(4)} ${(point.y + 0).toFixed(4)}`.replace(/-0\.0000/g, "0.0000"));
+    }).sort();
+    const library: BlockDefinition[] = [{ name: "dims", basePoint: at(0, 0), entities: all }];
+
+    for (const extra of [{ rotation: Math.PI / 2 }, { rotation: Math.PI }, { scaleX: -1 }, { scaleY: -1 }]) {
+      const inserted = reference({ blockName: "dims", position: at(10, 5), ...extra });
+      const exploded = explodeBlockReference(library, inserted, (source) => source.id) as DimensionEntity[];
+
+      expect(exploded.map((entity) => entity.type)).toEqual(all.map(() => "dimension"));
+      expect(drawing(exploded.flatMap((entity) => dimensionPrimitives(entity)))).toEqual(drawing(expandBlockReference(library, inserted)));
+    }
+  });
+
+  it("explodes back to a real dimension when the insertion allows it", () => {
+    const [scaled] = explodeBlockReference(blocks, insert({ scaleX: 3, scaleY: 3, rotation: Math.PI / 2 }), () => "x") as DimensionEntity[];
+    expect(scaled).toMatchObject({ type: "dimension", dimensionType: "linear", definition: { orientation: "vertical" } });
+    expect((scaled!.definition as any).secondPoint.y).toBeCloseTo(300, 9);
+
+    expect(transformDimensionByMatrix(DIM, rotationMatrix(Math.PI / 6))).toMatchObject({ dimensionType: "aligned" });
+    const stretched = explodeBlockReference(blocks, insert({ scaleX: 2 }), () => "x");
+    expect(stretched.every((entity) => entity.type !== "dimension")).toBe(true);
+    expect(new Set(stretched.map((entity) => entity.id)).size).toBe(stretched.length);
+  });
+});
+
+describe("block editing", () => {
+  const nut: BlockDefinition = { name: "nut", basePoint: { x: 0, y: 0 }, entities: [line("n", { x: 0, y: 0 }, { x: 1, y: 0 })] };
+  const bolt: BlockDefinition = {
+    name: "bolt", basePoint: { x: 0, y: 0 },
+    entities: [{ id: "in", layerId: "layer_0", type: "block", blockName: "nut", position: { x: 0, y: 0 } }]
+  };
+  const insertBolt = reference({ blockName: "bolt", position: { x: 0, y: 0 }, layerId: "layer_0" });
+  const drawing = (): CadDocument => ({ ...createEmptyDocument("doc"), blocks: [nut, bolt], entities: [insertBolt] });
+  const lengths = (document: CadDocument) =>
+    expandBlockReference(document.blocks, insertBolt, document).map((entity) => (entity as LineEntity).end.x);
+
+  it("saves a nested block and every insertion follows, with a single undo", () => {
+    const history = new CommandHistory(drawing());
+    expect(lengths(history.currentDocument)).toEqual([1]);
+
+    const edit = createBlockEditDocument(history.currentDocument, "nut")!;
+    history.execute(new RedefineBlockCommand("nut", { ...edit, entities: [line("n", { x: 0, y: 0 }, { x: 7, y: 0 })] }));
+
+    expect(lengths(history.currentDocument)).toEqual([7]);
+    expect(history.currentDocument.entities).toEqual([insertBolt]);
+    expect(history.undo().blocks).toEqual([nut, bolt]);
+    expect(lengths(history.currentDocument)).toEqual([1]);
+  });
+
+  it("changes the base point as an editor step", () => {
+    const editor = new CommandHistory(createBlockEditDocument(drawing(), "nut")!);
+    editor.execute(new SetBlockBasePointCommand("nut", { x: 1, y: 0 }));
+    const saved = new RedefineBlockCommand("nut", editor.currentDocument).execute(drawing());
+
+    expect(lengths(saved)).toEqual([0]);
+    expect(editor.undo().blocks![0]!.basePoint).toEqual({ x: 0, y: 0 });
+  });
+
+  it("keeps layers from the session and moves orphans of a deleted one to layer 0", () => {
+    const layer = { id: "aux", name: "Aux", color: "#ff0000", visible: true, locked: false, order: 1 };
+    const base = drawing();
+    const before: CadDocument = { ...base, layers: [...base.layers, layer], entities: [{ ...insertBolt, layerId: "aux" }] };
+    const edit = new DeleteLayerCommand("aux").execute(createBlockEditDocument(before, "nut")!);
+    const saved = new RedefineBlockCommand("nut", edit).execute(before);
+
+    expect(saved.layers.map((item) => item.id)).toEqual(["layer_0"]);
+    expect(saved.entities[0]!.layerId).toBe("layer_0");
+  });
+
+  it("refuses an empty block and cycles", () => {
+    const edit = createBlockEditDocument(drawing(), "nut")!;
+    const self: CadEntity = { id: "s", layerId: "layer_0", type: "block", blockName: "bolt", position: { x: 0, y: 0 } };
+
+    expect([...blockNamesContaining(edit.blocks, "nut")].sort()).toEqual(["bolt", "nut"]);
+    expect(blockRedefinitionProblem({ ...edit, entities: [] }, "nut")).toBe("empty");
+    expect(blockRedefinitionProblem({ ...edit, entities: [self] }, "nut")).toBe("cycle");
+    expect(blockRedefinitionProblem(edit, "nut")).toBeNull();
   });
 });

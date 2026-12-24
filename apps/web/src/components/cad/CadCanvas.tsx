@@ -236,6 +236,7 @@ export function CadCanvas({ cad }: CadCanvasProps) {
     // A mira do cursor segue o ponteiro, então o overlay precisa reagir ao movimento do mouse e às preferências de guias.
     cad.mouseWorld,
     cad.guideSettings,
+    cad.blockEdit,
     scheduleOverlayDraw
   ]);
 
@@ -490,7 +491,7 @@ export function CadCanvas({ cad }: CadCanvasProps) {
     setTextEdit(null);
   };
 
-  // Duplo clique sobre um texto (no estado Select) abre o editor inline posicionado sobre a entidade.
+  // Duplo clique (no estado Select): texto abre o editor inline sobre a entidade; bloco abre o editor de blocos.
   const handleDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
     if (cad.activeTool !== "select") {
       return;
@@ -503,6 +504,11 @@ export function CadCanvas({ cad }: CadCanvasProps) {
       return;
     }
     const entity = cad.document.entities.find((e) => e.id === id);
+    // Duplo clique em um bloco abre o editor dele (dentro do editor, abre o bloco aninhado).
+    if (entity?.type === "block") {
+      cad.openBlockEditor(entity.blockName);
+      return;
+    }
     if (entity === undefined || entity.type !== "text") {
       return;
     }
@@ -672,12 +678,32 @@ function drawOverlayLayer(canvas: HTMLCanvasElement, cad: CadStore, screenSize: 
   if (cad.activeTool === "select") {
     renderEntityGrips2D(context, cad.document, cad.selectedEntityIds, cad.viewport);
   }
+  if (cad.blockEdit !== null) {
+    renderBlockBasePoint(context, worldToScreen(cad.blockEdit.basePoint, cad.viewport));
+  }
   renderPreview(context, cad);
   renderActiveSnapMarker(context, cad);
 
   if (cad.guideSettings.dynamicInput && cad.activeToolReferencePoint !== null) {
     renderAngleArc2D(context, cad.activeToolReferencePoint, cad.orthoMode ? constrainToOrtho(cad.activeToolReferencePoint, cad.mouseWorld) : cad.mouseWorld, cad.viewport);
   }
+}
+
+// Marca do ponto base no editor de blocos: cruz com círculo.
+function renderBlockBasePoint(context: CanvasRenderingContext2D, point: Point2D): void {
+  context.save();
+  context.strokeStyle = "#38bdf8";
+  context.lineWidth = 1.5;
+  context.setLineDash([]);
+  context.beginPath();
+  context.moveTo(point.x - 10, point.y);
+  context.lineTo(point.x + 10, point.y);
+  context.moveTo(point.x, point.y - 10);
+  context.lineTo(point.x, point.y + 10);
+  context.moveTo(point.x + 5, point.y);
+  context.arc(point.x, point.y, 5, 0, Math.PI * 2);
+  context.stroke();
+  context.restore();
 }
 
 // Estilo do destaque da seleção: verde tracejado, sobrescrevendo cor, espessura e tipo de linha das entidades.

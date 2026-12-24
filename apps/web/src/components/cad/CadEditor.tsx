@@ -71,15 +71,21 @@ export function CadEditor() {
   const activeDimStyleName = cad.document.dimensionStyles?.find((style) => style.id === activeDimStyleId)?.name || "Standard";
 
   const handleImportClick = () => {
-    fileInputRef.current?.click();
+    if (!cad.isBlockedByBlockEdit()) {
+      fileInputRef.current?.click();
+    }
   };
 
   const handleImportSvgClick = () => {
-    svgFileInputRef.current?.click();
+    if (!cad.isBlockedByBlockEdit()) {
+      svgFileInputRef.current?.click();
+    }
   };
 
   const handleImportDxfClick = () => {
-    dxfFileInputRef.current?.click();
+    if (!cad.isBlockedByBlockEdit()) {
+      dxfFileInputRef.current?.click();
+    }
   };
 
   const handleCreateLayer = () => {
@@ -99,7 +105,8 @@ export function CadEditor() {
     }));
   };
 
-  const confirmLargeExport = () => (
+  // Exportar e abrir esperam o fim da edição de bloco, para não gravar o conteúdo do bloco como desenho.
+  const confirmLargeExport = () => !cad.isBlockedByBlockEdit() && (
     cad.document.entities.length <= 50000 ||
     window.confirm("Atencao: exportar mais de 50.000 entidades pode causar travamento temporario no navegador. Deseja prosseguir?")
   );
@@ -110,7 +117,11 @@ export function CadEditor() {
         documentName="Desenho1"
         canUndo={cad.canUndo}
         canRedo={cad.canRedo}
-        onNew={cad.clearDocument}
+        onNew={() => {
+          if (!cad.isBlockedByBlockEdit()) {
+            cad.clearDocument();
+          }
+        }}
         onOpen={handleImportClick}
         onSave={() => {
           if (confirmLargeExport()) {
@@ -124,7 +135,11 @@ export function CadEditor() {
             downloadSvgDocument(cad.document);
           }
         }}
-        onCloud={() => setCloudOpen(true)}
+        onCloud={() => {
+          if (!cad.isBlockedByBlockEdit()) {
+            setCloudOpen(true);
+          }
+        }}
         onUndo={cad.undo}
         onRedo={cad.redo}
       />
@@ -182,6 +197,16 @@ export function CadEditor() {
             <button className="cad-viewport-chip" type="button" title="Estilo visual">Wireframe 2D</button>
           </div>
           <CadCanvas cad={cad} />
+          {cad.blockEdit !== null && (
+            <div className="cad-block-editor-bar" role="region" aria-label="Editor de bloco">
+              <span>
+                Editando bloco: <strong>{cad.blockEdit.names.join(" › ")}</strong>
+              </span>
+              <button type="button" onClick={() => cad.setActiveTool("blockBase")}>Ponto base</button>
+              <button type="button" className="primary" onClick={cad.saveBlockEditor}>Salvar bloco</button>
+              <button type="button" onClick={cad.cancelBlockEditor}>{cad.blockEdit.dirty ? "Cancelar" : "Fechar"}</button>
+            </div>
+          )}
         </div>
 
         <CadRightPanel cad={cad} />
@@ -272,7 +297,9 @@ export function CadEditor() {
 
           readDxfDocumentFile(file)
             .then(({ document, report }) => {
-              cad.importDocument(document, { zoomToFit: true });
+              if (!cad.importDocument(document, { zoomToFit: true })) {
+                return;
+              }
               const skipped = Object.entries(report.skipped).map(([type, count]) => `${count} × ${type}`);
               setDxfReport({
                 title: `DXF imported: ${file.name}`,
@@ -299,7 +326,7 @@ export function CadEditor() {
         </aside>
       )}
 
-      <CadCloudPanel cad={cad} open={cloudOpen} onClose={() => setCloudOpen(false)} />
+      <CadCloudPanel cad={cad} open={cloudOpen && cad.blockEdit === null} onClose={() => setCloudOpen(false)} />
     </section>
   );
 }

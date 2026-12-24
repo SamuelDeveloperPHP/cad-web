@@ -1,5 +1,12 @@
 import {
   affineEllipse,
+  buildAlignedDimensionGeometry,
+  buildAngularDimensionGeometry,
+  buildDiameterDimensionGeometry,
+  buildLinearDimensionGeometry,
+  buildRadiusDimensionGeometry,
+  clipSegmentOutsideBox,
+  estimateTextLineWidth,
   curveOfEntity,
   ellipseParamAtPoint,
   ellipsePointAtParam,
@@ -13,6 +20,7 @@ import {
   type Matrix2D,
   type Point2D
 } from "@cad-web/cad-geometry";
+import { resolveDimensionStyle } from "./index";
 import type {
   ArcEntity,
   BlockDefinition,
@@ -21,6 +29,7 @@ import type {
   CadDocument,
   CadEntity,
   CircleEntity,
+  DimensionEntity,
   EllipseEntity,
   PolylineEntity,
   RectangleEntity,
@@ -304,19 +313,234 @@ function transformText(entity: TextEntity, matrix: Matrix2D, linear: Linear): Ca
 }
 
 // ------------------------------------------------------------------------------------------------
+// Cotas dentro de blocos
+// ------------------------------------------------------------------------------------------------
+
+// O que a expansão precisa do documento para desenhar cotas: estilos e unidades. O próprio CadDocument serve.
+export type BlockAnnotationContext = Readonly<Partial<Pick<CadDocument, "dimensionStyles" | "units" | "displayUnit">>>;
+
+const DOT_SIDES = 16;
+
+/**
+ * O desenho da cota em entidades simples (linhas, arco, terminadores e texto), na mesma geometria da tela.
+ * Dentro de um bloco a cota é desenhada assim e acompanha a escala e a rotação da inserção, como o bloco
+ * anônimo de uma cota do AutoCAD: o valor exibido é o medido na definição.
+ */
+export function dimensionPrimitives(entity: DimensionEntity, context?: BlockAnnotationContext): ReadonlyArray<CadEntity> {
+  const resolved = resolveDimensionStyle({ dimensionStyles: context?.dimensionStyles ?? [] } as unknown as CadDocument, entity);
+  const style = {
+    textHeight: resolved.textHeight ?? 12,
+    arrowSize: resolved.arrowSize ?? 6,
+    extensionOffset: resolved.extensionOffset ?? 2,
+    extensionOvershoot: resolved.extensionOvershoot ?? 3,
+    precision: resolved.precision ?? 2,
+    unitSuffix: resolved.unitSuffix ?? " mm",
+    arrowType: resolved.arrowType ?? "tick"
+  };
+  const docUnit = context?.units ?? "mm";
+  const displayUnit = context?.displayUnit || docUnit;
+  const definition = entity.definition as never;
+  const angular = entity.dimensionType === "angular" ? buildAngularDimensionGeometry(definition, style) : null;
+  const straight = angular !== null
+    ? null
+    : entity.dimensionType === "linear" ? buildLinearDimensionGeometry(definition, style, docUnit, displayUnit)
+      : entity.dimensionType === "aligned" ? buildAlignedDimensionGeometry(definition, style, docUnit, displayUnit)
+        : entity.dimensionType === "radius" ? buildRadiusDimensionGeometry(definition, style, docUnit, displayUnit)
+          : buildDiameterDimensionGeometry(definition, style, docUnit, displayUnit);
+  const geometry = (angular ?? straight)!;
+  const content = entity.textOverride || geometry.formattedText;
+
+  const lineColor = resolved.lineColor || resolved.color || entity.color;
+  const textColor = resolved.textColor || lineColor;
+  const base = {
+    id: entity.id,
+    layerId: entity.layerId,
+    ...(lineColor !== undefined ? { color: lineColor } : {}),
+    ...(entity.lineThickness !== undefined ? { lineThickness: entity.lineThickness } : {}),
+    ...(entity.lineType !== undefined ? { lineType: entity.lineType } : {})
+  };
+  const parts: CadEntity[] = [];
+  const line = (start: Point2D, end: Point2D, extra: Partial<CadEntity> = {}) => {
+    parts.push({ ...base, ...extra, type: "line", start, end } as CadEntity);
+  };
+  // A linha é interrompida onde o texto é escrito.
+  const textBox = {
+    center: geometry.textPosition,
+    width: estimateTextLineWidth(content, style.textHeight) + style.textHeight * 0.2,
+    height: style.textHeight * 1.2,
+    rotation: geometry.textRotation
+  };
+  const gapped = (segment: Readonly<{ start: Point2D; end: Point2D }>) => {
+    for (const piece of clipSegmentOutsideBox(segment, textBox)) {
+      line(piece.start, piece.end);
+    }
+  };
+
+  if (geometry.extensionLine1 !== undefined && geometry.extensionLine2 !== undefined) {
+    line(geometry.extensionLine1.start, geometry.extensionLine1.end);
+    line(geometry.extensionLine2.start, geometry.extensionLine2.end);
+  }
+  if (straight?.leaderLine !== undefined) {
+    gapped(straight.leaderLine);
+  }
+  if (angular !== null) {
+    parts.push({ ...base, type: "arc", center: angular.arcCenter, radius: angular.radius, startAngle: angular.startAngle, endAngle: angular.endAngle, clockwise: true } as CadEntity);
+  } else {
+    gapped(straight!.dimensionLine);
+  }
+
+  const dimStart = angular !== null ? angular.arcStart : straight!.dimensionLine.start;
+  const dimEnd = angular !== null ? angular.arcEnd : straight!.dimensionLine.end;
+  const ends: ReadonlyArray<readonly [Point2D, Point2D]> = entity.dimensionType === "radius" ? [[dimEnd, dimStart]] : [[dimStart, dimEnd], [dimEnd, dimStart]];
+  const size = style.arrowSize;
+
+  for (const [tip, opposite] of ends) {
+    if (style.arrowType === "none") {
+      break;
+    }
+    if (style.arrowType === "tick") {
+      line({ x: tip.x - size / 2, y: tip.y + size / 2 }, { x: tip.x + size / 2, y: tip.y - size / 2 }, { lineThickness: (entity.lineThickness ?? 1) * 1.5 });
+      continue;
+    }
+    if (style.arrowType === "dot") {
+      const points = Array.from({ length: DOT_SIDES }, (_, index) => {
+        const angle = (index / DOT_SIDES) * Math.PI * 2;
+        return { x: tip.x + Math.cos(angle) * size * 0.25, y: tip.y + Math.sin(angle) * size * 0.25 };
+      });
+      parts.push({ ...base, type: "polyline", points, closed: true, filled: true } as CadEntity);
+      continue;
+    }
+    const length = Math.hypot(opposite.x - tip.x, opposite.y - tip.y);
+    if (length === 0) {
+      continue;
+    }
+    const nx = (opposite.x - tip.x) / length;
+    const ny = (opposite.y - tip.y) / length;
+    const points = [
+      { x: tip.x + nx * size - ny * size * 0.3, y: tip.y + ny * size + nx * size * 0.3 },
+      tip,
+      { x: tip.x + nx * size + ny * size * 0.3, y: tip.y + ny * size - nx * size * 0.3 }
+    ];
+    const filled = style.arrowType === "arrow";
+    parts.push({ ...base, type: "polyline", points, closed: filled, ...(filled ? { filled: true } : {}) } as CadEntity);
+  }
+
+  parts.push({
+    ...base,
+    ...(textColor !== undefined ? { color: textColor } : {}),
+    type: "text",
+    position: geometry.textPosition,
+    content,
+    height: style.textHeight,
+    rotation: geometry.textRotation,
+    horizontalAlign: "center",
+    verticalAlign: "middle"
+  } as CadEntity);
+
+  return parts;
+}
+
+// O texto de cota é centrado, então meio giro o deixa legível sem tirá-lo do lugar (blocos girados ou espelhados).
+function keepReadable(entity: CadEntity): CadEntity {
+  if (entity.type !== "text") {
+    return entity;
+  }
+
+  const rotation = entity.rotation ?? 0;
+  const cos = Math.cos(rotation);
+  const upsideDown = cos < -1e-9 || (Math.abs(cos) <= 1e-9 && Math.sin(rotation) > 0);
+
+  return upsideDown ? { ...entity, rotation: Math.atan2(-Math.sin(rotation), -cos) } : entity;
+}
+
+function transformedDimensionParts(entity: DimensionEntity, matrix: Matrix2D, context: BlockAnnotationContext | undefined): ReadonlyArray<CadEntity> {
+  return dimensionPrimitives(entity, context).flatMap((part) => {
+    const transformed = transformEntityByMatrix(part, matrix);
+    return transformed === null ? [] : [keepReadable(transformed)];
+  });
+}
+
+/**
+ * A cota continua sendo cota quando a matriz é uma semelhança (escala uniforme, com ou sem giro e espelho),
+ * e o valor passa a ser o medido no desenho. null quando não há como representá-la (escala X diferente de Y,
+ * ou cota linear girada fora de múltiplos de 90° com os pontos fora do eixo medido).
+ */
+export function transformDimensionByMatrix(entity: DimensionEntity, matrix: Matrix2D): DimensionEntity | null {
+  const linear: Linear = { a: matrix.a, b: matrix.b, c: matrix.c, d: matrix.d };
+
+  if (!isSimilarity(linear)) {
+    return null;
+  }
+
+  const scale = Math.hypot(linear.a, linear.b);
+  const map = (point: Point2D) => transformPoint(point, matrix);
+  const source = entity.definition as unknown as Record<string, unknown>;
+  const definition: Record<string, unknown> = { ...source };
+
+  // As ligações com entidades da definição não valem fora dela.
+  delete definition.targetEntityId;
+  delete definition.firstLineId;
+  delete definition.secondLineId;
+
+  for (const key of ["firstPoint", "secondPoint", "dimensionLinePoint", "center", "leaderEndPoint", "vertex", "arcPoint"]) {
+    if (definition[key] !== undefined) {
+      definition[key] = map(definition[key] as Point2D);
+    }
+  }
+  if (typeof definition.radius === "number") {
+    definition.radius = definition.radius * scale;
+  }
+
+  if (entity.dimensionType !== "linear") {
+    return { ...entity, definition: definition as never };
+  }
+
+  const original = entity.definition as { firstPoint: Point2D; secondPoint: Point2D };
+  const horizontal = buildLinearDimensionGeometry(entity.definition as never, resolveDimensionStyle({ dimensionStyles: [] } as unknown as CadDocument, entity)).textRotation === 0;
+  const tolerance = 1e-9 * Math.max(scale, 1);
+  const keepsAxes = Math.abs(linear.b) <= tolerance;
+
+  if (keepsAxes || Math.abs(linear.a) <= tolerance) {
+    definition.orientation = horizontal === keepsAxes ? "horizontal" : "vertical";
+    return { ...entity, definition: definition as never };
+  }
+
+  // Girada fora dos eixos: equivale a uma cota alinhada quando os dois pontos já estão no eixo medido.
+  const offAxis = horizontal ? original.secondPoint.y - original.firstPoint.y : original.secondPoint.x - original.firstPoint.x;
+
+  if (Math.abs(offAxis) > 1e-9) {
+    return null;
+  }
+
+  delete definition.orientation;
+  return { ...entity, dimensionType: "aligned", definition: definition as never };
+}
+
+// ------------------------------------------------------------------------------------------------
 // Expansão
 // ------------------------------------------------------------------------------------------------
 
-type ExpansionCacheEntry = Readonly<{ definition: BlockDefinition; entities: ReadonlyArray<CadEntity> }>;
+type ExpansionCacheEntry = Readonly<{
+  blocks: ReadonlyArray<BlockDefinition> | undefined;
+  dimensionStyles: BlockAnnotationContext["dimensionStyles"];
+  units: BlockAnnotationContext["units"];
+  displayUnit: BlockAnnotationContext["displayUnit"];
+  entities: ReadonlyArray<CadEntity>;
+}>;
 
 const expansionCache = new WeakMap<BlockReferenceEntity, ExpansionCacheEntry>();
 
 /**
  * Entidades da definição transformadas para a posição da referência (ids `${referência}~${id}`; as da camada "0"
- * herdam a camada da referência). Blocos aninhados são expandidos recursivamente. O resultado é cacheado por
- * referência (imutável) e pela definição usada; cotas dentro de blocos são ignoradas.
+ * herdam a camada da referência). Blocos aninhados são expandidos recursivamente e cotas viram o seu desenho.
+ * O resultado é cacheado por referência (imutável), pelo conjunto de definições (uma definição aninhada também
+ * muda o desenho) e pelos estilos e unidades usados nas cotas.
  */
-export function expandBlockReference(blocks: ReadonlyArray<BlockDefinition> | undefined, reference: BlockReferenceEntity): ReadonlyArray<CadEntity> {
+export function expandBlockReference(
+  blocks: ReadonlyArray<BlockDefinition> | undefined,
+  reference: BlockReferenceEntity,
+  context?: BlockAnnotationContext
+): ReadonlyArray<CadEntity> {
   const definition = findBlockDefinition(blocks, reference.blockName);
 
   if (definition === undefined) {
@@ -325,21 +549,27 @@ export function expandBlockReference(blocks: ReadonlyArray<BlockDefinition> | un
 
   const cached = expansionCache.get(reference);
 
-  if (cached !== undefined && cached.definition === definition) {
+  if (
+    cached !== undefined
+    && cached.blocks === blocks
+    && cached.dimensionStyles === context?.dimensionStyles
+    && cached.units === context?.units
+    && cached.displayUnit === context?.displayUnit
+  ) {
     return cached.entities;
   }
 
   const budget = { remaining: MAX_EXPANDED_ENTITIES };
   const entities: CadEntity[] = [];
-  expandInto(blocks, definition, reference, blockReferenceMatrix(reference, definition), reference.id, reference.layerId, 0, [reference.blockName], budget, entities);
-  expansionCache.set(reference, { definition, entities });
+  expandInto(blocks, definition, context, blockReferenceMatrix(reference, definition), reference.id, reference.layerId, 0, [reference.blockName], budget, entities);
+  expansionCache.set(reference, { blocks, dimensionStyles: context?.dimensionStyles, units: context?.units, displayUnit: context?.displayUnit, entities });
   return entities;
 }
 
 function expandInto(
   blocks: ReadonlyArray<BlockDefinition> | undefined,
   definition: BlockDefinition,
-  _reference: BlockReferenceEntity,
+  context: BlockAnnotationContext | undefined,
   matrix: Matrix2D,
   idPrefix: string,
   layerId: string,
@@ -363,7 +593,15 @@ function expandInto(
         continue;
       }
 
-      expandInto(blocks, nested, entity, multiplyMatrices(matrix, blockReferenceMatrix(entity, nested)), `${idPrefix}~${entity.id}`, inheritedLayer, depth + 1, [...path, entity.blockName], budget, out);
+      expandInto(blocks, nested, context, multiplyMatrices(matrix, blockReferenceMatrix(entity, nested)), `${idPrefix}~${entity.id}`, inheritedLayer, depth + 1, [...path, entity.blockName], budget, out);
+      continue;
+    }
+
+    if (entity.type === "dimension") {
+      transformedDimensionParts(entity, matrix, context).forEach((part, index) => {
+        out.push({ ...part, id: `${idPrefix}~${entity.id}~${index}`, layerId: inheritedLayer } as CadEntity);
+        budget.remaining -= 1;
+      });
       continue;
     }
 
@@ -381,12 +619,14 @@ function expandInto(
 /**
  * Explode de um nível (como o EXPLODE do AutoCAD): as entidades da definição transformadas para o desenho,
  * com ids novos de makeId; blocos aninhados continuam sendo referências (a própria matriz é recomposta; só
- * quando ela deixaria de ser representável, o aninhado é expandido). Cotas da definição são ignoradas.
+ * quando ela deixaria de ser representável, o aninhado é expandido). Cotas continuam sendo cotas quando
+ * possível (ver transformDimensionByMatrix); senão viram o seu desenho.
  */
 export function explodeBlockReference(
   blocks: ReadonlyArray<BlockDefinition> | undefined,
   reference: BlockReferenceEntity,
-  makeId: (source: CadEntity, index: number) => string
+  makeId: (source: CadEntity, index: number) => string,
+  context?: BlockAnnotationContext
 ): ReadonlyArray<CadEntity> {
   const definition = findBlockDefinition(blocks, reference.blockName);
 
@@ -428,8 +668,21 @@ export function explodeBlockReference(
 
       // Sem representação como referência: expande o aninhado e usa ids derivados.
       const expanded: CadEntity[] = [];
-      expandInto(blocks, nested, entity, multiplyMatrices(matrix, blockReferenceMatrix(entity, nested)), id, layerId, 1, [reference.blockName, entity.blockName], { remaining: MAX_EXPANDED_ENTITIES }, expanded);
+      expandInto(blocks, nested, context, multiplyMatrices(matrix, blockReferenceMatrix(entity, nested)), id, layerId, 1, [reference.blockName, entity.blockName], { remaining: MAX_EXPANDED_ENTITIES }, expanded);
       results.push(...expanded);
+      return;
+    }
+
+    if (entity.type === "dimension") {
+      const moved = transformDimensionByMatrix(entity, matrix);
+
+      if (moved !== null) {
+        results.push({ ...moved, id, layerId });
+      } else {
+        transformedDimensionParts(entity, matrix, context).forEach((part, partIndex) => {
+          results.push({ ...part, id: `${id}_${partIndex}`, layerId } as CadEntity);
+        });
+      }
       return;
     }
 
@@ -541,4 +794,120 @@ export function blockIsReferenced(document: CadDocument, name: string): boolean 
   const usesName = (entities: ReadonlyArray<CadEntity>) => entities.some((entity) => entity.type === "block" && entity.blockName === name);
 
   return usesName(document.entities) || (document.blocks ?? []).some((block) => block.name !== name && usesName(block.entities));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Edição de bloco
+// ------------------------------------------------------------------------------------------------
+
+/**
+ * Documento de trabalho do editor de bloco: o desenho com as entidades trocadas pelas da definição. Assim todas
+ * as ferramentas e comandos funcionam dentro do bloco, e camadas, estilos e definições seguem disponíveis.
+ */
+export function createBlockEditDocument(document: CadDocument, name: string): CadDocument | null {
+  const definition = findBlockDefinition(document.blocks, name);
+  return definition === undefined ? null : { ...document, entities: definition.entities };
+}
+
+// O próprio bloco e todos os que o contêm, direta ou indiretamente: inserir um deles dentro dele criaria um ciclo.
+export function blockNamesContaining(blocks: ReadonlyArray<BlockDefinition> | undefined, name: string): ReadonlySet<string> {
+  const names = new Set([name]);
+  let grew = true;
+
+  while (grew) {
+    grew = false;
+
+    for (const block of blocks ?? []) {
+      if (!names.has(block.name) && block.entities.some((entity) => entity.type === "block" && names.has(entity.blockName))) {
+        names.add(block.name);
+        grew = true;
+      }
+    }
+  }
+
+  return names;
+}
+
+// Motivo pelo qual o documento de trabalho não pode ser salvo na definição, ou null quando pode.
+export function blockRedefinitionProblem(editDocument: CadDocument, name: string): "empty" | "cycle" | "missing" | null {
+  if (findBlockDefinition(editDocument.blocks, name) === undefined) {
+    return "missing";
+  }
+
+  if (editDocument.entities.length === 0) {
+    return "empty";
+  }
+
+  const others = (editDocument.blocks ?? []).filter((block) => block.name !== name);
+  const forbidden = blockNamesContaining(others, name);
+
+  return editDocument.entities.some((entity) => entity.type === "block" && forbidden.has(entity.blockName)) ? "cycle" : null;
+}
+
+/**
+ * Salva a edição de um bloco: a definição recebe as entidades e o ponto base do documento de trabalho, e as
+ * camadas, estilos e demais definições alteradas na edição são mantidas. Todas as inserções passam a mostrar o
+ * novo desenho. Uma única operação de histórico.
+ */
+export class RedefineBlockCommand implements CadCommand {
+  readonly type = "RedefineBlockCommand";
+  readonly description: string;
+  private previous: CadDocument | null = null;
+
+  constructor(readonly blockName: string, readonly editDocument: CadDocument) {
+    this.description = `Redefines block ${blockName}.`;
+  }
+
+  get id(): string {
+    return `cmd_redefine_block_${this.blockName}`;
+  }
+
+  execute(document: CadDocument): CadDocument {
+    this.previous = document;
+    const edit = this.editDocument;
+    const layerIds = new Set(edit.layers.map((layer) => layer.id));
+    // Camadas apagadas durante a edição: o que estava nelas, no desenho ou em outros blocos, vai para a camada 0.
+    const relayer = (entities: ReadonlyArray<CadEntity>): ReadonlyArray<CadEntity> =>
+      entities.every((entity) => layerIds.has(entity.layerId || INHERIT_LAYER_ID))
+        ? entities
+        : entities.map((entity) => (layerIds.has(entity.layerId || INHERIT_LAYER_ID) ? entity : { ...entity, layerId: INHERIT_LAYER_ID }));
+    const blocks = (edit.blocks ?? []).map((block) => {
+      const entities = relayer(block.name === this.blockName ? edit.entities : block.entities);
+      return entities === block.entities ? block : { ...block, entities };
+    });
+
+    return { ...edit, entities: relayer(document.entities), blocks };
+  }
+
+  undo(document: CadDocument): CadDocument {
+    return this.previous ?? document;
+  }
+}
+
+// Muda o ponto base de uma definição (o BASE do editor de blocos): as inserções ficam no lugar e o desenho se desloca.
+export class SetBlockBasePointCommand implements CadCommand {
+  readonly type = "SetBlockBasePointCommand";
+  readonly description: string;
+  private previous: Point2D | null = null;
+
+  constructor(readonly blockName: string, readonly basePoint: Point2D) {
+    this.description = `Sets the base point of block ${blockName}.`;
+  }
+
+  get id(): string {
+    return `cmd_block_base_${this.blockName}`;
+  }
+
+  execute(document: CadDocument): CadDocument {
+    this.previous = findBlockDefinition(document.blocks, this.blockName)?.basePoint ?? null;
+    return this.withBasePoint(document, this.basePoint);
+  }
+
+  undo(document: CadDocument): CadDocument {
+    return this.previous === null ? document : this.withBasePoint(document, this.previous);
+  }
+
+  private withBasePoint(document: CadDocument, basePoint: Point2D): CadDocument {
+    return { ...document, blocks: (document.blocks ?? []).map((block) => (block.name === this.blockName ? { ...block, basePoint } : block)) };
+  }
 }
