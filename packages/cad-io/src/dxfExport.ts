@@ -24,10 +24,11 @@ import {
   clipSegmentOutsideBox,
   convertUnit,
   estimateTextLineWidth,
+  textLayout,
   type Point2D
 } from "@cad-web/cad-geometry";
 import { aciToHex } from "./dxfColors";
-import { DXF_DIMENSION_CAP_RATIO, DXF_DIMENSION_TEXT_STYLE } from "./dxfText";
+import { DXF_DEFAULT_TEXT_STYLE, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } from "./dxfText";
 
 // Exportacao para DXF ASCII R12 (AC1009), o formato mais compativel entre CADs.
 //
@@ -121,10 +122,26 @@ function nearestAci(hex: string | undefined): number {
   return best;
 }
 
-// O R12 nao aceita espacos no nome da camada; normaliza mantendo algo legivel.
+// Nomes de simbolo do R12: sem espacos nem acentos. O acento sai e a letra fica.
 function sanitizeLayerName(name: string): string {
-  const cleaned = name.trim().replace(/\s+/g, "_").replace(/[^A-Za-z0-9_$.\-]/g, "_");
+  const cleaned = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .replace(/\s+/g, "_")
+    .replace(/[^A-Za-z0-9_$.\-]/g, "_");
   return cleaned === "" ? "0" : cleaned;
+}
+
+// Limita a 31 caracteres e numera os repetidos (o CAD nao diferencia maiusculas de minusculas).
+function uniqueSymbolName(name: string, used: Set<string>): string {
+  const base = sanitizeLayerName(name).slice(0, 31);
+  let candidate = base;
+  for (let index = 2; used.has(candidate.toUpperCase()); index += 1) {
+    candidate = `${base.slice(0, 27)}_${index}`;
+  }
+  used.add(candidate.toUpperCase());
+  return candidate;
 }
 
 class DxfWriter {
@@ -144,8 +161,9 @@ class DxfWriter {
 export function serializeCadDocumentToDxf(document: CadDocument): string {
   const writer = new DxfWriter();
   const layerNameById = new Map<string, string>();
+  const usedLayerNames = new Set<string>();
   for (const layer of document.layers) {
-    layerNameById.set(layer.id, sanitizeLayerName(layer.name));
+    layerNameById.set(layer.id, uniqueSymbolName(layer.name, usedLayerNames));
   }
 
   const dimensions = prepareDimensions(document);
@@ -164,15 +182,17 @@ function writeHeader(writer: DxfWriter, dimensions: DimensionExport): void {
   writer.tag(2, "HEADER");
   writer.tag(9, "$ACADVER");
   writer.tag(1, "AC1009");
+  writer.tag(9, "$DWGCODEPAGE");
+  writer.tag(3, "ANSI_1252");
   writer.tag(9, "$INSUNITS");
   writer.tag(70, 4); // 4 = milimetros (unidade base do documento)
-  const firstStyle = dimensions.styles.values().next().value;
-  if (firstStyle !== undefined) {
-    // O R12 tira do cabecalho as casas decimais das cotas regeneradas.
+  if (dimensions.styles.size > 0) {
+    // O R12 nao tem casas decimais por estilo de cota: vale a maior, para uma cota regenerada nao perder casas.
+    const precision = Math.max(...[...dimensions.styles.values()].map((style) => style.precision));
     writer.tag(9, "$LUPREC");
-    writer.tag(70, firstStyle.precision);
+    writer.tag(70, precision);
     writer.tag(9, "$AUPREC");
-    writer.tag(70, firstStyle.precision);
+    writer.tag(70, precision);
   }
   writer.tag(0, "ENDSEC");
 }
@@ -188,27 +208,23 @@ function writeTables(
   writer.tag(0, "TABLE");
   writer.tag(2, "LAYER");
 
-  const names = new Set<string>(["0"]);
-  for (const name of layerNameById.values()) {
-    names.add(name);
-  }
+  const layerByName = new Map(document.layers.map((layer) => [layerNameById.get(layer.id) ?? "0", layer]));
+  const names = new Set<string>(["0", ...layerByName.keys()]);
   writer.tag(70, names.size);
 
-  const colorByName = new Map<string, number>();
-  for (const layer of document.layers) {
-    colorByName.set(sanitizeLayerName(layer.name), nearestAci(layer.color));
-  }
-
   for (const name of names) {
+    const layer = layerByName.get(name);
+    const color = nearestAci(layer?.color);
     writer.tag(0, "LAYER");
     writer.tag(2, name);
-    writer.tag(70, 0);
-    writer.tag(62, colorByName.get(name) ?? 7);
+    writer.tag(70, layer?.locked === true ? 4 : 0);
+    // Cor negativa = camada desligada.
+    writer.tag(62, layer?.visible === false ? -color : color);
     writer.tag(6, "CONTINUOUS");
   }
 
   writer.tag(0, "ENDTAB");
-  writeDimensionTextStyle(writer, dimensions);
+  writeTextStyleTable(writer, document, dimensions);
   writeDimensionStyleTable(writer, dimensions);
   writer.tag(0, "ENDSEC");
 }
@@ -350,32 +366,86 @@ function writePolyline(
   writer.tag(8, name);
 }
 
-function writeText(writer: DxfWriter, entity: TextEntity, layerNameById: Map<string, string>): void {
-  // Conteudo multilinha vira uma entidade TEXT por linha, deslocada para baixo pela altura.
-  const lines = entity.content.split("\n");
-  const rotation = toDxfDegrees(-(entity.rotation ?? 0));
-  const cos = Math.cos(entity.rotation ?? 0);
-  const sin = Math.sin(entity.rotation ?? 0);
-  const step = entity.height * 1.6;
+// Fontes da tela com o arquivo TrueType correspondente; as demais usam o nome da familia.
+const FONT_FILES: Readonly<Record<string, string>> = {
+  arial: "arial.ttf",
+  "sans-serif": "arial.ttf",
+  serif: "times.ttf",
+  "times new roman": "times.ttf",
+  monospace: "cour.ttf",
+  "courier new": "cour.ttf",
+  verdana: "verdana.ttf"
+};
 
-  lines.forEach((line, index) => {
-    // Cada linha desce ao longo da perpendicular a linha de base (no mundo, Y para baixo).
-    const offset = step * index;
-    const x = entity.position.x + sin * offset;
-    const y = entity.position.y + cos * offset;
+function textStyleFor(fontFamily: string | undefined): Readonly<{ name: string; font: string }> {
+  const family = (fontFamily ?? "").trim();
+  const font = family === "" ? "arial.ttf" : FONT_FILES[family.toLowerCase()] ?? `${family.replace(/[^A-Za-z0-9 _\-]/g, "")}.ttf`;
+  if (font === "arial.ttf") {
+    return { name: DXF_DEFAULT_TEXT_STYLE, font };
+  }
+  return { name: `${DXF_TEXT_STYLE_PREFIX}${sanitizeLayerName(family).toUpperCase()}`.slice(0, 31), font };
+}
+
+// Todo estilo citado pelo codigo 7 precisa existir na tabela STYLE (inclusive o dos textos dentro de blocos).
+function writeTextStyleTable(writer: DxfWriter, document: CadDocument, dimensions: DimensionExport): void {
+  const styles = new Map<string, string>();
+  const add = (entity: CadEntity): void => {
+    if (entity.type === "block") {
+      expandBlockReference(document.blocks ?? [], entity).forEach(add);
+    } else if (entity.type === "text") {
+      const style = textStyleFor(entity.fontFamily);
+      styles.set(style.name, style.font);
+    }
+  };
+  document.entities.forEach(add);
+  if (dimensions.items.length > 0) {
+    styles.set(DXF_DEFAULT_TEXT_STYLE, "arial.ttf");
+  }
+  if (styles.size === 0) {
+    return;
+  }
+
+  writer.tag(0, "TABLE");
+  writer.tag(2, "STYLE");
+  writer.tag(70, styles.size);
+  for (const [name, font] of styles) {
+    writer.tag(0, "STYLE");
+    writer.tag(2, name);
+    writer.tag(70, 0);
+    writer.tag(40, 0); // altura livre
+    writer.tag(41, 1); // fator de largura
+    writer.tag(50, 0);
+    writer.tag(71, 0);
+    writer.tag(42, 12 * DXF_TEXT_CAP_RATIO);
+    writer.tag(3, font);
+    writer.tag(4, "");
+  }
+  writer.tag(0, "ENDTAB");
+}
+
+function writeText(writer: DxfWriter, entity: TextEntity, layerNameById: Map<string, string>): void {
+  // O layout do kernel, o mesmo da tela, da o ponto da linha de base de cada linha (rotacao e alinhamento).
+  const rotation = toDxfDegrees(-(entity.rotation ?? 0));
+  const horizontal = { left: 0, center: 1, right: 2 }[entity.horizontalAlign ?? "left"];
+  const style = textStyleFor(entity.fontFamily);
+
+  for (const line of textLayout(entity).lines) {
+    if (line.content === "") {
+      continue;
+    }
     startEntity(writer, "TEXT", entity, layerNameById);
-    writer.tag(10, x);
-    writer.tag(20, -y);
-    writer.tag(30, 0);
-    writer.tag(40, entity.height);
-    writer.tag(1, encodeDxfText(line));
+    writePoint(writer, 10, line.origin);
+    writer.tag(40, entity.height * DXF_TEXT_CAP_RATIO);
+    writer.tag(1, encodeDxfText(line.content));
     if (rotation !== 0) {
       writer.tag(50, rotation);
     }
-    if (entity.fontFamily !== undefined && entity.fontFamily !== "") {
-      writer.tag(7, entity.fontFamily);
+    writer.tag(7, style.name);
+    if (horizontal !== 0) {
+      writer.tag(72, horizontal);
+      writePoint(writer, 11, line.origin);
     }
-  });
+  }
 }
 
 function rectangleCorners(entity: Extract<CadEntity, { type: "rectangle" }>): ReadonlyArray<Point2D> {
@@ -482,6 +552,9 @@ type PreparedStyle = Readonly<{
   arrowType: DimensionStyle["arrowType"];
   // Fator de milimetros para a unidade exibida (DIMLFAC).
   linearFactor: number;
+  // Cores do estilo, que na tela prevalecem sobre a cor da entidade e da camada.
+  lineColor: string | undefined;
+  textColor: string | undefined;
 }>;
 
 type PreparedDimension = Readonly<{
@@ -527,7 +600,9 @@ function prepareDimensions(document: CadDocument): DimensionExport {
       precision: resolved.precision ?? 2,
       unitSuffix: resolved.unitSuffix ?? " mm",
       arrowType: resolved.arrowType ?? "tick",
-      linearFactor
+      linearFactor,
+      lineColor: resolved.lineColor || resolved.color,
+      textColor: resolved.textColor || resolved.lineColor || resolved.color
     };
     // Cotas com as mesmas medidas compartilham o estilo; uma sobrescrita local gera um estilo derivado.
     const key = JSON.stringify(base);
@@ -601,40 +676,31 @@ function buildDrawing(document: CadDocument, entity: DimensionEntity, style: Pre
   };
 }
 
-// O R12 le o arquivo na pagina de codigo do sistema: diametro, grau e acentos vao como codigos ASCII.
+// Acentos do Latin-1 vao como estao (o arquivo e gravado em ANSI_1252, ver encodeDxfBytes); diametro, grau e
+// mais-menos usam os codigos do AutoCAD e o que esta fora da pagina de codigo vira \\U+XXXX.
 function encodeDxfText(text: string): string {
   return text
+    .replace(/[\r\n\t]+/g, " ")
     .replace(/\u00d8/g, "%%c")
     .replace(/\u00b0/g, "%%d")
     .replace(/\u00b1/g, "%%p")
-    .replace(/[^\x20-\x7e]/g, (char) => `\\U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+    .replace(/[^\x20-\x7e\xa0-\xff]/g, (char) => `\\U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+}
+
+// Bytes do arquivo: um por caractere, como manda o $DWGCODEPAGE ANSI_1252 declarado no cabecalho.
+export function encodeDxfBytes(dxf: string): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(dxf.length);
+  for (let index = 0; index < dxf.length; index += 1) {
+    const code = dxf.charCodeAt(index);
+    bytes[index] = code <= 0xff ? code : 0x3f;
+  }
+  return bytes;
 }
 
 function writePoint(writer: DxfWriter, code: number, point: Point2D): void {
   writer.tag(code, point.x);
   writer.tag(code + 10, -point.y);
   writer.tag(code + 20, 0);
-}
-
-// Estilo com a mesma fonte da tela, para o texto da cota ter a mesma altura e largura no CAD de destino.
-function writeDimensionTextStyle(writer: DxfWriter, dimensions: DimensionExport): void {
-  if (dimensions.items.length === 0) {
-    return;
-  }
-  writer.tag(0, "TABLE");
-  writer.tag(2, "STYLE");
-  writer.tag(70, 1);
-  writer.tag(0, "STYLE");
-  writer.tag(2, DXF_DIMENSION_TEXT_STYLE);
-  writer.tag(70, 0);
-  writer.tag(40, 0); // altura livre
-  writer.tag(41, 1); // fator de largura
-  writer.tag(50, 0);
-  writer.tag(71, 0);
-  writer.tag(42, dimensions.items[0]!.style.textHeight * DXF_DIMENSION_CAP_RATIO);
-  writer.tag(3, "arial.ttf");
-  writer.tag(4, "");
-  writer.tag(0, "ENDTAB");
 }
 
 function writeDimensionStyleTable(writer: DxfWriter, dimensions: DimensionExport): void {
@@ -654,10 +720,17 @@ function writeDimensionStyleTable(writer: DxfWriter, dimensions: DimensionExport
     writer.tag(41, style.arrowType === "none" ? 0 : style.arrowSize); // DIMASZ
     writer.tag(42, style.extensionOffset); // DIMEXO
     writer.tag(44, style.extensionOvershoot); // DIMEXE
-    writer.tag(140, style.textHeight * DXF_DIMENSION_CAP_RATIO); // DIMTXT: altura das maiusculas
+    writer.tag(140, style.textHeight * DXF_TEXT_CAP_RATIO); // DIMTXT: altura das maiusculas
     writer.tag(142, style.arrowType === "tick" ? style.arrowSize * 0.5 : 0); // DIMTSZ > 0 usa marcas
     writer.tag(144, style.linearFactor); // DIMLFAC
     writer.tag(147, style.textHeight * 0.1); // DIMGAP
+    if (style.lineColor !== undefined) {
+      writer.tag(176, nearestAci(style.lineColor)); // DIMCLRD
+      writer.tag(177, nearestAci(style.lineColor)); // DIMCLRE
+    }
+    if (style.textColor !== undefined) {
+      writer.tag(178, nearestAci(style.textColor)); // DIMCLRT
+    }
     writer.tag(73, 0); // DIMTIH: texto alinhado a linha de cota
     writer.tag(74, 0); // DIMTOH
     writer.tag(77, 0); // DIMTAD: texto centrado na linha, como na tela
@@ -689,8 +762,14 @@ function writeBlocks(writer: DxfWriter, dimensions: DimensionExport, layerNameBy
   writer.tag(0, "ENDSEC");
 }
 
+// A cota com a cor de linha do estilo, quando ha; sem ela vale a cor da entidade ou da camada.
+function withColor(entity: DimensionEntity, color: string | undefined): DimensionEntity {
+  return color === undefined ? entity : { ...entity, color };
+}
+
 function writeDimensionDrawing(writer: DxfWriter, item: PreparedDimension, layerNameById: Map<string, string>): void {
-  const { entity, style, geometry } = item;
+  const { style, geometry } = item;
+  const entity = withColor(item.entity, style.lineColor);
 
   // Na tela o fundo do texto encobre as linhas; o DXF nao tem essa mascara, entao elas sao interrompidas.
   const padding = style.textHeight * 0.1;
@@ -720,10 +799,10 @@ function writeDimensionDrawing(writer: DxfWriter, item: PreparedDimension, layer
     writeTerminator(writer, item, layerNameById, terminator.tip, terminator.toward);
   }
 
-  startEntity(writer, "TEXT", entity, layerNameById);
+  startEntity(writer, "TEXT", withColor(entity, style.textColor), layerNameById);
   writePoint(writer, 10, geometry.textPosition);
-  writer.tag(40, style.textHeight * DXF_DIMENSION_CAP_RATIO);
-  writer.tag(7, DXF_DIMENSION_TEXT_STYLE);
+  writer.tag(40, style.textHeight * DXF_TEXT_CAP_RATIO);
+  writer.tag(7, DXF_DEFAULT_TEXT_STYLE);
   writer.tag(1, encodeDxfText(geometry.text));
   writer.tag(50, toDxfDegrees(-geometry.textRotation));
   writer.tag(72, 1); // centralizado na horizontal
@@ -739,7 +818,8 @@ function writeTerminator(
   tip: Point2D,
   toward: Point2D
 ): void {
-  const { entity, style } = item;
+  const { style } = item;
+  const entity = withColor(item.entity, style.lineColor);
   const { arrowType, arrowSize } = style;
   const line = (start: Point2D, end: Point2D): void => {
     startEntity(writer, "LINE", entity, layerNameById);
@@ -816,7 +896,7 @@ function writeDimension(writer: DxfWriter, item: PreparedDimension, layerNameByI
   const userText = entity.dimensionType === "radius" || entity.dimensionType === "diameter" ? 128 : 0;
   const dimensionLine = geometry.segments[entity.dimensionType === "linear" || entity.dimensionType === "aligned" ? 2 : 0];
 
-  startEntity(writer, "DIMENSION", entity, layerNameById);
+  startEntity(writer, "DIMENSION", withColor(entity, style.lineColor), layerNameById);
   writer.tag(2, blockName);
 
   if (entity.dimensionType === "angular") {

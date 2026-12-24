@@ -1,6 +1,6 @@
 import { expandBlockReference, type ArcEntity, type CadDocument, type CadEntity, type DimensionEntity, type Point2D } from "@cad-web/cad-core";
 import { describe, expect, it } from "vitest";
-import { parseDxfDocument, serializeCadDocumentToDxf } from "./index";
+import { decodeDxfBytes, encodeDxfBytes, parseDxfDocument, serializeCadDocumentToDxf } from "./index";
 
 const EMPTY_DXF = "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
 
@@ -200,19 +200,83 @@ describe("serializeCadDocumentToDxf (cotas)", () => {
     }
   });
 
-  it("usa os codigos %%c e %%d, \\U+ para acentos e grava o estilo", () => {
-    const override = dimension("aligned", aligned.definition, { textOverride: "Vão <> livre" });
+  it("usa os codigos %%c e %%d, mantem os acentos e grava o estilo", () => {
+    const override = dimension("aligned", aligned.definition, { textOverride: "Vão <> livre ≥" });
     const dxf = serializeCadDocumentToDxf(baseDocument([diameter, angular, override]));
     const texts = records(dxf, "TEXT").map((r) => r.get(1));
 
-    expect(texts).toEqual(["%%c 10.00 mm", "90.00%%d", "V\\U+00E3o <> livre"]);
-    expect(records(dxf, "DIMENSION")[2]!.get(1)).toBe("V\\U+00E3o <> livre");
+    expect(texts).toEqual(["%%c 10.00 mm", "90.00%%d", "Vão <> livre \\U+2265"]);
+    expect(records(dxf, "DIMENSION")[2]!.get(1)).toBe("Vão <> livre \\U+2265");
     expect(records(dxf, "DIMSTYLE")).toHaveLength(1);
     // Altura das maiusculas equivalente ao corpo 12 da tela, na mesma fonte.
     expect(records(dxf, "DIMSTYLE")[0]!.get(140)).toBe("8.592");
-    expect(records(dxf, "TEXT").map((r) => [r.get(40), r.get(7)])).toContainEqual(["8.592", "CADWEB_DIM"]);
+    expect(records(dxf, "TEXT").map((r) => [r.get(40), r.get(7)])).toContainEqual(["8.592", "CADWEB_ARIAL"]);
     expect(records(dxf, "STYLE")[0]!.get(3)).toBe("arial.ttf");
-    // Nenhum byte fora do ASCII.
-    expect(/^[\x00-\x7f]*$/.test(dxf)).toBe(true);
+    // Gravado em ANSI_1252, o arquivo volta com os acentos pela leitura normal do importador.
+    expect(dxf).toContain("$DWGCODEPAGE\n3\nANSI_1252");
+    const bytes = encodeDxfBytes(dxf);
+    expect(bytes).toHaveLength(dxf.length);
+    expect(decodeDxfBytes(bytes)).toBe(dxf);
+  });
+});
+
+describe("serializeCadDocumentToDxf (texto, camadas e cores)", () => {
+  it("leva as cores do estilo de cota para as linhas e para o texto", () => {
+    const colored = dimension("aligned", aligned.definition, { styleOverride: { lineColor: "#ff0000", textColor: "#ffff00" } });
+    const dxf = serializeCadDocumentToDxf(baseDocument([colored]));
+
+    expect(records(dxf, "LINE").every((r) => r.get(62) === "1")).toBe(true);
+    expect(records(dxf, "TEXT")[0]!.get(62)).toBe("2");
+    expect(records(dxf, "DIMENSION")[0]!.get(62)).toBe("1");
+    expect([176, 177, 178].map((c) => records(dxf, "DIMSTYLE")[0]!.get(c))).toEqual(["1", "1", "2"]);
+  });
+
+  it("mantem a altura do texto ao exportar, reimportar e exportar de novo", () => {
+    const first = serializeCadDocumentToDxf(baseDocument([linear, { id: "t", layerId: "0", type: "text", position: { x: 0, y: 0 }, content: "A", height: 12 }]));
+    const second = serializeCadDocumentToDxf(parseDxfDocument(first));
+    const heights = (dxf: string) => records(dxf, "TEXT").map((r) => r.get(40));
+
+    expect(heights(second).sort()).toEqual(heights(first).sort());
+  });
+
+  it("declara todo estilo de texto usado, tambem o de dentro de blocos", () => {
+    const text: CadEntity = { id: "t", layerId: "0", type: "text", position: { x: 0, y: 0 }, content: "A", height: 5, fontFamily: "Courier New" };
+    const dxf = serializeCadDocumentToDxf({
+      ...baseDocument([{ id: "b", layerId: "0", type: "block", blockName: "CARIMBO", position: { x: 0, y: 0 } }]),
+      blocks: [{ name: "CARIMBO", basePoint: { x: 0, y: 0 }, entities: [text] }]
+    });
+
+    expect(records(dxf, "STYLE").map((r) => [r.get(2), r.get(3)])).toEqual([["CADWEB_COURIER_NEW", "cour.ttf"]]);
+    expect(records(dxf, "TEXT")[0]!.get(7)).toBe("CADWEB_COURIER_NEW");
+  });
+
+  it("respeita o alinhamento e gira as linhas seguintes para o lado certo", () => {
+    const dxf = serializeCadDocumentToDxf(
+      baseDocument([
+        { id: "c", layerId: "0", type: "text", position: { x: 100, y: 0 }, content: "meio", height: 10, horizontalAlign: "center" },
+        { id: "r", layerId: "0", type: "text", position: { x: 0, y: 0 }, content: "A\r\nB", height: 10, rotation: Math.PI / 2 }
+      ])
+    );
+    const texts = records(dxf, "TEXT");
+
+    expect([72, 11, 21].map((c) => texts[0]!.get(c))).toEqual(["1", "100", "0"]);
+    expect(texts.slice(1).map((r) => r.get(1))).toEqual(["A", "B"]);
+    // Girado 90 graus no mundo, a linha seguinte fica a esquerda (x negativo), 1,4 altura adiante.
+    expect(Number(texts[2]!.get(10))).toBeCloseTo(-14, 6);
+  });
+
+  it("preserva camadas ocultas e travadas e nao funde nomes com acento", () => {
+    const layer = (id: string, name: string, extra: Partial<CadDocument["layers"][number]> = {}) =>
+      ({ id, name, color: "#ff0000", visible: true, locked: false, order: 0, ...extra });
+    const doc = parseDxfDocument(
+      serializeCadDocumentToDxf({
+        ...baseDocument([]),
+        layers: [layer("a", "Elétrica", { visible: false }), layer("b", "Eletrica", { locked: true })]
+      })
+    );
+    const byName = new Map(doc.layers.map((item) => [item.name, item]));
+
+    expect(byName.get("Eletrica")?.visible).toBe(false);
+    expect(byName.get("Eletrica_2")?.locked).toBe(true);
   });
 });
