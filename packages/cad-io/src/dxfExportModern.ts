@@ -1,7 +1,13 @@
 import {
+  attributeDefinitions,
+  attributeInDrawing,
   entityBoundingBox,
+  findBlockDefinition,
+  isAttributeDefinition,
   resolveDimensionStyle,
+  type AttributeDefinitionEntity,
   type BlockDefinition,
+  type BlockReferenceEntity,
   type CadDocument,
   type CadEntity,
   type CadLayer,
@@ -16,7 +22,16 @@ import {
   type Point2D
 } from "@cad-web/cad-geometry";
 import { aciToHex } from "./dxfColors";
-import { buildDimensionExport, type DimensionExport, type DimensionPrimitive } from "./dxfDimension";
+import { buildDimensionExport as buildDimensionExportUnsafe, type DimensionExport, type DimensionPrimitive } from "./dxfDimension";
+
+// Uma cota com definição malformada (campos ausentes) vira null em vez de derrubar a exportação inteira.
+function buildDimensionExport(document: CadDocument, entity: DimensionEntity): DimensionExport | null {
+  try {
+    return buildDimensionExportUnsafe(document, entity);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Exportação para DXF ASCII (R2000 ou R2018), o par da importação de dxf.ts.
@@ -279,6 +294,12 @@ function normalizeRadians(value: number): number {
   return normalized;
 }
 
+// Flags do grupo 70 de ATTDEF e ATTRIB: 1 invisível, 2 constante, 4 verificar, 8 predefinido.
+function attributeFlags(definition: AttributeDefinitionEntity, invisible: boolean): number {
+  const { constant, verify, preset } = definition.attribute;
+  return (invisible ? 1 : 0) | (constant === true ? 2 : 0) | (verify === true ? 4 : 0) | (preset === true ? 8 : 0);
+}
+
 function fontFamilyOf(entity: TextEntity): string {
   const first = (entity.fontFamily ?? "").split(",")[0]?.replace(/["']/g, "").trim() ?? "";
 
@@ -406,6 +427,8 @@ class DxfExporter {
     const dimBlocks = new Map<DimensionEntity, { name: string; record: string }>();
     let dimensionCount = 0;
     let entityTotal = 0;
+    // Handles além de um por entidade: o desenho solto de uma cota e os ATTRIB (e o SEQEND) de uma inserção.
+    let extraHandles = 0;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -426,13 +449,29 @@ class DxfExporter {
         }
       }
 
+      if (entity.type === "dimension") {
+        extraHandles += 24;
+      }
+
+      if (entity.type === "block") {
+        const definition = findBlockDefinition(blocks, entity.blockName);
+        extraHandles += definition === undefined ? 0 : attributeDefinitions(definition.entities).length + 1;
+      }
+
       if (entity.type === "dimension" && this.nativeDimensions) {
         dimensionCount += 1;
         dimBlocks.set(entity, { name: `*D${dimensionCount}`, record: reserve() });
       }
 
       if (topLevel) {
-        const box = entityBoundingBox(entity, blocks);
+        // Uma entidade malformada não derruba a exportação: ela só fica fora dos limites e é descartada ao gravar.
+        let box: ReturnType<typeof entityBoundingBox>;
+
+        try {
+          box = entityBoundingBox(entity, blocks);
+        } catch {
+          return;
+        }
 
         if (Number.isFinite(box.minX) && Number.isFinite(box.minY) && Number.isFinite(box.maxX) && Number.isFinite(box.maxY)) {
           minX = Math.min(minX, box.minX);
@@ -483,7 +522,7 @@ class DxfExporter {
       extents: Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null,
       firstFreeHandle: handleCounter,
       // Limite superior dos handles que serão gravados; o $HANDSEED vai no início do arquivo, antes de contá-los.
-      handleSeedBound: handleCounter + structuralHandles + entityTotal + 256
+      handleSeedBound: handleCounter + structuralHandles + entityTotal + extraHandles + 256
     };
   }
 
@@ -531,6 +570,9 @@ class DxfExporter {
 
     return result;
   }
+
+  // Handle da última entidade iniciada: o ATTRIB e o SEQEND de uma inserção têm a inserção como proprietária.
+  private lastHandle = "0";
 
   private handle(): string {
     const text = this.nextHandle.toString(16).toUpperCase();
@@ -598,7 +640,8 @@ class DxfExporter {
   // Cabeçalho comum das entidades: tipo, handle, proprietário, camada, tipo de linha e cor.
   private begin(type: string, owner: string, layer: string, look: Look | undefined): void {
     this.g(0, type);
-    this.g(5, this.handle());
+    this.lastHandle = this.handle();
+    this.g(5, this.lastHandle);
     this.g(330, owner);
     this.g(100, "AcDbEntity");
     this.nm(8, layer);
@@ -682,6 +725,12 @@ class DxfExporter {
     this.gn(40, 1);
     this.g(9, "$TEXTSTYLE");
     this.g(7, "Standard");
+
+    if (this.document.attributeDisplay !== undefined) {
+      this.g(9, "$ATTMODE");
+      this.g(70, { off: 0, normal: 1, on: 2 }[this.document.attributeDisplay]);
+    }
+
     this.g(9, "$CLAYER");
     this.nm(8, this.layerName(this.document.activeLayerId));
     this.g(9, "$CELTYPE");
@@ -1038,7 +1087,9 @@ class DxfExporter {
 
     for (const block of this.document.blocks ?? []) {
       const record = this.p.blockRecords.get(block.name)!;
-      this.blockHeader(this.p.blockNames.get(block.name)!, record, 0, block.basePoint);
+      // Bit 2: o bloco tem definições de atributo variáveis.
+      const hasAttributes = attributeDefinitions(block.entities).some((definition) => definition.attribute.constant !== true);
+      this.blockHeader(this.p.blockNames.get(block.name)!, record, hasAttributes ? 2 : 0, block.basePoint);
 
       for (const entity of block.entities) {
         this.writeEntity(entity, record, block);
@@ -1174,14 +1225,29 @@ class DxfExporter {
           return reject("recursive block");
         }
 
+        const definition = findBlockDefinition(this.document.blocks, entity.blockName);
+        // Os atributos constantes são desenhados pela própria definição; os demais ganham um ATTRIB por inserção.
+        const attributes = definition === undefined ? [] : attributeDefinitions(definition.entities).filter((item) => item.attribute.constant !== true);
+
         this.begin("INSERT", owner, layer, look);
+        const insertHandle = this.lastHandle;
         this.g(100, "AcDbBlockReference");
+
+        if (attributes.length > 0) {
+          this.g(66, 1);
+        }
+
         this.nm(2, name);
         this.point(10, entity.position);
         this.gn(41, entity.scaleX ?? 1);
         this.gn(42, entity.scaleY ?? 1);
         this.gn(43, 1);
         this.gn(50, worldRadiansToVisualDegrees(entity.rotation ?? 0));
+
+        if (definition !== undefined && attributes.length > 0) {
+          this.attributes(entity, definition, attributes, insertHandle, layer);
+        }
+
         return true;
       }
       case "dimension":
@@ -1316,6 +1382,13 @@ class DxfExporter {
       return false;
     }
 
+    if (isAttributeDefinition(entity)) {
+      const { tag, defaultValue, prompt, invisible } = entity.attribute;
+
+      this.attributeText("ATTDEF", entity, defaultValue, tag, attributeFlags(entity, invisible === true), prompt ?? "", owner, layer, look);
+      return true;
+    }
+
     const family = fontFamilyOf(entity);
     const style = this.p.textStyles.get(`${family.toLowerCase()}|${entity.bold === true}|${entity.italic === true}`)?.name ?? "Standard";
     const horizontal = entity.horizontalAlign ?? "left";
@@ -1386,6 +1459,72 @@ class DxfExporter {
     this.g(73, 1);
     this.gn(44, TEXT_LINE_SPACING_RATIO / (5 / 3));
     return true;
+  }
+
+  // Campos de texto comuns a ATTDEF e ATTRIB, no mesmo alinhamento dos TEXT (vertical no grupo 74).
+  private attributeText(
+    type: "ATTDEF" | "ATTRIB",
+    text: TextEntity,
+    value: string,
+    tag: string,
+    flags: number,
+    prompt: string | null,
+    owner: string,
+    layer: string,
+    look: Look
+  ): void {
+    const horizontal = text.horizontalAlign ?? "left";
+    const vertical = text.verticalAlign ?? "baseline";
+    const h = horizontal === "center" ? 1 : horizontal === "right" ? 2 : 0;
+    const v = vertical === "bottom" ? 1 : vertical === "middle" ? 2 : vertical === "top" ? 3 : 0;
+    const family = fontFamilyOf(text);
+    const style = this.p.textStyles.get(`${family.toLowerCase()}|${text.bold === true}|${text.italic === true}`)?.name ?? "Standard";
+
+    this.begin(type, owner, layer, look);
+    this.g(100, "AcDbText");
+    this.point(10, text.position);
+    this.gn(40, text.height / this.p.scale);
+    this.g(1, this.encode(value.replace(/[\r\n\t]+/g, " ").replace(/%/g, "%%%")));
+    this.gn(50, worldRadiansToVisualDegrees(text.rotation ?? 0));
+    this.nm(7, style);
+    this.g(72, h);
+
+    if (h !== 0 || v !== 0) {
+      this.point(11, text.position);
+    }
+
+    this.g(100, type === "ATTDEF" ? "AcDbAttributeDefinition" : "AcDbAttribute");
+    this.g(280, 0);
+
+    if (prompt !== null) {
+      this.g(3, this.encode(prompt));
+    }
+
+    this.g(2, this.encode(tag));
+    this.g(70, flags);
+    this.g(74, v);
+  }
+
+  // Um ATTRIB por atributo não constante, em coordenadas do desenho, e o SEQEND que fecha a inserção.
+  private attributes(
+    reference: BlockReferenceEntity,
+    definition: BlockDefinition,
+    attributes: ReadonlyArray<AttributeDefinitionEntity>,
+    insertHandle: string,
+    insertLayer: string
+  ): void {
+    for (const attribute of attributes) {
+      const text = attributeInDrawing(reference, definition, attribute);
+      const invisible = reference.attributes?.[attribute.attribute.tag]?.invisible ?? attribute.attribute.invisible ?? false;
+
+      this.attributeText("ATTRIB", text, text.content, attribute.attribute.tag, attributeFlags(attribute, invisible), null, insertHandle, this.layerName(text.layerId), this.lookOf(text));
+    }
+
+    this.g(0, "SEQEND");
+    this.g(5, this.handle());
+    this.g(330, insertHandle);
+    this.g(100, "AcDbEntity");
+    this.nm(8, insertLayer);
   }
 
   // ---- cotas ----

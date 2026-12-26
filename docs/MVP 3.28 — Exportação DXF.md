@@ -18,6 +18,7 @@ Fechar o ciclo com o AutoCAD: o desenho feito no CAD-WEB sai em **DXF ASCII** qu
 | Fonte, negrito, itálico | tabela `STYLE` com dados estendidos do AutoCAD (família + bits) |
 | Bloco e referência | `BLOCK`/`BLOCK_RECORD`/`INSERT` com posição, rotação e escalas X/Y (negativa espelha); blocos aninhados; referências inexistentes ou recursivas são descartadas e contadas |
 | Cota | `DIMENSION` nativa (linear, alinhada, raio, diâmetro, angular de 3 pontos) com bloco anônimo `*Dn` (linhas, arco, terminadores — tick, seta cheia/aberta, ponto — e texto) e `DIMSTYLE` por estilo do documento; modo alternativo "explodida" (geometria solta) |
+| Atributos de bloco | `ATTDEF` na definição (identificador, pergunta, valor padrão, flags invisível/constante/verificar/predefinido), `ATTRIB` por inserção não constante (na posição, altura, rotação e camada da tela) e `SEQEND`; `$ATTMODE` do `ATTDISP`; o bloco com atributos variáveis leva o flag 2 |
 | Camadas | `LAYER`: nome válido e único, cor ACI + cor verdadeira (420), desligada (cor negativa), bloqueada; `layer_0` vira a camada `0` |
 | Cor e tipo de linha da entidade | 62 (ACI exato ou mais próximo) + 420; `DASHED`/`DOT`/`Continuous` na tabela `LTYPE` |
 
@@ -27,14 +28,15 @@ Estrutura completa do R2000+: `HEADER` ($ACADVER, $INSUNITS, $EXTMIN/$EXTMAX, $H
 
 - Y do documento (para baixo) vira Y do DXF (para cima); ângulos em graus anti-horários (`worldRadiansToVisualDegrees`).
 - A unidade de saída é a **unidade de trabalho** (`displayUnit`) por padrão ($INSUNITS e coordenadas divididas pela unidade); pode ser fixada em µm, mm, cm, m, km ou polegadas. A importação do mesmo arquivo devolve os mesmos mm.
+- Dois exportadores convivem: o **clássico R12** (`dxfExport.ts`, `serializeCadDocumentToDxf`: POLYLINE, sem handles, sempre em mm, elipse e spline achatadas) e o **moderno** deste MVP (`dxfExportModern.ts`). O diálogo escolhe entre R12, R2000 e R2018; unidade e modo das cotas só valem para R2000/R2018.
 - Versões: **R2018** (padrão, UTF-8) e **R2000** (máxima compatibilidade; só ASCII — textos usam `\U+XXXX` e nomes de camada/bloco perdem o acento). A importação passou a decodificar `\U+XXXX` também em nomes.
 - Fora do arquivo, por não existirem no DXF ou serem propriedade de tela: espessura de linha (`lineThickness`) e opacidade de camada; o relatório avisa.
 
 ## Arquivos
 
-- `packages/cad-io/src/dxfExportModern.ts` — `createDxfExport(document, options)` devolve `{ chunks, report() }`; `serializeCadDocumentToDxf` e `createDxfExportChunks` para uso direto. Uma passada de preparação define nomes, handles reservados, extensão e o limite do `$HANDSEED`; a gravação sai em pedaços de ~64 KB.
+- `packages/cad-io/src/dxfExportModern.ts` — `createDxfExport(document, options)` devolve `{ chunks, report() }`; `serializeCadDocumentToDxfModern` e `createDxfExportChunks` para uso direto. Uma passada de preparação define nomes, handles reservados, extensão e o limite do `$HANDSEED`; a gravação sai em pedaços de ~64 KB.
 - `packages/cad-io/src/dxfDimension.ts` — geometria da cota em primitivas neutras (mesmas regras do renderer) e pontos de definição por tipo.
-- `packages/cad-io/src/dxfExportModern.test.ts` — 31 testes: estrutura (seções, handles, proprietários), ida e volta de cada entidade, camadas, R2000 ASCII, blocos (inclusive espelhados e recursivos), cotas nativas e explodidas, entidades inválidas, 60 mil entidades.
+- `packages/cad-io/src/dxfExportModern.test.ts` — 35 testes: atributos (ATTDEF/ATTRIB/SEQEND, flags, ida e volta), estrutura (seções, handles, proprietários), ida e volta de cada entidade, camadas, R2000 ASCII, blocos (inclusive espelhados e recursivos), cotas nativas e explodidas, entidades inválidas, 60 mil entidades.
 - `apps/web/src/services/dxfExportService.ts` — gera cedendo o controle a cada 8 ms, monta o `Blob`, baixa e lembra as últimas opções.
 - `apps/web/src/components/cad/CadDxfExportDialog.tsx` — diálogo de opções (versão, unidade, cotas); entradas "Exportar DXF…" no menu do topo e "Exp DXF" no ribbon; o resumo aparece no mesmo painel da importação.
 
@@ -56,4 +58,4 @@ npm run dev   # Exportar DXF… no menu do topo (ícone de download) ou "Exp DXF
 
 1. Abrir os arquivos de amostra no AutoCAD/BricsCAD e comparar cotas, textos e blocos.
 2. Hachuras (HATCH) e espessura de linha (lineweight 370) quando o desenho passar a ter esses atributos.
-3. Atributos de bloco e biblioteca de blocos por disciplina.
+3. Biblioteca de blocos por disciplina.

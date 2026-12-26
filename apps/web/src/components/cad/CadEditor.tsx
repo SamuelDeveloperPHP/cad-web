@@ -99,6 +99,11 @@ export function CadEditor() {
   };
 
   const handleOpenDxfExport = () => {
+    // Exportar espera o fim da edição de bloco, para não gravar o conteúdo do bloco como desenho.
+    if (cad.isBlockedByBlockEdit()) {
+      return;
+    }
+
     setDxfExportChoices(typeof localStorage === "undefined" ? DEFAULT_DXF_EXPORT_CHOICES : loadDxfExportChoices());
   };
 
@@ -106,12 +111,12 @@ export function CadEditor() {
     storeDxfExportChoices(choices);
     setDxfExporting(true);
 
-    exportDxfDocument(cad.document, { version: choices.version, unit: choices.unit, dimensions: choices.dimensions })
-      .then(({ blob, report }) => {
+    exportDxfDocument(cad.document, choices)
+      .then((result) => {
         const filename = "cad-web-drawing.dxf";
-        downloadBlob(blob, filename);
+        downloadBlob(result.blob, filename);
         setDxfExportChoices(null);
-        setDxfReport({ title: "DXF exported", error: false, lines: describeDxfExport(report, filename) });
+        setDxfReport({ title: "DXF exported", error: false, lines: describeDxfExport(result, filename) });
       })
       .catch((error: unknown) => {
         setDxfExportChoices(null);

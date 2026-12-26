@@ -50,12 +50,13 @@ export function CadDxfExportDialog(props: CadDxfExportDialogProps) {
           <select value={choices.version} onChange={(event) => setChoices({ ...choices, version: event.target.value as DxfExportChoices["version"] })}>
             <option value="R2018">AutoCAD 2018+ (R2018, UTF-8)</option>
             <option value="R2000">AutoCAD 2000 (R2000, máxima compatibilidade)</option>
+            <option value="R12">AutoCAD R12 (clássico; elipse e spline viram polyline)</option>
           </select>
         </label>
 
         <label>
           <span>Unidade do arquivo</span>
-          <select value={choices.unit} onChange={(event) => setChoices({ ...choices, unit: event.target.value as DxfExportChoices["unit"] })}>
+          <select disabled={choices.version === "R12"} value={choices.unit} onChange={(event) => setChoices({ ...choices, unit: event.target.value as DxfExportChoices["unit"] })}>
             <option value="auto">Automática (unidade de trabalho: {props.workingUnit})</option>
             <option value="mm">Milímetros</option>
             <option value="cm">Centímetros</option>
@@ -68,13 +69,16 @@ export function CadDxfExportDialog(props: CadDxfExportDialogProps) {
 
         <label>
           <span>Cotas</span>
-          <select value={choices.dimensions} onChange={(event) => setChoices({ ...choices, dimensions: event.target.value as DxfExportChoices["dimensions"] })}>
+          <select disabled={choices.version === "R12"} value={choices.dimensions} onChange={(event) => setChoices({ ...choices, dimensions: event.target.value as DxfExportChoices["dimensions"] })}>
             <option value="native">Cotas nativas (editáveis no AutoCAD)</option>
             <option value="exploded">Explodidas (linhas, setas e texto soltos)</option>
           </select>
         </label>
 
-        <p className="cad-dialog-hint">Y para cima, camadas, blocos, estilos de texto e de cota são gravados. A espessura de linha da tela não é gravada.</p>
+        <p className="cad-dialog-hint">
+          Y para cima, camadas, blocos com atributos, estilos de texto e de cota são gravados. A espessura de linha da tela não é gravada.
+          {choices.version === "R12" ? " O R12 grava em milímetros e sempre com cotas nativas." : ""}
+        </p>
 
         <div className="cad-dialog-actions">
           <button type="button" onClick={props.onCancel} disabled={props.busy}>Cancelar</button>

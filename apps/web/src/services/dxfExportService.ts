@@ -1,11 +1,12 @@
 import type { CadDocument } from "@cad-web/cad-core";
-import { createDxfExport, type DxfExportDimensionMode, type DxfExportOptions, type DxfExportReport, type DxfExportUnit, type DxfExportVersion } from "@cad-web/cad-io";
+import { createDxfExport, encodeDxfBytes, serializeCadDocumentToDxf, type DxfExportDimensionMode, type DxfExportReport, type DxfExportUnit, type DxfExportVersion } from "@cad-web/cad-io";
 import { yieldToMain } from "./cadDocumentStorage";
 
 /**
  * Exportação DXF no app: o gerador do cad-io produz o arquivo em pedaços e a coleta cede o controle ao navegador
  * a cada fatia, então um desenho de dezenas de milhares de objetos não congela pan, zoom nem a digitação.
- * Também guarda as últimas opções escolhidas (versão, unidade e modo das cotas).
+ * Também guarda as últimas opções escolhidas (versão, unidade e modo das cotas). A versão R12 usa o exportador
+ * clássico (POLYLINE, sem handles); R2000 e R2018 usam o exportador moderno, com elipse e spline exatas.
  */
 
 export const CAD_DXF_EXPORT_OPTIONS_STORAGE_KEY = "cad-web.dxfExportOptions";
@@ -13,15 +14,17 @@ export const CAD_DXF_EXPORT_OPTIONS_STORAGE_KEY = "cad-web.dxfExportOptions";
 // Fatia máxima (ms) de geração contínua antes de devolver o controle à interface.
 const EXPORT_SLICE_MS = 8;
 
+export type DxfFileVersion = DxfExportVersion | "R12";
+
 export type DxfExportChoices = Readonly<{
-  version: DxfExportVersion;
+  version: DxfFileVersion;
   unit: DxfExportUnit;
   dimensions: DxfExportDimensionMode;
 }>;
 
 export const DEFAULT_DXF_EXPORT_CHOICES: DxfExportChoices = { version: "R2018", unit: "auto", dimensions: "native" };
 
-const VERSIONS: ReadonlyArray<DxfExportVersion> = ["R2000", "R2018"];
+const VERSIONS: ReadonlyArray<DxfFileVersion> = ["R12", "R2000", "R2018"];
 const UNITS: ReadonlyArray<DxfExportUnit> = ["auto", "um", "mm", "cm", "m", "km", "in"];
 const DIMENSION_MODES: ReadonlyArray<DxfExportDimensionMode> = ["native", "exploded"];
 
@@ -53,11 +56,17 @@ export function storeDxfExportChoices(choices: DxfExportChoices): void {
   }
 }
 
-export type DxfExportResult = Readonly<{ blob: Blob; report: DxfExportReport }>;
+// O R12 não tem relatório detalhado: só a quantidade de objetos do desenho.
+export type DxfExportResult = Readonly<{ blob: Blob; report: DxfExportReport | null; entities: number }>;
 
 // Gera o DXF cedendo o controle entre fatias; o Blob guarda os pedaços sem concatenar uma string gigante.
-export async function exportDxfDocument(document: CadDocument, options: DxfExportOptions): Promise<DxfExportResult> {
-  const exported = createDxfExport(document, options);
+export async function exportDxfDocument(document: CadDocument, choices: DxfExportChoices): Promise<DxfExportResult> {
+  if (choices.version === "R12") {
+    await yieldToMain();
+    return { blob: new Blob([encodeDxfBytes(serializeCadDocumentToDxf(document))], { type: "application/dxf" }), report: null, entities: document.entities.length };
+  }
+
+  const exported = createDxfExport(document, { version: choices.version, unit: choices.unit, dimensions: choices.dimensions });
   const parts: string[] = [];
   let sliceStart = performance.now();
 
@@ -70,7 +79,8 @@ export async function exportDxfDocument(document: CadDocument, options: DxfExpor
     }
   }
 
-  return { blob: new Blob(parts, { type: "application/dxf" }), report: exported.report() };
+  const report = exported.report();
+  return { blob: new Blob(parts, { type: "application/dxf" }), report, entities: report.entities };
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {
@@ -85,7 +95,13 @@ export function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function describeDxfExport(report: DxfExportReport, filename: string): ReadonlyArray<string> {
+export function describeDxfExport(result: DxfExportResult, filename: string): ReadonlyArray<string> {
+  const { report } = result;
+
+  if (report === null) {
+    return [`${filename}: ${result.entities} objects (R12; ellipses and splines are written as polylines).`];
+  }
+
   const skipped = Object.entries(report.skipped).map(([reason, count]) => `${count} × ${reason}`);
 
   return [

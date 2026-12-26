@@ -390,6 +390,105 @@ describe("blocos", () => {
   });
 });
 
+describe("atributos de bloco", () => {
+  const definitionEntity = (id: string, tag: string, extra: Record<string, unknown> = {}, attribute: Record<string, unknown> = {}): CadEntity =>
+    ({
+      id,
+      layerId: "layer_0",
+      type: "text",
+      content: tag,
+      position: { x: 0, y: 10 },
+      height: 4,
+      attribute: { tag, defaultValue: `padrão ${tag}`, prompt: `Informe ${tag}`, ...attribute },
+      ...extra
+    }) as CadEntity;
+  const withAttributes = (): CadDocument =>
+    documentWith(
+      [
+        {
+          id: "ref",
+          layerId: "layer_0",
+          type: "block",
+          blockName: "tag",
+          position: { x: 100, y: 50 },
+          rotation: Math.PI / 6,
+          attributes: { NOME: { value: "Bomba 1" }, FIXO: { value: "ignorado" } }
+        } as BlockReferenceEntity
+      ],
+      {
+        attributeDisplay: "on",
+        blocks: [
+          {
+            name: "tag",
+            basePoint: { x: 0, y: 0 },
+            entities: [
+              line("moldura", 0, 0, 20, 0),
+              definitionEntity("a1", "NOME", {}, { invisible: false }),
+              definitionEntity("a2", "FIXO", { position: { x: 0, y: 20 } }, { constant: true, defaultValue: "fixo" })
+            ]
+          }
+        ]
+      }
+    );
+
+  it("grava ATTDEF no bloco, ATTRIB só para os não constantes e fecha com SEQEND", () => {
+    const text = serializeCadDocumentToDxfModern(withAttributes());
+    const types = pairsOf(text).filter(([code]) => code === 0).map(([, value]) => value);
+
+    expect(types.filter((type) => type === "ATTDEF")).toHaveLength(2);
+    expect(types.filter((type) => type === "ATTRIB")).toHaveLength(1);
+    expect(types.filter((type) => type === "SEQEND")).toHaveLength(1);
+    expect(types.indexOf("INSERT")).toBeLessThan(types.indexOf("ATTRIB"));
+    expect(types.indexOf("ATTRIB")).toBeLessThan(types.indexOf("SEQEND"));
+    // $ATTMODE 2 = mostrar todos.
+    const pairs = pairsOf(text);
+    expect(pairs[pairs.findIndex(([code, value]) => code === 9 && value === "$ATTMODE") + 1]).toEqual([70, "2"]);
+  });
+
+  it("o ATTRIB e o SEQEND pertencem à inserção e os handles não se repetem", () => {
+    const pairs = pairsOf(serializeCadDocumentToDxfModern(withAttributes()));
+    const insert = pairs.findIndex(([code, value], index) => code === 0 && value === "INSERT" && pairs[index + 1]?.[0] === 5);
+    const insertHandle = pairs[insert + 1]![1];
+    const owners = (type: string) => {
+      const index = pairs.findIndex(([code, value]) => code === 0 && value === type);
+      return pairs[index + 2]![1];
+    };
+
+    expect(owners("ATTRIB")).toBe(insertHandle);
+    expect(owners("SEQEND")).toBe(insertHandle);
+    const handles = pairs.filter(([code]) => code === 5).map(([, value]) => value);
+    const seedIndex = pairs.findIndex(([code, value]) => code === 9 && value === "$HANDSEED");
+    const seed = parseInt(pairs[seedIndex + 1]![1], 16);
+    expect(Math.max(...handles.filter((handle) => handle !== pairs[seedIndex + 1]![1]).map((handle) => parseInt(handle, 16)))).toBeLessThan(seed);
+  });
+
+  it("a ida e volta mantém definições, valor, posição e modos de cada atributo", () => {
+    const { document: imported } = roundTrip(withAttributes().entities, withAttributes());
+    const definitions = imported.blocks?.[0]?.entities.filter((entity) => entity.type === "text" && entity.attribute !== undefined) ?? [];
+    const reference = imported.entities.find((entity) => entity.type === "block") as BlockReferenceEntity;
+
+    expect(definitions.map((entity) => (entity as { attribute: { tag: string } }).attribute.tag)).toEqual(["NOME", "FIXO"]);
+    expect((definitions[1] as { attribute: { constant?: boolean } }).attribute.constant).toBe(true);
+    expect((definitions[0] as { attribute: { prompt?: string } }).attribute.prompt).toBe("Informe NOME");
+    expect(reference.attributes?.NOME?.value).toBe("Bomba 1");
+    expect(reference.attributes?.FIXO).toBeUndefined();
+  });
+
+  it("modo invisível, verificar e predefinido vão nos flags do grupo 70", () => {
+    const document = withAttributes();
+    const block = document.blocks![0]!;
+    const entities = block.entities.map((entity, index) =>
+      index === 1 ? definitionEntity("a1", "NOME", {}, { invisible: true, verify: true, preset: true }) : entity
+    );
+    const text = serializeCadDocumentToDxfModern({ ...document, blocks: [{ ...block, entities }] });
+    const pairs = pairsOf(text);
+    const attdef = pairs.findIndex(([code, value]) => code === 0 && value === "ATTDEF");
+    const flags = pairs.slice(attdef).find(([code]) => code === 70)![1];
+
+    expect(Number(flags)).toBe(1 | 4 | 8);
+  });
+});
+
 describe("cotas", () => {
   const dimensions = (): CadEntity[] => [
     { id: "d1", layerId: "layer_0", type: "dimension", dimensionType: "linear", definition: { firstPoint: { x: 0, y: 0 }, secondPoint: { x: 100, y: 0 }, dimensionLinePoint: { x: 50, y: -20 }, orientation: "horizontal" } },
@@ -468,6 +567,17 @@ describe("robustez e relatório", () => {
     expect(report.entities).toBe(1);
     expect(Object.values(report.skipped).reduce((total, count) => total + count, 0)).toBe(4);
     expect(parseDxfDocument(text).entities).toHaveLength(1);
+  });
+
+  it("uma cota malformada é descartada e contada, sem derrubar o arquivo", () => {
+    const broken = { id: "d_bad", layerId: "layer_0", type: "dimension", dimensionType: "linear", definition: {} } as unknown as CadEntity;
+    const document = documentWith([line("ok", 0, 0, 5, 5), broken]);
+    const exported = createDxfExport(document, {});
+    const text = [...exported.chunks].join("");
+
+    expect(text.endsWith("EOF\r\n")).toBe(true);
+    expect(exported.report().entities).toBe(1);
+    expect(Object.keys(exported.report().skipped).some((reason) => reason.startsWith("dimension"))).toBe(true);
   });
 
   it("avisa que a espessura de linha não é gravada", () => {
