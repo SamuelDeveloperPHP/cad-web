@@ -65,4 +65,26 @@ describe("arquivo de template", () => {
 
     expect(parsed).toEqual({ id: "x", name: "Mínimo", description: "", discipline: "general", standards: [], units: "mm", layers: [{ name: "A", color: "#ffffff" }], dimensionStyles: [] });
   });
+
+  it("lê e recusa a folha do template", () => {
+    const base = { id: "x", name: "N", units: "mm", layers: [], dimensionStyles: [] };
+    const ok = parseDocumentTemplateObject({ ...base, sheet: { format: "A2", orientation: "portrait", revisionRows: 4, fields: { EMPRESA: "Nexo" } } });
+
+    expect(ok.sheet).toEqual({ format: "A2", orientation: "portrait", revisionRows: 4, fields: { EMPRESA: "Nexo" } });
+    expect(() => parseDocumentTemplateObject({ ...base, sheet: { format: "A5", orientation: "portrait" } })).toThrow(CadIoValidationError);
+    expect(() => parseDocumentTemplateObject({ ...base, sheet: { format: "A4", orientation: "diagonal" } })).toThrow(CadIoValidationError);
+    expect(() => parseDocumentTemplateObject({ ...base, sheet: { format: "A4", orientation: "portrait", revisionRows: 99 } })).toThrow(CadIoValidationError);
+    expect(() => parseDocumentTemplateObject({ ...base, sheet: { format: "A4", orientation: "portrait", fields: { INVENTADO: "x" } } })).toThrow(CadIoValidationError);
+  });
+
+  it("o desenho com a folha sobrevive ao DXF moderno com os atributos da legenda", () => {
+    const template = TEMPLATE_CATALOG.find((candidate) => candidate.id === "abnt-eletrica")!;
+    const document = createDocumentFromTemplate(template, { id: "d", sheetFields: { TITULO: "Quadro de cargas", PROJETO: "Galpão" } });
+    const back = parseDxfDocument(serializeCadDocumentToDxfModern(document, { version: "R2018" }));
+    const reference = back.entities.find((entity) => entity.type === "block");
+
+    expect(back.blocks?.map((block) => block.name)).toContain("FOLHA_A1_H_R3");
+    expect(reference?.type === "block" && reference.attributes?.TITULO?.value).toBe("Quadro de cargas");
+    expect(reference?.type === "block" && reference.attributes?.PROJETO?.value).toBe("Galpão");
+  });
 });

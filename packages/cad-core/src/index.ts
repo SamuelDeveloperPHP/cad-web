@@ -273,6 +273,7 @@ export type CadDocument = Readonly<{
 export * from "./lineTypes";
 export * from "./documentTemplate";
 export * from "./templateCatalog";
+export * from "./sheet";
 export { diffDocuments, type DocumentDiff } from "./diff";
 export {
   mergeDocuments,
