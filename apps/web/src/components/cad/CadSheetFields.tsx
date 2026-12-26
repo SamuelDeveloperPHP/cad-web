@@ -1,13 +1,15 @@
 import { SHEET_FIELDS, type SheetFields } from "@cad-web/cad-core";
 
 /** Campos da legenda da folha (empresa, projeto, título, data...); só mostra os que a legenda tem. */
-export function SheetFieldsEditor({ fields, onChange, only }: {
+export function SheetFieldsEditor({ fields, onChange, only, hide }: {
   fields: SheetFields;
   onChange(next: SheetFields): void;
   // Se informado, mostra só estes campos (ex.: ao salvar um template, só os fixos do escritório).
   only?: ReadonlyArray<string>;
+  // Campos que o sistema preenche (ex.: Folha, quando a numeração é automática) e não se digitam.
+  hide?: ReadonlyArray<string>;
 }) {
-  const shown = SHEET_FIELDS.filter((field) => only === undefined || only.includes(field.tag));
+  const shown = SHEET_FIELDS.filter((field) => (only === undefined || only.includes(field.tag)) && !(hide ?? []).includes(field.tag));
 
   return (
     <div className="cad-sheet-fields" role="group" aria-label="Campos da legenda">

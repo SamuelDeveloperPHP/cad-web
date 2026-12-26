@@ -1,7 +1,8 @@
-import { InsertSheetCommand, PLOT_SCALES, SHEET_FORMATS, documentBoundingBox, plotScaleLabel, sheetBlockName, sheetSize, type SheetFields, type SheetFormat, type SheetOrientation } from "@cad-web/cad-core";
+import { InsertSheetCommand, PLOT_SCALES, SHEET_FORMATS, SHEET_FOLD_LIMITS, defaultSheetFold, documentBoundingBox, plotScaleLabel, sheetBlockName, sheetFoldMarks, sheetFormatSpec, sheetSize, type SheetFields, type SheetFold, type SheetFormat, type SheetOrientation } from "@cad-web/cad-core";
 import { useState } from "react";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { loadSheetNumbering } from "../../services/sheetNumberingStore";
 import { SheetFieldsEditor, todayLabel } from "./CadSheetFields";
 import { ScaleSelect } from "./CadTemplateDialog";
 
@@ -23,8 +24,23 @@ export function CadSheetDialog({ cad, onClose }: { cad: CadStore; onClose(insert
   const [revisionRows, setRevisionRows] = useState(3);
   const [scale, setScale] = useState(() => guessScale(cad));
   const [beside, setBeside] = useState(cad.document.entities.length > 0);
-  const [fields, setFields] = useState<SheetFields>(() => ({ DATA: todayLabel(), FOLHA: "1/1" }));
+  const [fields, setFields] = useState<SheetFields>(() => ({ DATA: todayLabel() }));
+  const [numbered, setNumbered] = useState(true);
+  const [folded, setFolded] = useState(false);
+  const [fold, setFold] = useState<SheetFold>(() => defaultSheetFold("A1"));
   const size = sheetSize({ format, orientation });
+  const foldable = sheetFormatSpec(format).foldable;
+  const marks = folded && foldable ? sheetFoldMarks({ format, orientation, fold }) : null;
+  const changeFormat = (next: SheetFormat) => {
+    setFormat(next);
+    setFold(defaultSheetFold(next));
+  };
+  const setMeasure = (key: keyof SheetFold, value: string) => {
+    const number = Math.round(Number(value));
+    const max = key === "corner" ? SHEET_FOLD_LIMITS.cornerMax : SHEET_FOLD_LIMITS.max;
+    const min = key === "corner" ? 0 : SHEET_FOLD_LIMITS.min;
+    setFold((current) => ({ ...current, [key]: Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : current[key] }));
+  };
 
   const submit = () => {
     if (cad.isBlockedByBlockEdit()) {
@@ -42,7 +58,9 @@ export function CadSheetDialog({ cad, onClose }: { cad: CadStore; onClose(insert
       revisionRows,
       plotScale: scale,
       position,
-      fields: { ESCALA: plotScaleLabel(scale), ...fields }
+      ...(folded && foldable ? { fold } : {}),
+      numbering: numbered ? loadSheetNumbering() : false,
+      fields: { ESCALA: plotScaleLabel(scale), ...fields, ...(numbered ? {} : { FOLHA: fields.FOLHA ?? "1/1" }) }
     }));
     onClose(true);
   };
@@ -64,7 +82,7 @@ export function CadSheetDialog({ cad, onClose }: { cad: CadStore; onClose(insert
         <div className="cad-modal-grid">
           <label className="cad-modal-field">
             <span>Formato</span>
-            <select className="cad-cloud-input" aria-label="Formato da folha" data-autofocus value={format} onChange={(event) => setFormat(event.target.value as SheetFormat)}>
+            <select className="cad-cloud-input" aria-label="Formato da folha" data-autofocus value={format} onChange={(event) => changeFormat(event.target.value as SheetFormat)}>
               {SHEET_FORMATS.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.id} ({candidate.long} × {candidate.short} mm)</option>)}
             </select>
           </label>
@@ -86,7 +104,7 @@ export function CadSheetDialog({ cad, onClose }: { cad: CadStore; onClose(insert
         </div>
 
         <div className="cad-template-hint">
-          Folha {sheetBlockName({ format, orientation, revisionRows })}: {size.width} × {size.height} mm de papel; na escala {plotScaleLabel(scale)} ocupa {size.width * scale} × {size.height * scale} unidades do desenho.
+          Folha {sheetBlockName({ format, orientation, revisionRows, ...(folded && foldable ? { fold } : {}) })}: {size.width} × {size.height} mm de papel; na escala {plotScaleLabel(scale)} ocupa {size.width * scale} × {size.height * scale} unidades do desenho.
           Margem esquerda de 25 mm e legenda no canto inferior direito (NBR 10068 / NBR 10582). Depois, duplo clique na folha edita a legenda.
         </div>
 
@@ -94,7 +112,41 @@ export function CadSheetDialog({ cad, onClose }: { cad: CadStore; onClose(insert
           <input type="checkbox" checked={beside} onChange={(event) => setBeside(event.target.checked)} /> Colocar ao lado do que já está desenhado (senão, na origem)
         </label>
 
-        <SheetFieldsEditor fields={fields} onChange={setFields} />
+        <label className="cad-template-check">
+          <input type="checkbox" aria-label="Numerar as folhas" checked={numbered} onChange={(event) => setNumbered(event.target.checked)} /> Numerar as folhas do desenho (campo Folha em n/N, pela posição no desenho)
+        </label>
+
+        <fieldset className="cad-template-options">
+          <legend>Marcas de dobra</legend>
+          <label>
+            <input type="checkbox" aria-label="Marcas de dobra" disabled={!foldable} checked={folded && foldable} onChange={(event) => setFolded(event.target.checked)} />
+            {" "}Marcar as dobras para dobrar a cópia até o A4 {foldable ? "" : "(o A4 já é o formato final)"}
+          </label>
+          {marks !== null && (
+            <>
+              <div className="cad-modal-grid">
+                <label className="cad-modal-field">
+                  <span>Dobras verticais (mm, da direita)</span>
+                  <input className="cad-cloud-input" type="number" aria-label="Largura da dobra vertical" min={SHEET_FOLD_LIMITS.min} max={SHEET_FOLD_LIMITS.max} value={fold.vertical} onChange={(event) => setMeasure("vertical", event.target.value)} />
+                </label>
+                <label className="cad-modal-field">
+                  <span>Dobras horizontais (mm, de baixo)</span>
+                  <input className="cad-cloud-input" type="number" aria-label="Altura da dobra horizontal" min={SHEET_FOLD_LIMITS.min} max={SHEET_FOLD_LIMITS.max} value={fold.horizontal} onChange={(event) => setMeasure("horizontal", event.target.value)} />
+                </label>
+                <label className="cad-modal-field">
+                  <span>Canto superior esquerdo (mm, 0 = sem)</span>
+                  <input className="cad-cloud-input" type="number" aria-label="Canto dobrado para trás" min={0} max={SHEET_FOLD_LIMITS.cornerMax} value={fold.corner} onChange={(event) => setMeasure("corner", event.target.value)} />
+                </label>
+              </div>
+              <span className="cad-template-hint">
+                Dobras verticais a {marks.verticalFromRight.join(", ") || "—"} mm do lado direito e horizontais a {marks.horizontalFromBottom.join(", ") || "—"} mm da borda de baixo.
+                Medidas pela regra geral do dobramento (185 × 297 mm; legenda à vista): confira com o padrão do escritório.
+              </span>
+            </>
+          )}
+        </fieldset>
+
+        <SheetFieldsEditor fields={fields} onChange={setFields} hide={numbered ? ["FOLHA"] : []} />
       </div>
     </Modal>
   );

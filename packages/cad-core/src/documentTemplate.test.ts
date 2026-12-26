@@ -290,5 +290,26 @@ describe("troca do desenho inteiro", () => {
       expect(extracted.sheet).toEqual({ format: "A1", orientation: "landscape", revisionRows: 3, fields: { EMPRESA: "Nexo", DISCIPLINA: "Civil e arquitetura" } });
       expect(extractTemplateFromDocument(document, { id: "y", name: "Sem" }).sheet).toBeUndefined();
     });
+
+    it("a folha do template leva as marcas de dobra e as medidas voltam ao extrair", () => {
+      const withFold = { ...civil, sheet: { ...civil.sheet!, fold: { vertical: 190, horizontal: 297, corner: 0 } } };
+      const document = createDocumentFromTemplate(withFold, { id: "d" });
+
+      expect(document.blocks?.[0]?.name).toBe("FOLHA_A1_H_R3_D190X297C0");
+      expect(extractTemplateFromDocument(document, { id: "x", name: "N", includeSheet: true }).sheet?.fold).toEqual({ vertical: 190, horizontal: 297, corner: 0 });
+    });
+
+    it("criar o desenho numera a folha como 1/1 e aplicar a um desenho com folhas renumera todas", () => {
+      const first = createDocumentFromTemplate(civil, { id: "d" });
+      const ref = (document: CadDocument) => document.entities.flatMap((entity) => (entity.type === "block" ? [entity.attributes?.FOLHA?.value] : []));
+
+      expect(ref(first)).toEqual(["1/1"]);
+
+      const applied = applyTemplateToDocument(first, civil, { insertSheet: true, sheetId: "segunda" }).document;
+      expect([...ref(applied)].sort()).toEqual(["1/2", "2/2"]);
+
+      const manual = applyTemplateToDocument(first, civil, { insertSheet: true, sheetId: "terceira", sheetNumbering: false, sheetFields: { FOLHA: "9/9" } }).document;
+      expect(ref(manual)).toEqual(["1/1", "9/9"]);
+    });
   });
 });

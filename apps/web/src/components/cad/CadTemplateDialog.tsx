@@ -8,6 +8,7 @@ import {
   extractTemplateFromDocument,
   lineTypeInfo,
   lineTypePattern,
+  defaultSheetFold,
   plotScaleLabel,
   scaleDimensionStyle,
   summarizeTemplate,
@@ -145,6 +146,8 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
   const [applyUnits, setApplyUnits] = useState(false);
   const [activate, setActivate] = useState(true);
   const [withSheet, setWithSheet] = useState(true);
+  // Marcas de dobra da folha: null segue o template.
+  const [foldChoice, setFoldChoice] = useState<boolean | null>(null);
   const [sheetFields, setSheetFields] = useState<Record<string, string>>(() => ({ DATA: todayLabel(), FOLHA: "1/1" }));
   const [saveSheet, setSaveSheet] = useState(true);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
@@ -171,7 +174,17 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
     [user.templates, cloud.templates]
   );
   const selected = entries.find((entry) => entry.key === selectedKey) ?? entries[0]!;
-  const template = selected.template;
+  const baseTemplate = selected.template;
+  const withFold = foldChoice ?? baseTemplate?.sheet?.fold !== undefined;
+  // O template com a escolha de marcas de dobra feita na janela (o original não muda).
+  const template = useMemo(() => {
+    if (baseTemplate?.sheet === undefined) {
+      return baseTemplate;
+    }
+
+    const { fold: _fold, ...sheet } = baseTemplate.sheet;
+    return { ...baseTemplate, sheet: withFold ? { ...sheet, fold: baseTemplate.sheet.fold ?? defaultSheetFold(sheet.format) } : sheet };
+  }, [baseTemplate, withFold]);
   const scale = scaleOverride ?? template?.plotScale ?? 1;
   const usable = mode === "apply" ? template !== null : true;
   const visibleEntries = mode === "apply" ? entries.filter((entry) => entry.source !== "blank") : entries;
@@ -317,7 +330,7 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
       return;
     }
 
-    const copy = { ...template, id: newUserTemplateId(template.name) };
+    const copy = { ...(baseTemplate ?? template), id: newUserTemplateId(template.name) };
 
     saveUserTemplate(copy);
     select(`user:${copy.id}`);
@@ -330,7 +343,7 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
     }
 
     setBusy(true);
-    const result = await publishTemplate(template, publishVisibility);
+    const result = await publishTemplate(baseTemplate ?? template, publishVisibility);
     setBusy(false);
 
     if ("error" in result) {
@@ -481,7 +494,13 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
                       <input type="checkbox" aria-label="Inserir moldura e legenda" checked={withSheet} onChange={(event) => setWithSheet(event.target.checked)} />
                       {" "}Inserir a folha {template.sheet.format} do template (na escala {plotScaleLabel(scale)})
                     </label>
-                    {withSheet && <SheetFieldsEditor fields={sheetFields} onChange={setSheetFields} />}
+                    {withSheet && template.sheet.format !== "A4" && (
+                      <label>
+                        <input type="checkbox" aria-label="Marcas de dobra da folha" checked={withFold} onChange={(event) => setFoldChoice(event.target.checked)} />
+                        {" "}Com marcas de dobra (cópia dobrada até o A4)
+                      </label>
+                    )}
+                    {withSheet && <SheetFieldsEditor fields={sheetFields} onChange={setSheetFields} hide={["FOLHA"]} />}
                   </fieldset>
                 )}
 
@@ -521,7 +540,7 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
                       <button type="button" className="cad-cloud-btn" onClick={() => setRenaming(selected.key)}>Renomear</button>
                     )
                   )}
-                  <button type="button" className="cad-cloud-btn" onClick={() => downloadBlob(templateFileBlob({ ...template, id: selected.source === "cloud" ? newUserTemplateId(template.name) : template.id }), templateFileName(template))}>Exportar arquivo</button>
+                  <button type="button" className="cad-cloud-btn" onClick={() => downloadBlob(templateFileBlob({ ...(baseTemplate ?? template), id: selected.source === "cloud" ? newUserTemplateId(template.name) : template.id }), templateFileName(template))}>Exportar arquivo</button>
                   {selected.source !== "user" && <button type="button" className="cad-cloud-btn" onClick={copyToMine}>Copiar para meus templates</button>}
                   {selected.source !== "cloud" && (
                     <>
