@@ -12,6 +12,8 @@ import {
   setBranchHead,
 } from '../../repositories/branches.repo.js';
 import { createCommit, findCommit } from '../../repositories/commits.repo.js';
+import { authorizeDrawing, currentUser } from '../rbac/access.js';
+import { notFound } from '../../errors.js';
 
 /**
  * Rotas de versionamento ligadas a um desenho (branches, commits e checkout).
@@ -24,15 +26,11 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
 
   // Lista as branches do desenho (garante a main).
   router.get('/:drawingId/branches', async (req: Request<{ drawingId: string }>, res: Response) => {
-    const auth = req.user;
-    if (!auth) {
-      res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-      return;
-    }
+    const auth = currentUser(req);
+    await authorizeDrawing(db, auth, req.params.drawingId, 'version:read');
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
-      res.status(404).json({ error: 'NotFound', message: 'Desenho nao encontrado' });
-      return;
+      throw notFound('Desenho nao encontrado');
     }
     await ensureMainBranch(db, auth.tenantId, drawing.id);
     const list = await listBranches(db, auth.tenantId, drawing.id);
@@ -41,15 +39,11 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
 
   // Cria uma branch a partir de um commit (ou do head da main).
   router.post('/:drawingId/branches', async (req: Request<{ drawingId: string }>, res: Response) => {
-    const auth = req.user;
-    if (!auth) {
-      res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-      return;
-    }
+    const auth = currentUser(req);
+    await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
-      res.status(404).json({ error: 'NotFound', message: 'Desenho nao encontrado' });
-      return;
+      throw notFound('Desenho nao encontrado');
     }
     const parsed = createBranchSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -85,15 +79,11 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
 
   // Cria um commit: snapshot do documento atual do desenho na branch indicada.
   router.post('/:drawingId/commits', async (req: Request<{ drawingId: string }>, res: Response) => {
-    const auth = req.user;
-    if (!auth) {
-      res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-      return;
-    }
+    const auth = currentUser(req);
+    await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
-      res.status(404).json({ error: 'NotFound', message: 'Desenho nao encontrado' });
-      return;
+      throw notFound('Desenho nao encontrado');
     }
     const parsed = createCommitSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -130,15 +120,11 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
 
   // Checkout: restaura o documento de trabalho do desenho para um commit.
   router.post('/:drawingId/checkout', async (req: Request<{ drawingId: string }>, res: Response) => {
-    const auth = req.user;
-    if (!auth) {
-      res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-      return;
-    }
+    const auth = currentUser(req);
+    await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
-      res.status(404).json({ error: 'NotFound', message: 'Desenho nao encontrado' });
-      return;
+      throw notFound('Desenho nao encontrado');
     }
     const parsed = checkoutSchema.safeParse(req.body);
     if (!parsed.success) {

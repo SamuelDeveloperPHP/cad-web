@@ -26,6 +26,7 @@ export const users = pgTable(
       .references(() => tenants.id, { onDelete: 'cascade' }),
     email: text('email').notNull(),
     passwordHash: text('password_hash').notNull(),
+    // Papel na empresa: admin | member | guest (ver modules/rbac/permissions.ts).
     role: text('role').notNull().default('admin'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -46,6 +47,11 @@ export const projects = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
+    // Quem alem dos membros explicitos enxerga o projeto: tenant (todos os usuarios da
+    // empresa, exceto convidados, com o papel default_role) ou restricted (so os membros).
+    access: text('access').notNull().default('tenant'),
+    // Papel implicito dos usuarios da empresa quando access = tenant.
+    defaultRole: text('default_role').notNull().default('editor'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -53,6 +59,30 @@ export const projects = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [index('projects_tenant_idx').on(table.tenantId)],
+);
+
+/** Membros de um projeto com papel proprio (viewer | editor | maintainer | owner). */
+export const projectMembers = pgTable(
+  'project_members',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('project_members_project_user_unique').on(table.projectId, table.userId),
+    index('project_members_user_idx').on(table.userId),
+    index('project_members_tenant_idx').on(table.tenantId),
+  ],
 );
 
 /** Desenhos CAD de um projeto; o documento nativo e guardado como JSON opaco. */
@@ -204,6 +234,7 @@ export const mergeRequestReviews = pgTable(
 export type Tenant = typeof tenants.$inferSelect;
 export type User = typeof users.$inferSelect;
 export type Project = typeof projects.$inferSelect;
+export type ProjectMember = typeof projectMembers.$inferSelect;
 export type Drawing = typeof drawings.$inferSelect;
 export type Branch = typeof branches.$inferSelect;
 export type Commit = typeof commits.$inferSelect;

@@ -29,11 +29,22 @@ export function setToken(token: string | null): void {
   }
 }
 
+export type TenantRole = "admin" | "member" | "guest";
+export type ProjectRole = "viewer" | "editor" | "maintainer" | "owner";
+export type ProjectAccess = "tenant" | "restricted";
+
 export interface ApiUser {
   id: string;
   email: string;
   role: string;
   tenantId: string;
+}
+
+export interface ApiMember {
+  userId: string;
+  email: string;
+  tenantRole: string;
+  role: ProjectRole;
 }
 
 export interface ApiTenant {
@@ -44,6 +55,11 @@ export interface ApiTenant {
 export interface ApiProject {
   id: string;
   name: string;
+  access: ProjectAccess;
+  defaultRole: string;
+  /** Papel efetivo de quem consulta e as permissoes que ele concede. */
+  role: ProjectRole;
+  permissions: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -210,10 +226,66 @@ export const api = {
   listProjects(): Promise<{ projects: ApiProject[] }> {
     return apiFetch<{ projects: ApiProject[] }>("/api/v1/projects", { auth: true });
   },
-  createProject(name: string): Promise<{ project: ApiProject }> {
+  createProject(
+    name: string,
+    options: { access?: ProjectAccess } = {},
+  ): Promise<{ project: ApiProject }> {
     return apiFetch<{ project: ApiProject }>("/api/v1/projects", {
       method: "POST",
-      body: { name },
+      body: { name, ...options },
+      auth: true,
+    });
+  },
+  updateProject(
+    id: string,
+    patch: { name?: string; access?: ProjectAccess; defaultRole?: "viewer" | "editor" | "maintainer" },
+  ): Promise<{ project: ApiProject }> {
+    return apiFetch<{ project: ApiProject }>(`/api/v1/projects/${id}`, {
+      method: "PATCH",
+      body: patch,
+      auth: true,
+    });
+  },
+  listMembers(projectId: string): Promise<{ members: ApiMember[]; access: ProjectAccess; defaultRole: string }> {
+    return apiFetch(`/api/v1/projects/${projectId}/members`, { auth: true });
+  },
+  setMember(projectId: string, userId: string, role: ProjectRole): Promise<{ member: ApiMember }> {
+    return apiFetch(`/api/v1/projects/${projectId}/members/${userId}`, {
+      method: "PUT",
+      body: { role },
+      auth: true,
+    });
+  },
+  removeMember(projectId: string, userId: string): Promise<void> {
+    return apiFetch<void>(`/api/v1/projects/${projectId}/members/${userId}`, {
+      method: "DELETE",
+      auth: true,
+    });
+  },
+  listUsers(): Promise<{ users: ApiUser[] }> {
+    return apiFetch<{ users: ApiUser[] }>("/api/v1/users", { auth: true });
+  },
+  createUser(email: string, password: string, role: TenantRole): Promise<{ user: ApiUser }> {
+    return apiFetch<{ user: ApiUser }>("/api/v1/users", {
+      method: "POST",
+      body: { email, password, role },
+      auth: true,
+    });
+  },
+  updateUser(id: string, patch: { role?: TenantRole; password?: string }): Promise<{ user: ApiUser }> {
+    return apiFetch<{ user: ApiUser }>(`/api/v1/users/${id}`, {
+      method: "PATCH",
+      body: patch,
+      auth: true,
+    });
+  },
+  deleteUser(id: string): Promise<void> {
+    return apiFetch<void>(`/api/v1/users/${id}`, { method: "DELETE", auth: true });
+  },
+  changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    return apiFetch<void>("/api/v1/me/password", {
+      method: "PATCH",
+      body: { currentPassword, newPassword },
       auth: true,
     });
   },
@@ -233,8 +305,11 @@ export const api = {
       auth: true,
     });
   },
-  getDrawing(id: string): Promise<{ drawing: ApiDrawing }> {
-    return apiFetch<{ drawing: ApiDrawing }>(`/api/v1/drawings/${id}`, { auth: true });
+  getDrawing(id: string): Promise<{ drawing: ApiDrawing; role: ProjectRole; permissions: string[] }> {
+    return apiFetch<{ drawing: ApiDrawing; role: ProjectRole; permissions: string[] }>(
+      `/api/v1/drawings/${id}`,
+      { auth: true },
+    );
   },
   saveDrawing(
     id: string,

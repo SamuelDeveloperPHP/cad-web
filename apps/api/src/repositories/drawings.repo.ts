@@ -109,3 +109,17 @@ export async function deleteDrawing(
     .returning({ id: drawings.id });
   return rows.length > 0;
 }
+
+/** Ids minimos de um desenho (sem o documento), para checagens de acesso. */
+export async function findDrawingProjectId(
+  db: AppDatabase,
+  tenantId: string,
+  id: string,
+): Promise<string | undefined> {
+  const rows = await db
+    .select({ projectId: drawings.projectId })
+    .from(drawings)
+    .where(and(eq(drawings.id, id), eq(drawings.tenantId, tenantId)))
+    .limit(1);
+  return rows[0]?.projectId;
+}

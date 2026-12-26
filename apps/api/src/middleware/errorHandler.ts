@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { env } from '../env.js';
+import { HttpError } from '../errors.js';
 
 // Trata erros nao capturados e devolve uma resposta JSON padronizada.
 // Mantem a assinatura de quatro argumentos que o Express exige para
@@ -10,6 +11,12 @@ export function errorHandler(
   res: Response,
   _next: NextFunction,
 ): void {
+  // Erros HTTP esperados viram a resposta correspondente, sem poluir o log de erros.
+  if (err instanceof HttpError) {
+    res.status(err.status).json({ error: err.code, message: err.message });
+    return;
+  }
+
   // Registra o erro completo no servidor.
   console.error('[api] erro nao tratado:', err);
 

@@ -2,6 +2,8 @@ import express from 'express';
 import type { Request, Response, Router } from 'express';
 import type { AppDeps } from '../../app.js';
 import { createMergeRequestSchema, mergeSchema, reviewSchema } from './versioning.schemas.js';
+import { authorizeDrawing, currentUser } from '../rbac/access.js';
+import { notFound } from '../../errors.js';
 import { findDrawing } from '../../repositories/drawings.repo.js';
 import { findBranch, setBranchHead } from '../../repositories/branches.repo.js';
 import { createCommit, findMergeBase, listDrawingCommitMetas } from '../../repositories/commits.repo.js';
@@ -26,15 +28,11 @@ export function drawingMergeRequestRoutes({ db }: AppDeps): Router {
   router.post(
     '/:drawingId/merge-requests',
     async (req: Request<{ drawingId: string }>, res: Response) => {
-      const auth = req.user;
-      if (!auth) {
-        res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-        return;
-      }
+      const auth = currentUser(req);
+      await authorizeDrawing(db, auth, req.params.drawingId, 'mr:create');
       const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
       if (!drawing) {
-        res.status(404).json({ error: 'NotFound', message: 'Desenho nao encontrado' });
-        return;
+        throw notFound('Desenho nao encontrado');
       }
       const parsed = createMergeRequestSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -68,15 +66,11 @@ export function drawingMergeRequestRoutes({ db }: AppDeps): Router {
   router.get(
     '/:drawingId/merge-requests',
     async (req: Request<{ drawingId: string }>, res: Response) => {
-      const auth = req.user;
-      if (!auth) {
-        res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-        return;
-      }
+      const auth = currentUser(req);
+      await authorizeDrawing(db, auth, req.params.drawingId, 'version:read');
       const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
       if (!drawing) {
-        res.status(404).json({ error: 'NotFound', message: 'Desenho nao encontrado' });
-        return;
+        throw notFound('Desenho nao encontrado');
       }
       const list = await listMergeRequests(db, auth.tenantId, drawing.id);
       res.json({ mergeRequests: list });
@@ -97,16 +91,12 @@ export function mergeRequestRoutes({ db }: AppDeps): Router {
 
   // Detalha um MR: branches, heads, base de merge (LCA) e revisoes.
   router.get('/:mergeRequestId', async (req: Request<{ mergeRequestId: string }>, res: Response) => {
-    const auth = req.user;
-    if (!auth) {
-      res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-      return;
-    }
+    const auth = currentUser(req);
     const mergeRequest = await findMergeRequest(db, auth.tenantId, req.params.mergeRequestId);
     if (!mergeRequest) {
-      res.status(404).json({ error: 'NotFound', message: 'Merge request nao encontrado' });
-      return;
+      throw notFound('Merge request nao encontrado');
     }
+    await authorizeDrawing(db, auth, mergeRequest.drawingId, 'version:read');
     const source = await findBranch(db, auth.tenantId, mergeRequest.sourceBranchId);
     const target = await findBranch(db, auth.tenantId, mergeRequest.targetBranchId);
     const all = await listDrawingCommitMetas(db, auth.tenantId, mergeRequest.drawingId);
@@ -132,16 +122,12 @@ export function mergeRequestRoutes({ db }: AppDeps): Router {
   router.post(
     '/:mergeRequestId/reviews',
     async (req: Request<{ mergeRequestId: string }>, res: Response) => {
-      const auth = req.user;
-      if (!auth) {
-        res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-        return;
-      }
+      const auth = currentUser(req);
       const mergeRequest = await findMergeRequest(db, auth.tenantId, req.params.mergeRequestId);
       if (!mergeRequest) {
-        res.status(404).json({ error: 'NotFound', message: 'Merge request nao encontrado' });
-        return;
+        throw notFound('Merge request nao encontrado');
       }
+      await authorizeDrawing(db, auth, mergeRequest.drawingId, 'mr:review');
       if (mergeRequest.status === 'merged') {
         res.status(409).json({ error: 'Conflict', message: 'Merge request ja foi mesclado' });
         return;
@@ -169,16 +155,12 @@ export function mergeRequestRoutes({ db }: AppDeps): Router {
   router.post(
     '/:mergeRequestId/merge',
     async (req: Request<{ mergeRequestId: string }>, res: Response) => {
-      const auth = req.user;
-      if (!auth) {
-        res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-        return;
-      }
+      const auth = currentUser(req);
       const mergeRequest = await findMergeRequest(db, auth.tenantId, req.params.mergeRequestId);
       if (!mergeRequest) {
-        res.status(404).json({ error: 'NotFound', message: 'Merge request nao encontrado' });
-        return;
+        throw notFound('Merge request nao encontrado');
       }
+      await authorizeDrawing(db, auth, mergeRequest.drawingId, 'mr:merge');
       if (mergeRequest.status === 'merged') {
         res.status(409).json({ error: 'Conflict', message: 'Merge request ja foi mesclado' });
         return;

@@ -21,3 +21,18 @@ export async function createProject(app: Express, token: string, name: string): 
     .send({ name });
   return res.body.project.id as string;
 }
+
+/** O admin cadastra um usuario na empresa e devolve o id e o token de login dele. */
+export async function addUserAndLogin(
+  app: Express,
+  adminToken: string,
+  email: string,
+  role: 'admin' | 'member' | 'guest',
+): Promise<{ id: string; token: string }> {
+  const created = await request(app)
+    .post('/api/v1/users')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ email, password: 'segredo123', role });
+  const login = await request(app).post('/api/v1/auth/login').send({ email, password: 'segredo123' });
+  return { id: created.body.user.id as string, token: login.body.token as string };
+}

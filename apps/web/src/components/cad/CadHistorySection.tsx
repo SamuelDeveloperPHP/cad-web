@@ -9,6 +9,8 @@ import type { CloudPanelCad } from "./CadCloudPanel";
 type CadHistorySectionProps = Readonly<{
   cad: CloudPanelCad;
   drawingId: string;
+  // Permissoes do usuario no projeto do desenho (version:write habilita branch e commit).
+  permissions: readonly string[];
   onError(message: string): void;
   onNotice(message: string): void;
 }>;
@@ -34,7 +36,8 @@ function formatTime(iso: string): string {
 }
 
 /** Secao de historico (branches e commits) de um desenho aberto na nuvem. */
-export function CadHistorySection({ cad, drawingId, onError, onNotice }: CadHistorySectionProps) {
+export function CadHistorySection({ cad, drawingId, permissions, onError, onNotice }: CadHistorySectionProps) {
+  const canWrite = permissions.includes("version:write");
   const [branches, setBranches] = useState<ApiBranch[]>([]);
   const [branchId, setBranchId] = useState<string | null>(null);
   const [commits, setCommits] = useState<ApiCommitMeta[]>([]);
@@ -186,7 +189,8 @@ export function CadHistorySection({ cad, drawingId, onError, onNotice }: CadHist
             type="button"
             className="cad-cloud-ghost"
             onClick={() => void doNewBranch()}
-            disabled={busy}
+            disabled={busy || !canWrite}
+            title={canWrite ? undefined : "Sem permissão para criar branches (papel de leitor)"}
           >
             <GitBranch size={14} /> Branch
           </button>
@@ -194,7 +198,8 @@ export function CadHistorySection({ cad, drawingId, onError, onNotice }: CadHist
             type="button"
             className="cad-cloud-ghost"
             onClick={() => void doCommit()}
-            disabled={busy || branchId === null}
+            disabled={busy || branchId === null || !canWrite}
+            title={canWrite ? undefined : "Sem permissão para criar commits (papel de leitor)"}
           >
             <GitCommit size={14} /> Commit
           </button>

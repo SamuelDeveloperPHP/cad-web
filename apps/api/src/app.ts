@@ -6,6 +6,7 @@ import type { Logger } from 'pino';
 import { createHealthRouter } from './routes/health.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
 import { accountRoutes } from './modules/account/account.routes.js';
+import { userRoutes } from './modules/users/users.routes.js';
 import { projectRoutes } from './modules/projects/projects.routes.js';
 import { drawingRoutes } from './modules/drawings/drawings.routes.js';
 import { drawingVersionRoutes } from './modules/versioning/drawingVersion.routes.js';
@@ -68,8 +69,9 @@ export function createApp(deps: AppDeps): Express {
 
   // Rotas protegidas: exigem um token valido (autenticacao aplicada uma vez).
   const secure = express.Router();
-  secure.use(authenticate(deps.jwtSecret));
+  secure.use(authenticate(deps.jwtSecret, deps.db));
   secure.use('/', accountRoutes(deps));
+  secure.use('/users', userRoutes(deps));
   secure.use('/projects', projectRoutes(deps));
   secure.use('/drawings', drawingRoutes(deps));
   secure.use('/drawings', drawingVersionRoutes(deps));

@@ -9,6 +9,8 @@ import type { CloudPanelCad } from "./CadCloudPanel";
 type CadMergeRequestsSectionProps = Readonly<{
   cad: CloudPanelCad;
   drawingId: string;
+  // Permissoes do usuario no projeto do desenho (mr:create, mr:review e mr:merge).
+  permissions: readonly string[];
   onError(message: string): void;
   onNotice(message: string): void;
 }>;
@@ -22,7 +24,10 @@ function fromPayload(payload: Record<string, unknown>): CadDocument {
 }
 
 /** Secao de merge requests de um desenho aberto na nuvem. */
-export function CadMergeRequestsSection({ cad, drawingId, onError, onNotice }: CadMergeRequestsSectionProps) {
+export function CadMergeRequestsSection({ cad, drawingId, permissions, onError, onNotice }: CadMergeRequestsSectionProps) {
+  const canCreate = permissions.includes("mr:create");
+  const canReview = permissions.includes("mr:review");
+  const canMerge = permissions.includes("mr:merge");
   const [branches, setBranches] = useState<ApiBranch[]>([]);
   const [list, setList] = useState<ApiMergeRequest[]>([]);
   const [sourceId, setSourceId] = useState("");
@@ -205,7 +210,13 @@ export function CadMergeRequestsSection({ cad, drawingId, onError, onNotice }: C
           value={title}
           onChange={(event) => setTitle(event.target.value)}
         />
-        <button type="button" className="cad-cloud-btn primary" onClick={() => void createMr()} disabled={busy}>
+        <button
+          type="button"
+          className="cad-cloud-btn primary"
+          onClick={() => void createMr()}
+          disabled={busy || !canCreate}
+          title={canCreate ? undefined : "Sem permissão para abrir merge requests (papel de leitor)"}
+        >
           Abrir MR
         </button>
       </div>
@@ -227,8 +238,8 @@ export function CadMergeRequestsSection({ cad, drawingId, onError, onNotice }: C
                   type="button"
                   className="cad-cloud-ghost"
                   onClick={() => void review(mr, "approved")}
-                  disabled={busy}
-                  title="Aprovar"
+                  disabled={busy || !canReview}
+                  title={canReview ? "Aprovar" : "Só mantenedores e donos revisam"}
                 >
                   <Check size={13} />
                 </button>
@@ -236,8 +247,8 @@ export function CadMergeRequestsSection({ cad, drawingId, onError, onNotice }: C
                   type="button"
                   className="cad-cloud-ghost"
                   onClick={() => void review(mr, "rejected")}
-                  disabled={busy}
-                  title="Rejeitar"
+                  disabled={busy || !canReview}
+                  title={canReview ? "Rejeitar" : "Só mantenedores e donos revisam"}
                 >
                   <X size={13} />
                 </button>
@@ -245,8 +256,8 @@ export function CadMergeRequestsSection({ cad, drawingId, onError, onNotice }: C
                   type="button"
                   className="cad-cloud-ghost"
                   onClick={() => void merge(mr, false)}
-                  disabled={busy}
-                  title="Mesclar (3-vias)"
+                  disabled={busy || !canMerge}
+                  title={canMerge ? "Mesclar (3-vias)" : "Só mantenedores e donos mesclam"}
                 >
                   <GitMerge size={13} />
                 </button>
@@ -255,7 +266,7 @@ export function CadMergeRequestsSection({ cad, drawingId, onError, onNotice }: C
                     type="button"
                     className="cad-cloud-ghost"
                     onClick={() => void merge(mr, true)}
-                    disabled={busy}
+                    disabled={busy || !canMerge}
                     title="Mesclar aceitando a origem (resolve conflitos)"
                   >
                     origem

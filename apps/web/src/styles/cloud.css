@@ -383,3 +383,51 @@
 .cad-mr-status.rejected {
   color: var(--cad-danger);
 }
+
+/* Equipe e acesso ao projeto (RBAC) */
+.cad-team-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.cad-team-email {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cad-team-email em {
+  opacity: 0.6;
+}
+
+.cad-team-role {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.cad-team-row .cad-cloud-input {
+  width: auto;
+  max-width: 150px;
+}
+
+.cad-team-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.cad-team-add .cad-cloud-input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.cad-cloud-role {
+  font-size: 10px;
+  opacity: 0.65;
+}

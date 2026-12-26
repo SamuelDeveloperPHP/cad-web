@@ -35,7 +35,9 @@ apps/api/
       errorHandler.ts    500 em JSON (sem vazar detalhes em producao)
     modules/
       auth/              register, login, hash e JWT, schemas
-      account/           rotas protegidas /me e /users
+      account/           rotas protegidas /me e /me/password
+      users/             gestao de usuarios da empresa (admin)
+      rbac/              papeis, permissoes e autorizacao por projeto
     repositories/        consultas de tenants/users e projecoes publicas
     routes/health.ts     GET /health (liveness) e GET /health/ready (readiness)
     test/makeTestApp.ts  backend de teste com PGlite migrado
@@ -70,6 +72,11 @@ npm run migrate -w @cad-web/api      # aplica as migrations no DATABASE_URL
 | POST   | `/api/v1/auth/login`    | nao       | Autentica e devolve token                   |
 | GET    | `/api/v1/me`            | sim       | Usuario autenticado + empresa               |
 | GET    | `/api/v1/users`         | sim       | Usuarios da empresa (isolado por tenant)    |
+| POST   | `/api/v1/users`         | admin     | Cadastra usuario (email, senha, papel)      |
+| PATCH  | `/api/v1/users/:id`     | admin     | Altera papel e/ou redefine a senha          |
+| DELETE | `/api/v1/users/:id`     | admin     | Remove usuario (nunca o ultimo admin)       |
+| PATCH  | `/api/v1/me/password`   | sim       | Troca a propria senha                       |
+| GET/PUT/DELETE | `/api/v1/projects/:id/members[/:userId]` | owner (gerir) | Membros e papeis do projeto   |
 | POST   | `/api/v1/projects`                  | sim | Cria um projeto                        |
 | GET    | `/api/v1/projects`                  | sim | Lista os projetos da empresa           |
 | GET    | `/api/v1/projects/:id`              | sim | Detalha um projeto                     |

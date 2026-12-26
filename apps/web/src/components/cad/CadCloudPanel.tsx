@@ -14,6 +14,9 @@ import {
 } from "../../services/apiClient";
 import { CadHistorySection } from "./CadHistorySection";
 import { CadMergeRequestsSection } from "./CadMergeRequestsSection";
+import { CadProjectAccessSection } from "./CadProjectAccessSection";
+import { CadTeamSection } from "./CadTeamSection";
+import { projectRoleLabel } from "./cloudRoles";
 
 // Parte do store usada pelo painel: ler o documento atual e carregar outro.
 export interface CloudPanelCad {
@@ -47,8 +50,10 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
   const [projects, setProjects] = useState<ApiProject[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [drawings, setDrawings] = useState<ApiDrawingMeta[]>([]);
-  const [currentDrawing, setCurrentDrawing] = useState<{ id: string; name: string } | null>(null);
+  const [currentDrawing, setCurrentDrawing] = useState<{ id: string; name: string; permissions: string[] } | null>(null);
 
+  // Muda quando a equipe muda, para a seção de acesso do projeto recarregar os usuários.
+  const [teamVersion, setTeamVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -94,9 +99,19 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
   }
 
   const fail = (err: unknown): void => {
+    // O acesso foi revogado (usuário removido ou token vencido): volta ao login.
+    if (err instanceof ApiError && err.status === 401) {
+      handleLogout();
+      setError("Sessão encerrada. Entre novamente.");
+      return;
+    }
     setError(err instanceof Error ? err.message : "Erro inesperado.");
     setNotice(null);
   };
+
+  const selectedProject = projects.find((project) => project.id === selectedProjectId) ?? null;
+  const projectCan = (permission: string): boolean => selectedProject?.permissions.includes(permission) ?? false;
+  const canCreateProject = session !== null && session.user.role !== "guest";
 
   const refreshProjects = async (): Promise<void> => {
     const { projects: list } = await api.listProjects();
@@ -164,9 +179,9 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
     setBusy(true);
     setError(null);
     try {
-      const { drawing: full } = await api.getDrawing(drawing.id);
+      const { drawing: full, permissions } = await api.getDrawing(drawing.id);
       cad.importDocument(payloadToDocument(full.document), { zoomToFit: true });
-      setCurrentDrawing({ id: full.id, name: full.name });
+      setCurrentDrawing({ id: full.id, name: full.name, permissions });
       setNotice(`Desenho "${full.name}" aberto.`);
       onClose();
     } catch (err) {
@@ -193,7 +208,7 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
         name,
         documentToPayload(cad.document),
       );
-      setCurrentDrawing({ id: drawing.id, name: drawing.name });
+      setCurrentDrawing({ id: drawing.id, name: drawing.name, permissions: selectedProject?.permissions ?? [] });
       await loadDrawings(selectedProjectId);
       setNotice(`Desenho "${drawing.name}" salvo no servidor.`);
     } catch (err) {
@@ -306,7 +321,13 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
               <section className="cad-cloud-section">
                 <div className="cad-cloud-section-head">
                   <h3>Projetos</h3>
-                  <button type="button" className="cad-cloud-ghost" onClick={handleCreateProject} disabled={busy}>
+                  <button
+                    type="button"
+                    className="cad-cloud-ghost"
+                    onClick={handleCreateProject}
+                    disabled={busy || !canCreateProject}
+                    title={canCreateProject ? undefined : "Convidados não criam projetos"}
+                  >
                     <FolderPlus size={14} /> Novo
                   </button>
                 </div>
@@ -317,9 +338,10 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
                       key={project.id}
                       type="button"
                       className={`cad-cloud-item ${project.id === selectedProjectId ? "active" : ""}`}
-                      onClick={() => void loadDrawings(project.id)}
+                      onClick={() => void loadDrawings(project.id).catch(fail)}
                     >
                       {project.name}
+                      <em className="cad-cloud-role"> · {projectRoleLabel(project.role)}</em>
                     </button>
                   ))}
                 </div>
@@ -332,7 +354,7 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
                     <button
                       type="button"
                       className="cad-cloud-ghost"
-                      onClick={() => void loadDrawings(selectedProjectId)}
+                      onClick={() => void loadDrawings(selectedProjectId).catch(fail)}
                       disabled={busy}
                     >
                       <RefreshCw size={14} /> Atualizar
@@ -353,15 +375,27 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
                   </div>
 
                   <div className="cad-cloud-actions">
-                    <button type="button" className="cad-cloud-btn primary" onClick={() => void handleSaveAsNew()} disabled={busy}>
+                    <button
+                      type="button"
+                      className="cad-cloud-btn primary"
+                      onClick={() => void handleSaveAsNew()}
+                      disabled={busy || !projectCan("drawing:create")}
+                      title={projectCan("drawing:create") ? undefined : "Seu papel neste projeto não permite criar desenhos"}
+                    >
                       <UploadCloud size={14} /> Salvar como novo
                     </button>
                     <button
                       type="button"
                       className="cad-cloud-btn"
                       onClick={() => void handleSaveCurrent()}
-                      disabled={busy || currentDrawing === null}
-                      title={currentDrawing === null ? "Abra ou salve um desenho primeiro" : `Atualizar "${currentDrawing.name}"`}
+                      disabled={busy || currentDrawing === null || !currentDrawing.permissions.includes("drawing:write")}
+                      title={
+                        currentDrawing === null
+                          ? "Abra ou salve um desenho primeiro"
+                          : currentDrawing.permissions.includes("drawing:write")
+                            ? `Atualizar "${currentDrawing.name}"`
+                            : "Seu papel neste projeto não permite salvar (somente leitura)"
+                      }
                     >
                       <Save size={14} /> Salvar {currentDrawing !== null ? `"${currentDrawing.name}"` : ""}
                     </button>
@@ -369,10 +403,24 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
                 </section>
               )}
 
+              {selectedProject !== null && (
+                <CadProjectAccessSection
+                  key={`${selectedProject.id}:${teamVersion}`}
+                  project={selectedProject}
+                  me={session.user}
+                  onChanged={(updated) =>
+                    setProjects((list) => list.map((project) => (project.id === updated.id ? { ...project, ...updated } : project)))
+                  }
+                  onError={setError}
+                  onNotice={setNotice}
+                />
+              )}
+
               {currentDrawing !== null && (
                 <CadHistorySection
                   cad={cad}
                   drawingId={currentDrawing.id}
+                  permissions={currentDrawing.permissions}
                   onError={setError}
                   onNotice={setNotice}
                 />
@@ -382,10 +430,13 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
                 <CadMergeRequestsSection
                   cad={cad}
                   drawingId={currentDrawing.id}
+                  permissions={currentDrawing.permissions}
                   onError={setError}
                   onNotice={setNotice}
                 />
               )}
+
+              <CadTeamSection me={session.user} onChanged={() => setTeamVersion((value) => value + 1)} onError={setError} onNotice={setNotice} />
             </>
           )}
         </div>

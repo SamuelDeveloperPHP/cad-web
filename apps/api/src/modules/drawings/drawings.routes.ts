@@ -8,6 +8,8 @@ import {
   updateDrawing,
   type UpdateDrawingPatch,
 } from '../../repositories/drawings.repo.js';
+import { authorizeDrawing, currentUser } from '../rbac/access.js';
+import { notFound } from '../../errors.js';
 
 // Desenhos CAD podem ser grandes; o corpo aceita ate 25 MB.
 const DRAWING_BODY_LIMIT = '25mb';
@@ -22,26 +24,24 @@ export function drawingRoutes({ db }: AppDeps): Router {
 
   // Devolve um desenho completo (com o documento).
   router.get('/:drawingId', async (req: Request<{ drawingId: string }>, res: Response) => {
-    const auth = req.user;
-    if (!auth) {
-      res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-      return;
-    }
+    const auth = currentUser(req);
+    const { role, permissions } = await authorizeDrawing(
+      db,
+      auth,
+      req.params.drawingId,
+      'drawing:read',
+    );
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
-      res.status(404).json({ error: 'NotFound', message: 'Desenho nao encontrado' });
-      return;
+      throw notFound('Desenho nao encontrado');
     }
-    res.json({ drawing });
+    res.json({ drawing, role, permissions });
   });
 
   // Salva um desenho (documento obrigatorio; nome opcional).
   router.put('/:drawingId', async (req: Request<{ drawingId: string }>, res: Response) => {
-    const auth = req.user;
-    if (!auth) {
-      res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-      return;
-    }
+    const auth = currentUser(req);
+    await authorizeDrawing(db, auth, req.params.drawingId, 'drawing:write');
     const parsed = updateDrawingSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(422).json({ error: 'ValidationError', issues: parsed.error.issues });
@@ -53,23 +53,18 @@ export function drawingRoutes({ db }: AppDeps): Router {
     }
     const drawing = await updateDrawing(db, auth.tenantId, req.params.drawingId, patch);
     if (!drawing) {
-      res.status(404).json({ error: 'NotFound', message: 'Desenho nao encontrado' });
-      return;
+      throw notFound('Desenho nao encontrado');
     }
     res.json({ drawing });
   });
 
   // Remove um desenho da empresa.
   router.delete('/:drawingId', async (req: Request<{ drawingId: string }>, res: Response) => {
-    const auth = req.user;
-    if (!auth) {
-      res.status(401).json({ error: 'Unauthorized', message: 'Nao autenticado' });
-      return;
-    }
+    const auth = currentUser(req);
+    await authorizeDrawing(db, auth, req.params.drawingId, 'drawing:delete');
     const removed = await deleteDrawing(db, auth.tenantId, req.params.drawingId);
     if (!removed) {
-      res.status(404).json({ error: 'NotFound', message: 'Desenho nao encontrado' });
-      return;
+      throw notFound('Desenho nao encontrado');
     }
     res.status(204).send();
   });
