@@ -1,6 +1,9 @@
-import { convertUnit, type Point2D } from "@cad-web/cad-geometry";
+import { convertUnit, type BoundingBox, type Point2D } from "@cad-web/cad-geometry";
 import {
+  attributeDefinitions,
   createAttributeValues,
+  entityBoundingBox,
+  findBlockDefinition,
   type BlockDefinition,
   type BlockReferenceEntity,
   type CadCommand,
@@ -35,14 +38,16 @@ export type SheetFormatSpec = Readonly<{
   // Espessura da linha da moldura em mm.
   frameWidthMm: number;
   legendWidth: number;
+  // A0–A3 são dobradas até o A4; o A4 já é o formato final e não tem marcas de dobra.
+  foldable: boolean;
 }>;
 
 export const SHEET_FORMATS: ReadonlyArray<SheetFormatSpec> = Object.freeze([
-  { id: "A0", long: 1189, short: 841, marginLeft: 25, margin: 10, frameWidthMm: 1.4, legendWidth: 178 },
-  { id: "A1", long: 841, short: 594, marginLeft: 25, margin: 10, frameWidthMm: 1.0, legendWidth: 178 },
-  { id: "A2", long: 594, short: 420, marginLeft: 25, margin: 7, frameWidthMm: 0.7, legendWidth: 178 },
-  { id: "A3", long: 420, short: 297, marginLeft: 25, margin: 7, frameWidthMm: 0.7, legendWidth: 178 },
-  { id: "A4", long: 297, short: 210, marginLeft: 25, margin: 7, frameWidthMm: 0.5, legendWidth: 175 }
+  { id: "A0", long: 1189, short: 841, marginLeft: 25, margin: 10, frameWidthMm: 1.4, legendWidth: 178, foldable: true },
+  { id: "A1", long: 841, short: 594, marginLeft: 25, margin: 10, frameWidthMm: 1.0, legendWidth: 178, foldable: true },
+  { id: "A2", long: 594, short: 420, marginLeft: 25, margin: 7, frameWidthMm: 0.7, legendWidth: 178, foldable: true },
+  { id: "A3", long: 420, short: 297, marginLeft: 25, margin: 7, frameWidthMm: 0.7, legendWidth: 178, foldable: true },
+  { id: "A4", long: 297, short: 210, marginLeft: 25, margin: 7, frameWidthMm: 0.5, legendWidth: 175, foldable: false }
 ] as const);
 
 export function isSheetFormat(value: unknown): value is SheetFormat {
@@ -55,9 +60,74 @@ export function sheetFormatSpec(format: SheetFormat): SheetFormatSpec {
 
 export const MAX_SHEET_REVISION_ROWS = 10;
 
+/**
+ * Marcas de dobra (cópia dobrada até o A4, como no dobramento da NBR 13142): dobras verticais de `vertical` mm a
+ * partir do lado direito (o da legenda), horizontais de `horizontal` mm a partir de baixo e, em A0/A1/A2, o canto
+ * superior esquerdo dobrado para trás (perfuração para arquivo), com `corner` mm de cateto (0 = sem). Medidas em
+ * mm inteiros; os padrões abaixo seguem a regra geral (185 × 297) e devem ser conferidos com a norma do escritório.
+ */
+export type SheetFold = Readonly<{ vertical: number; horizontal: number; corner: number }>;
+
+export const SHEET_FOLD_LIMITS = Object.freeze({ min: 50, max: 400, cornerMax: 100 });
+const FOLD_TICK = 5;
+const FOLD_MIN_PIECE = 10;
+
+/** Medidas de dobra padrão do formato. */
+export function defaultSheetFold(format: SheetFormat): SheetFold {
+  return { vertical: 185, horizontal: 297, corner: format === "A0" || format === "A1" || format === "A2" ? 25 : 0 };
+}
+
+/** Dobra com valores inteiros dentro dos limites; `undefined` quando o formato não se dobra (A4). */
+export function normalizeSheetFold(format: SheetFormat, fold: SheetFold | undefined): SheetFold | undefined {
+  if (fold === undefined || !sheetFormatSpec(format).foldable) {
+    return undefined;
+  }
+
+  const clamp = (value: number, min: number, max: number, fallback: number) => (Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value))) : fallback);
+  const base = defaultSheetFold(format);
+
+  return {
+    vertical: clamp(fold.vertical, SHEET_FOLD_LIMITS.min, SHEET_FOLD_LIMITS.max, base.vertical),
+    horizontal: clamp(fold.horizontal, SHEET_FOLD_LIMITS.min, SHEET_FOLD_LIMITS.max, base.horizontal),
+    corner: clamp(fold.corner, 0, SHEET_FOLD_LIMITS.cornerMax, base.corner)
+  };
+}
+
+export type SheetFoldMarks = Readonly<{
+  // Distância de cada dobra vertical ao lado direito da folha, em mm.
+  verticalFromRight: ReadonlyArray<number>;
+  // Distância de cada dobra horizontal à borda de baixo, em mm.
+  horizontalFromBottom: ReadonlyArray<number>;
+  corner: number;
+}>;
+
+/** Posições das dobras (da legenda para fora); o que sobra depois da última dobra é a parte que fica atrás. */
+export function sheetFoldMarks(options: SheetOptions): SheetFoldMarks | null {
+  const fold = normalizeSheetFold(options.format, options.fold);
+
+  if (fold === undefined) {
+    return null;
+  }
+
+  const { width, height } = sheetSize(options);
+  const along = (total: number, step: number): number[] => {
+    const positions: number[] = [];
+
+    for (let distance = step; total - distance > FOLD_MIN_PIECE; distance += step) {
+      positions.push(distance);
+    }
+
+    return positions;
+  };
+
+  return { verticalFromRight: along(width, fold.vertical), horizontalFromBottom: along(height, fold.horizontal), corner: fold.corner };
+}
+
 export type SheetOptions = Readonly<{
   format: SheetFormat;
   orientation: SheetOrientation;
+  // Marcas de dobra; sem ele a folha não leva marcas.
+  fold?: SheetFold;
   // Linhas da tabela de revisões acima da legenda (0 = sem tabela).
   revisionRows?: number;
 }>;
@@ -101,7 +171,8 @@ function revisionRowCount(options: SheetOptions): number {
 /** Nome da definição de bloco da folha (um por formato, orientação e tabela de revisões). */
 export function sheetBlockName(options: SheetOptions): string {
   const rows = revisionRowCount(options);
-  return `FOLHA_${options.format}_${options.orientation === "landscape" ? "H" : "V"}${rows > 0 ? `_R${rows}` : ""}`;
+  const fold = normalizeSheetFold(options.format, options.fold);
+  return `FOLHA_${options.format}_${options.orientation === "landscape" ? "H" : "V"}${rows > 0 ? `_R${rows}` : ""}${fold !== undefined ? `_D${fold.vertical}X${fold.horizontal}C${fold.corner}` : ""}`;
 }
 
 /** Tamanho da folha em mm de papel, na orientação pedida. */
@@ -208,6 +279,28 @@ export function createSheetDefinition(options: SheetOptions, layerIds: Readonly<
   line(0, middleY, CENTER_MARK / 2 + spec.marginLeft / 2, middleY, 0.5);
   line(width, middleY, width - CENTER_MARK / 2 - spec.margin / 2, middleY, 0.5);
 
+  // Marcas de dobra: traços curtos nas bordas (cima/baixo para as dobras verticais, esquerda/direita para as horizontais)
+  // e a diagonal tracejada do canto superior esquerdo dobrado para trás.
+  const marks = sheetFoldMarks(options);
+
+  if (marks !== null) {
+    for (const distance of marks.verticalFromRight) {
+      const x = width - distance;
+      line(x, 0, x, FOLD_TICK, 0.35);
+      line(x, height, x, height - FOLD_TICK, 0.35);
+    }
+
+    for (const distance of marks.horizontalFromBottom) {
+      const y = height - distance;
+      line(0, y, FOLD_TICK, y, 0.35);
+      line(width, y, width - FOLD_TICK, y, 0.35);
+    }
+
+    if (marks.corner > 0) {
+      entities.push({ id: nextId(), layerId: layerIds.frame, type: "line", start: { x: marks.corner, y: 0 }, end: { x: 0, y: marks.corner }, lineType: "dashed", lineThickness: thick(0.25) });
+    }
+  }
+
   // Legenda no canto inferior direito, dentro da moldura.
   const factor = spec.legendWidth / LEGEND_BASE_WIDTH;
   const legendRight = width - spec.margin;
@@ -284,19 +377,21 @@ export type TemplateSheet = Readonly<{
   format: SheetFormat;
   orientation: SheetOrientation;
   revisionRows?: number;
+  fold?: SheetFold;
   fields?: SheetFields;
 }>;
 
 /** Lê o nome de uma definição de folha (FOLHA_A1_H_R3); devolve null se o nome não for de folha. */
 export function parseSheetBlockName(name: string): SheetOptions | null {
-  const match = /^FOLHA_(A[0-4])_([HV])(?:_R(\d{1,2}))?$/.exec(name);
+  const match = /^FOLHA_(A[0-4])_([HV])(?:_R(\d{1,2}))?(?:_D(\d{2,3})X(\d{2,3})C(\d{1,3}))?$/.exec(name);
 
   if (match === null || !isSheetFormat(match[1])) {
     return null;
   }
 
   const rows = match[3] === undefined ? 0 : Number(match[3]);
-  return { format: match[1], orientation: match[2] === "H" ? "landscape" : "portrait", ...(rows > 0 ? { revisionRows: rows } : {}) };
+  const fold = match[4] === undefined ? undefined : normalizeSheetFold(match[1], { vertical: Number(match[4]), horizontal: Number(match[5]), corner: Number(match[6]) });
+  return { format: match[1], orientation: match[2] === "H" ? "landscape" : "portrait", ...(rows > 0 ? { revisionRows: rows } : {}), ...(fold !== undefined ? { fold } : {}) };
 }
 
 /** A primeira inserção de folha do desenho, com as opções da definição e os valores da legenda. */
@@ -320,6 +415,8 @@ export type AddSheetOptions = SheetOptions & Readonly<{
   // Canto inferior esquerdo da folha no desenho; padrão: a origem.
   position?: Point2D;
   fields?: SheetFields;
+  // Numeração das folhas do desenho depois da inserção (padrão: numera; false mantém o campo FOLHA como informado).
+  numbering?: SheetNumbering | false;
 }>;
 
 export type AddSheetResult = Readonly<{ document: CadDocument; referenceId: string }>;
@@ -359,15 +456,204 @@ export function addSheetToDocument(document: CadDocument, options: AddSheetOptio
     ...(attributes !== undefined ? { attributes } : {})
   };
 
-  return {
-    document: {
-      ...document,
-      layers,
-      blocks: known === undefined ? [...blocks, definition] : blocks,
-      entities: [...document.entities, reference]
-    },
-    referenceId: options.id
+  const inserted: CadDocument = {
+    ...document,
+    layers,
+    blocks: known === undefined ? [...blocks, definition] : blocks,
+    entities: [...document.entities, reference]
   };
+
+  return { document: options.numbering === false ? inserted : numberSheets(inserted, options.numbering ?? {}).document, referenceId: options.id };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Numeração das folhas
+// ---------------------------------------------------------------------------------------------------------------
+
+export type SheetNumbering = Readonly<{
+  // Ordem de leitura pela posição no desenho (linhas de cima para baixo, da esquerda para a direita) ou a ordem das entidades.
+  order?: "position" | "document";
+  // Número da primeira folha (padrão 1; útil para continuar um conjunto de desenhos).
+  start?: number;
+  // "n/N" (padrão) ou só "n".
+  format?: "n/N" | "n";
+  // Se informado, o campo "Desenho nº" vira prefixo + número com dois dígitos (ex.: "ARQ-" → ARQ-01).
+  drawingPrefix?: string;
+}>;
+
+export type SheetEntry = Readonly<{
+  id: string;
+  options: SheetOptions;
+  fields: SheetFields;
+  bounds: BoundingBox | null;
+}>;
+
+/** As folhas do desenho (inserções de blocos de folha) na ordem pedida. */
+export function listSheets(document: CadDocument, order: "position" | "document" = "position"): ReadonlyArray<SheetEntry> {
+  const entries: SheetEntry[] = [];
+
+  for (const entity of document.entities) {
+    if (entity.type !== "block") continue;
+    const options = parseSheetBlockName(entity.blockName);
+    if (options === null) continue;
+    const fields = Object.fromEntries(Object.entries(entity.attributes ?? {}).flatMap(([tag, stored]) => (stored.value !== undefined ? [[tag, stored.value]] : [])));
+    entries.push({ id: entity.id, options, fields, bounds: entityBoundingBox(entity, document.blocks, document) });
+  }
+
+  if (order === "document") {
+    return entries;
+  }
+
+  // Ordem de leitura: uma "linha" começa quando o topo da folha passa da metade da altura da primeira folha da linha.
+  const top = (entry: SheetEntry) => entry.bounds?.minY ?? 0;
+  const left = (entry: SheetEntry) => entry.bounds?.minX ?? 0;
+  const height = (entry: SheetEntry) => (entry.bounds === null ? 0 : entry.bounds.maxY - entry.bounds.minY);
+  const byTop = [...entries].sort((first, second) => top(first) - top(second));
+  const rows: SheetEntry[][] = [];
+
+  for (const entry of byTop) {
+    const row = rows[rows.length - 1];
+
+    if (row !== undefined && top(entry) <= top(row[0]!) + height(row[0]!) / 2) {
+      row.push(entry);
+    } else {
+      rows.push([entry]);
+    }
+  }
+
+  return rows.flatMap((row) => [...row].sort((first, second) => left(first) - left(second)));
+}
+
+function sheetLabel(number: number, last: number, format: "n/N" | "n"): string {
+  return format === "n" ? String(number) : `${number}/${last}`;
+}
+
+function drawingNumber(prefix: string, number: number): string {
+  return `${prefix}${String(number).padStart(2, "0")}`;
+}
+
+function normalizedStart(numbering: SheetNumbering): number {
+  const start = numbering.start ?? 1;
+  return Number.isFinite(start) ? Math.max(0, Math.min(9999, Math.floor(start))) : 1;
+}
+
+export type SheetIndexRow = Readonly<{
+  id: string;
+  number: number;
+  // Valor que o campo Folha deveria ter e o que tem agora.
+  expectedLabel: string;
+  currentLabel: string;
+  expectedDrawing: string | null;
+  currentDrawing: string;
+  title: string;
+  format: SheetFormat;
+  orientation: SheetOrientation;
+  revision: string;
+  scale: string;
+  stale: boolean;
+  bounds: BoundingBox | null;
+}>;
+
+/** Lista de folhas com o número de cada uma e se o campo da legenda está desatualizado. */
+export function sheetIndex(document: CadDocument, numbering: SheetNumbering = {}): ReadonlyArray<SheetIndexRow> {
+  const sheets = listSheets(document, numbering.order ?? "position");
+  const start = normalizedStart(numbering);
+  const last = start + sheets.length - 1;
+  const prefix = numbering.drawingPrefix?.trim() ?? "";
+
+  return sheets.map((sheet, index) => {
+    const number = start + index;
+    const expectedLabel = sheetLabel(number, last, numbering.format ?? "n/N");
+    const expectedDrawing = prefix === "" ? null : drawingNumber(prefix, number);
+    const currentLabel = sheet.fields.FOLHA ?? "";
+    const currentDrawing = sheet.fields.DESENHO ?? "";
+
+    return {
+      id: sheet.id,
+      number,
+      expectedLabel,
+      currentLabel,
+      expectedDrawing,
+      currentDrawing,
+      title: sheet.fields.TITULO ?? "",
+      format: sheet.options.format,
+      orientation: sheet.options.orientation,
+      revision: sheet.fields.REVISAO ?? "",
+      scale: sheet.fields.ESCALA ?? "",
+      stale: currentLabel !== expectedLabel || (expectedDrawing !== null && currentDrawing !== expectedDrawing),
+      bounds: sheet.bounds
+    };
+  });
+}
+
+export type NumberSheetsResult = Readonly<{ document: CadDocument; count: number; changed: number }>;
+
+/**
+ * Numera as folhas: grava "n/N" no campo Folha de cada uma (e o "Desenho nº", se houver prefixo) pela ordem de leitura.
+ * Só toca no valor desses campos; o resto da legenda, a geometria e as demais entidades ficam como estão.
+ */
+export function numberSheets(document: CadDocument, numbering: SheetNumbering = {}): NumberSheetsResult {
+  const rows = sheetIndex(document, numbering);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  let changed = 0;
+
+  const entities = document.entities.map((entity) => {
+    const row = entity.type === "block" ? byId.get(entity.id) : undefined;
+
+    if (row === undefined || entity.type !== "block") {
+      return entity;
+    }
+
+    const tags = new Set(attributeDefinitions(findBlockDefinition(document.blocks, entity.blockName)?.entities ?? []).map((definition) => definition.attribute.tag));
+    const next: Record<string, NonNullable<BlockReferenceEntity["attributes"]>[string]> = { ...(entity.attributes ?? {}) };
+    let touched = false;
+    const write = (tag: string, value: string | null) => {
+      if (value !== null && tags.has(tag) && next[tag]?.value !== value) {
+        next[tag] = { ...(next[tag] ?? {}), value };
+        touched = true;
+      }
+    };
+
+    write("FOLHA", row.expectedLabel);
+    write("DESENHO", row.expectedDrawing);
+
+    if (touched) {
+      changed += 1;
+    }
+
+    return touched ? { ...entity, attributes: next } : entity;
+  });
+
+  return { document: changed === 0 ? document : { ...document, entities }, count: rows.length, changed };
+}
+
+/** Numera as folhas do desenho aberto num único comando; o desfazer devolve os valores anteriores. */
+export class NumberSheetsCommand implements CadCommand {
+  readonly type = "NumberSheetsCommand";
+  readonly description = "Numbers the drawing sheets.";
+  private before: CadDocument["entities"] | null = null;
+  private lastResult: Readonly<{ count: number; changed: number }> | null = null;
+
+  constructor(readonly numbering: SheetNumbering = {}) {}
+
+  get id(): string {
+    return "cmd_number_sheets";
+  }
+
+  get result(): Readonly<{ count: number; changed: number }> | null {
+    return this.lastResult;
+  }
+
+  execute(document: CadDocument): CadDocument {
+    this.before = document.entities;
+    const result = numberSheets(document, this.numbering);
+    this.lastResult = { count: result.count, changed: result.changed };
+    return result.document;
+  }
+
+  undo(document: CadDocument): CadDocument {
+    return this.before === null ? document : { ...document, entities: this.before };
+  }
 }
 
 /** Insere a folha no desenho aberto num único comando; o desfazer remove a inserção, a definição e as camadas novas. */

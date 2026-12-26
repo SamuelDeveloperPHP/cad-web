@@ -35,3 +35,4 @@ export function serializeBlockAttributesToCsv(document: CadDocument): string {
   return `\uFEFF${[header.map(cell).join(";"), ...lines].join("\r\n")}\r\n`;
 }
 export * from "./templateFile";
+export * from "./sheetIndex";
