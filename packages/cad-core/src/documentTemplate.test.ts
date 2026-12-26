@@ -236,4 +236,59 @@ describe("troca do desenho inteiro", () => {
     history.redo();
     expect(history.currentDocument.id).toBe("depois");
   });
+
+  describe("folha (moldura e selo)", () => {
+    const civil = findCatalogTemplate("abnt-civil-arquitetura")!;
+
+    it("todo template do catálogo traz uma folha válida", () => {
+      for (const template of TEMPLATE_CATALOG) {
+        expect(template.sheet, template.id).toBeDefined();
+        expect(templateProblems(template), template.id).toEqual([]);
+      }
+    });
+
+    it("o desenho novo já vem com a folha na escala do template e a legenda preenchida", () => {
+      const document = createDocumentFromTemplate(civil, { id: "novo", plotScale: 100 });
+      const sheet = document.entities.find((entity) => entity.type === "block");
+
+      expect(document.entities).toHaveLength(1);
+      expect(sheet).toMatchObject({ blockName: "FOLHA_A1_H_R3", scaleX: 100, scaleY: 100 });
+      expect(sheet?.type === "block" && sheet.attributes?.ESCALA?.value).toBe("1:100");
+      expect(sheet?.type === "block" && sheet.attributes?.DISCIPLINA?.value).toBe("Civil e arquitetura");
+    });
+
+    it("pode criar o desenho sem a folha", () => {
+      const document = createDocumentFromTemplate(civil, { id: "novo", insertSheet: false });
+
+      expect(document.entities).toHaveLength(0);
+      expect(document.blocks ?? []).toHaveLength(0);
+    });
+
+    it("aplicar ao desenho só insere a folha se pedido, e um desfazer devolve tudo", () => {
+      const base = createEmptyDocument("d");
+      const history = new CommandHistory(base);
+
+      history.execute(new ApplyDocumentTemplateCommand(civil, {}));
+      expect(history.currentDocument.entities).toHaveLength(0);
+
+      history.execute(new ApplyDocumentTemplateCommand(civil, { insertSheet: true, sheetId: "folha_x", sheetFields: { TITULO: "Térreo" } }));
+      const withSheet = history.currentDocument;
+      expect(withSheet.entities).toHaveLength(1);
+      expect(withSheet.blocks).toHaveLength(1);
+
+      history.undo();
+      expect(history.currentDocument.entities).toHaveLength(0);
+      expect(history.currentDocument.blocks ?? []).toHaveLength(0);
+      history.redo();
+      expect(history.currentDocument.entities).toHaveLength(1);
+    });
+
+    it("extrai a folha do desenho com os campos fixos do escritório, sem os do desenho", () => {
+      const document = createDocumentFromTemplate(civil, { id: "d", sheetFields: { EMPRESA: "Nexo", TITULO: "Térreo", PROJETO: "Casa" } });
+      const extracted = extractTemplateFromDocument(document, { id: "x", name: "Meu", includeSheet: true, plotScale: 50 });
+
+      expect(extracted.sheet).toEqual({ format: "A1", orientation: "landscape", revisionRows: 3, fields: { EMPRESA: "Nexo", DISCIPLINA: "Civil e arquitetura" } });
+      expect(extractTemplateFromDocument(document, { id: "y", name: "Sem" }).sheet).toBeUndefined();
+    });
+  });
 });

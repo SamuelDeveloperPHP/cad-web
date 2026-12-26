@@ -82,7 +82,8 @@ const GENERAL: DocumentTemplate = {
   activeLayerName: "CONTORNO",
   dimensionStyles: dimensionStyles("arrow", 2, ""),
   activeDimensionStyleId: "abnt_2_5",
-  plotScale: 1
+  plotScale: 1,
+  sheet: { format: "A3", orientation: "landscape" }
 };
 
 const CIVIL: DocumentTemplate = {
@@ -111,7 +112,8 @@ const CIVIL: DocumentTemplate = {
   activeLayerName: "ARQ-PAREDES",
   dimensionStyles: dimensionStyles("tick", 0, ""),
   activeDimensionStyleId: "abnt_2_5",
-  plotScale: 50
+  plotScale: 50,
+  sheet: { format: "A1", orientation: "landscape", revisionRows: 3 }
 };
 
 const ELECTRICAL: DocumentTemplate = {
@@ -138,7 +140,8 @@ const ELECTRICAL: DocumentTemplate = {
   activeLayerName: "ELE-ELETRODUTOS-TETO",
   dimensionStyles: dimensionStyles("tick", 0, ""),
   activeDimensionStyleId: "abnt_2_5",
-  plotScale: 50
+  plotScale: 50,
+  sheet: { format: "A1", orientation: "landscape", revisionRows: 3 }
 };
 
 const HYDRAULIC: DocumentTemplate = {
@@ -165,7 +168,8 @@ const HYDRAULIC: DocumentTemplate = {
   activeLayerName: "HID-AGUA-FRIA",
   dimensionStyles: dimensionStyles("tick", 0, ""),
   activeDimensionStyleId: "abnt_2_5",
-  plotScale: 50
+  plotScale: 50,
+  sheet: { format: "A1", orientation: "landscape", revisionRows: 3 }
 };
 
 const MECHANICAL: DocumentTemplate = {
@@ -191,7 +195,8 @@ const MECHANICAL: DocumentTemplate = {
   activeLayerName: "CONTORNO",
   dimensionStyles: dimensionStyles("arrow", 2, ""),
   activeDimensionStyleId: "abnt_2_5",
-  plotScale: 1
+  plotScale: 1,
+  sheet: { format: "A3", orientation: "landscape", revisionRows: 3 }
 };
 
 export const TEMPLATE_CATALOG: ReadonlyArray<DocumentTemplate> = Object.freeze([GENERAL, CIVIL, ELECTRICAL, HYDRAULIC, MECHANICAL]);

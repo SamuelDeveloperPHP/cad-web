@@ -1,10 +1,14 @@
 import {
   DOCUMENT_TEMPLATE_VERSION,
   isLineType,
+  isSheetFormat,
   isTemplateDiscipline,
+  SHEET_FIELDS,
+  MAX_SHEET_REVISION_ROWS,
   templateProblems,
   type DocumentTemplate,
   type TemplateDimensionStyle,
+  type TemplateSheet,
   type TemplateLayer
 } from "@cad-web/cad-core";
 import { DIMENSION_ARROW_TYPES, type DimensionArrowType } from "@cad-web/cad-geometry";
@@ -140,6 +144,39 @@ function parseDimensionStyle(value: unknown, path: string): TemplateDimensionSty
   };
 }
 
+function parseSheet(value: unknown, path: string): TemplateSheet {
+  if (!isRecord(value)) {
+    throw new CadIoValidationError("Sheet must be an object", path);
+  }
+
+  if (!isSheetFormat(value.format)) {
+    throw new CadIoValidationError("Sheet format must be A0, A1, A2, A3 or A4", `${path}.format`);
+  }
+
+  const orientation = oneOf(value.orientation, ["landscape", "portrait"] as const, `${path}.orientation`);
+  const rows = value.revisionRows === undefined ? 0 : nonNegative(value.revisionRows, `${path}.revisionRows`, MAX_SHEET_REVISION_ROWS);
+  let fields: Record<string, string> | undefined;
+
+  if (value.fields !== undefined) {
+    if (!isRecord(value.fields)) {
+      throw new CadIoValidationError("Sheet fields must be an object", `${path}.fields`);
+    }
+
+    const known = new Set<string>(SHEET_FIELDS.map((field) => field.tag));
+    fields = {};
+
+    for (const [tag, fieldValue] of Object.entries(value.fields)) {
+      if (!known.has(tag)) {
+        throw new CadIoValidationError(`Unknown sheet field: ${tag}`, `${path}.fields.${tag}`);
+      }
+
+      fields[tag] = text(fieldValue, `${path}.fields.${tag}`, { allowEmpty: true, max: 200 })!;
+    }
+  }
+
+  return { format: value.format, orientation, ...(rows > 0 ? { revisionRows: Math.floor(rows) } : {}), ...(fields !== undefined ? { fields } : {}) };
+}
+
 /** Valida um template qualquer (objeto vindo de JSON). Lança `CadIoValidationError` com o caminho do problema. */
 export function parseDocumentTemplateObject(value: unknown, path = "$.template"): DocumentTemplate {
   if (!isRecord(value)) {
@@ -180,7 +217,8 @@ export function parseDocumentTemplateObject(value: unknown, path = "$.template")
     ...(activeLayerName !== undefined ? { activeLayerName } : {}),
     dimensionStyles: (value.dimensionStyles as unknown[]).map((style, index) => parseDimensionStyle(style, `${path}.dimensionStyles[${index}]`)),
     ...(activeDimensionStyleId !== undefined ? { activeDimensionStyleId } : {}),
-    ...(value.plotScale !== undefined ? { plotScale: positive(value.plotScale, `${path}.plotScale`, 1e5) } : {})
+    ...(value.plotScale !== undefined ? { plotScale: positive(value.plotScale, `${path}.plotScale`, 1e5) } : {}),
+    ...(value.sheet !== undefined ? { sheet: parseSheet(value.sheet, `${path}.sheet`) } : {})
   };
 
   const problems = templateProblems(template);

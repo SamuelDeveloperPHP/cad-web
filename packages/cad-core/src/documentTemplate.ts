@@ -7,6 +7,7 @@ import {
   type DimensionStyle
 } from "./index";
 import { isLineType, type LineType } from "./lineTypes";
+import { addSheetToDocument, findSheetReference, isSheetFormat, type SheetFields, type TemplateSheet } from "./sheet";
 
 /**
  * Templates de documento: camadas (cor, tipo e espessura de linha), estilos de cota e unidades padronizados por
@@ -65,6 +66,8 @@ export type DocumentTemplate = Readonly<{
   activeDimensionStyleId?: string;
   // Denominador da escala de plotagem sugerida (50 = 1:50); 1 quando ausente.
   plotScale?: number;
+  // Moldura e legenda (selo) que entram junto com o desenho novo.
+  sheet?: TemplateSheet;
 }>;
 
 // Escalas da NBR 8196 (denominador de redução; menor que 1 = ampliação, ex.: 0,5 = 2:1).
@@ -161,6 +164,12 @@ export type ApplyTemplateOptions = Readonly<{
   activateLayer?: boolean;
   // Tornar ativo o estilo de cota do template.
   activateDimensionStyle?: boolean;
+  // Inserir a folha do template (padrão: sim ao criar um desenho, não ao aplicar a um desenho existente).
+  insertSheet?: boolean;
+  // Id da inserção da folha (o chamador garante que seja único); sem ele a folha não entra.
+  sheetId?: string;
+  // Valores da legenda que valem mais que os do template (projeto, título, data...).
+  sheetFields?: SheetFields;
 }>;
 
 export type ApplyTemplateReport = Readonly<{
@@ -170,6 +179,7 @@ export type ApplyTemplateReport = Readonly<{
   addedDimensionStyles: ReadonlyArray<string>;
   updatedDimensionStyles: ReadonlyArray<string>;
   keptDimensionStyles: ReadonlyArray<string>;
+  sheetInserted: boolean;
 }>;
 
 export type ApplyTemplateResult = Readonly<{ document: CadDocument; report: ApplyTemplateReport }>;
@@ -284,9 +294,21 @@ export function applyTemplateToDocument(document: CadDocument, template: Documen
       ? withoutDisplay
       : next;
 
+  const sheet = options.insertSheet === true && options.sheetId !== undefined ? template.sheet : undefined;
+  const withSheet = sheet === undefined
+    ? result
+    : addSheetToDocument(result, {
+        id: options.sheetId!,
+        format: sheet.format,
+        orientation: sheet.orientation,
+        ...(sheet.revisionRows !== undefined ? { revisionRows: sheet.revisionRows } : {}),
+        plotScale: factor,
+        fields: { DISCIPLINA: templateDisciplineLabel(template.discipline), ESCALA: plotScaleLabel(factor), ...sheet.fields, ...options.sheetFields }
+      }).document;
+
   return {
-    document: result,
-    report: { addedLayers, updatedLayers, keptLayers, addedDimensionStyles, updatedDimensionStyles, keptDimensionStyles }
+    document: withSheet,
+    report: { addedLayers, updatedLayers, keptLayers, addedDimensionStyles, updatedDimensionStyles, keptDimensionStyles, sheetInserted: sheet !== undefined }
   };
 }
 
@@ -305,7 +327,14 @@ export function createDocumentFromTemplate(template: DocumentTemplate, options: 
   };
   const { displayUnit: _displayUnit, ...withoutDisplay } = base;
   const start: CadDocument = template.displayUnit !== undefined ? { ...withoutDisplay, displayUnit: template.displayUnit } : withoutDisplay;
-  const applied = applyTemplateToDocument(start, template, { ...options, existing: "update", activateLayer: true, activateDimensionStyle: true });
+  const applied = applyTemplateToDocument(start, template, {
+    ...options,
+    existing: "update",
+    activateLayer: true,
+    activateDimensionStyle: true,
+    insertSheet: options.insertSheet ?? true,
+    sheetId: options.sheetId ?? `${options.id}_folha`
+  });
   const document = applied.document;
 
   // Todo desenho tem ao menos um estilo de cota: o padrão do kernel entra se o template não trouxe nenhum.
@@ -332,6 +361,8 @@ export type ExtractTemplateOptions = Readonly<{
   standards?: ReadonlyArray<string>;
   // Escala em que o desenho está: os tamanhos dos estilos de cota voltam para o papel (divididos por ela).
   plotScale?: number;
+  // Levar a folha do desenho (formato, orientação, revisões e legenda) para o template.
+  includeSheet?: boolean;
 }>;
 
 /** Extrai um template do desenho: camadas, estilos de cota (em mm de papel), unidades e ativos. */
@@ -349,6 +380,9 @@ export function extractTemplateFromDocument(document: CadDocument, options: Extr
       ...(layer.locked ? { locked: true } : {})
     }));
   const active = document.layers.find((layer) => layer.id === document.activeLayerId);
+  const found = options.includeSheet === true ? findSheetReference(document) : null;
+  // Campos que acompanham o template: os fixos do escritório; o que é de cada desenho (projeto, título, data...) fica de fora.
+  const fixedFields = found === null ? {} : Object.fromEntries(Object.entries(found.fields).filter(([tag, value]) => ["EMPRESA", "DISCIPLINA"].includes(tag) && value !== ""));
 
   return {
     id: options.id,
@@ -365,7 +399,17 @@ export function extractTemplateFromDocument(document: CadDocument, options: Extr
       return scaleDimensionStyle(rest, 1 / plotScale);
     }),
     activeDimensionStyleId: document.activeDimensionStyleId,
-    ...(plotScale !== 1 ? { plotScale } : {})
+    ...(plotScale !== 1 ? { plotScale } : {}),
+    ...(found !== null
+      ? {
+          sheet: {
+            format: found.options.format,
+            orientation: found.options.orientation,
+            ...(found.options.revisionRows !== undefined ? { revisionRows: found.options.revisionRows } : {}),
+            ...(Object.keys(fixedFields).length > 0 ? { fields: fixedFields } : {})
+          }
+        }
+      : {})
   };
 }
 
@@ -429,6 +473,10 @@ export function templateProblems(template: DocumentTemplate): ReadonlyArray<stri
     problems.push("O estilo de cota ativo não existe no template.");
   }
 
+  if (template.sheet !== undefined && !isSheetFormat(template.sheet.format)) {
+    problems.push("Formato de folha desconhecido.");
+  }
+
   if (template.activeLayerName !== undefined && !names.has(template.activeLayerName.trim().toLowerCase()) && !isZeroLayerName(template.activeLayerName)) {
     problems.push("A camada ativa não existe no template.");
   }
@@ -443,7 +491,7 @@ export function templateProblems(template: DocumentTemplate): ReadonlyArray<stri
 export class ApplyDocumentTemplateCommand implements CadCommand {
   readonly type = "ApplyDocumentTemplateCommand";
   readonly description: string;
-  private before: Pick<CadDocument, "layers" | "dimensionStyles" | "activeLayerId" | "activeDimensionStyleId" | "units" | "displayUnit"> | null = null;
+  private before: Pick<CadDocument, "layers" | "dimensionStyles" | "activeLayerId" | "activeDimensionStyleId" | "units" | "displayUnit" | "entities" | "blocks"> | null = null;
   private lastReport: ApplyTemplateReport | null = null;
 
   constructor(readonly template: DocumentTemplate, readonly options: ApplyTemplateOptions = {}) {
@@ -465,6 +513,8 @@ export class ApplyDocumentTemplateCommand implements CadCommand {
       activeLayerId: document.activeLayerId,
       activeDimensionStyleId: document.activeDimensionStyleId,
       units: document.units,
+      entities: document.entities,
+      ...(document.blocks !== undefined ? { blocks: document.blocks } : {}),
       ...(document.displayUnit !== undefined ? { displayUnit: document.displayUnit } : {})
     };
     const result = applyTemplateToDocument(document, this.template, this.options);
@@ -477,9 +527,11 @@ export class ApplyDocumentTemplateCommand implements CadCommand {
       return document;
     }
 
-    const { displayUnit: _displayUnit, ...rest } = document;
+    const { displayUnit: _displayUnit, blocks: _blocks, ...rest } = document;
     const restored: CadDocument = {
       ...rest,
+      ...(this.before.blocks !== undefined ? { blocks: this.before.blocks } : {}),
+      entities: this.before.entities,
       layers: this.before.layers,
       dimensionStyles: this.before.dimensionStyles,
       activeLayerId: this.before.activeLayerId,
