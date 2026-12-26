@@ -1,4 +1,7 @@
 import {
+  LINE_TYPES,
+  lineTypeInfo,
+  type LineType,
   attributeDefinitions,
   attributeInDrawing,
   entityBoundingBox,
@@ -136,7 +139,7 @@ const H = {
 const FIRST_DYNAMIC_HANDLE = 0x100;
 
 // Cor de um elemento: hex do documento, "ByBlock" (cota dentro do bloco anônimo) ou ByLayer (indefinido).
-type Look = Readonly<{ color?: string | "byblock"; lineType?: "solid" | "dashed" | "dotted"; lineweight?: number }>;
+type Look = Readonly<{ color?: string | "byblock"; lineType?: LineType; lineweight?: number }>;
 
 type TextStyleKey = string;
 
@@ -652,7 +655,7 @@ class DxfExporter {
     this.nm(8, layer);
 
     if (look?.lineType !== undefined) {
-      this.g(6, look.lineType === "dashed" ? "DASHED" : look.lineType === "dotted" ? "DOT" : "Continuous");
+      this.g(6, lineTypeInfo(look.lineType).dxfName);
     }
 
     this.colorGroups(look?.color);
@@ -854,13 +857,19 @@ class DxfExporter {
     this.g(74, 3);
     this.g(0, "ENDTAB");
 
-    this.tableStart("LTYPE", H.ltypeTable, 5);
+    this.tableStart("LTYPE", H.ltypeTable, 3 + LINE_TYPES.length - 1);
     this.linetype(H.ltypeByBlock, "ByBlock", "", []);
     this.linetype(H.ltypeByLayer, "ByLayer", "", []);
     this.linetype(H.ltypeContinuous, "Continuous", "Solid line", []);
-    // Padrões em milímetros (traço 12, vazio 6; ponto com vazio 6), convertidos para a unidade de saída.
-    this.linetype(H.ltypeDashed, "DASHED", "Dashed __ __ __", [12 / this.p.scale, -6 / this.p.scale]);
-    this.linetype(H.ltypeDot, "DOT", "Dot . . . .", [0, -6 / this.p.scale]);
+
+    // Padrões em milímetros (ver LINE_TYPES), convertidos para a unidade de saída.
+    for (const info of LINE_TYPES) {
+      if (info.id !== "solid") {
+        const handle = info.id === "dashed" ? H.ltypeDashed : info.id === "dotted" ? H.ltypeDot : this.handle();
+        this.linetype(handle, info.dxfName, info.dxfDescription, info.dxfPattern.map((part) => part / this.p.scale));
+      }
+    }
+
     this.g(0, "ENDTAB");
 
     this.tableStart("LAYER", H.layerTable, this.p.layers.length + 1);
@@ -951,8 +960,8 @@ class DxfExporter {
       this.g(420, resolved.trueColor);
     }
 
-    this.g(6, "Continuous");
-    this.g(370, -3);
+    this.g(6, lineTypeInfo(layer?.lineType).dxfName);
+    this.g(370, layer?.lineThickness !== undefined && layer.lineThickness > 0 && Number.isFinite(layer.lineThickness) ? thicknessToLineweight(layer.lineThickness) : -3);
   }
 
   private styleRecord(handle: string, name: string, family: string, bold: boolean, italic: boolean): void {

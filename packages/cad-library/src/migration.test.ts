@@ -104,6 +104,17 @@ describe("extração de um DXF", () => {
     expect(colors.map((entry) => entry.color?.toLowerCase())).toEqual(["#ff0000", undefined, "#00ff00"]);
   });
 
+  it("grava o tipo e a espessura de linha que a camada dava (a biblioteca não leva camadas)", () => {
+    const eixo = layer("layer_eixo", "EIXO", "#00ffff", { lineType: "center", lineThickness: 2 });
+    const entities = [line("a", "layer_eixo"), { ...line("b", "layer_eixo"), lineType: "solid", lineThickness: 1 } as CadEntity];
+    // O R12 não tem espessura de linha: o teste usa o DXF moderno.
+    const dxf = serializeCadDocumentToDxfModern({ ...createEmptyDocument("single"), entities, layers: [...createEmptyDocument("x").layers, eixo] }, { version: "R2018" });
+    const [block] = extractLibraryBlocks(dxf, "s.dxf").blocks;
+    const styles = block!.extracted.definition.entities.map((entity) => [entity.lineType, entity.lineThickness]);
+
+    expect(styles).toEqual([["center", 2], ["solid", 1]]);
+  });
+
   it("não migra o que está em camada oculta", () => {
     const hidden = layer("layer_h", "OCULTA", "#ff0000", { visible: false });
     const result = extractLibraryBlocks(single([line("a"), line("b", "layer_h")], { layers: [...createEmptyDocument("x").layers, hidden] }), "s.dxf");

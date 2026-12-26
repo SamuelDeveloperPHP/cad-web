@@ -44,7 +44,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 5.3 | Importação DXF                | Leitura de DXF ASCII (R12 e 2000+): LINE, POLYLINE/LWPOLYLINE, CIRCLE, ARC, ELLIPSE, TEXT/MTEXT, HATCH básico, INSERT, BLOCK, LAYER, LTYPE | cad-io (módulo `dxf.ts`), cad-core          |
 | 5.4 | Exportação DXF                | Escrita de DXF 2000 com as mesmas entidades; garante round trip com AutoCAD                         | cad-io                                      |
 | 5.5 | Migração dos blocos existentes | Script que converte a biblioteca DXF/DWG atual da empresa em bibliotecas JSON; DWG exige conversão prévia para DXF (ODA File Converter ou equivalente) | cad-io, api-express                         |
-| 5.6 | Templates por disciplina      | Documento inicial com layers, cores, line types e estilos de cota padronizados por disciplina (normas ABNT NBR 8403, 10067, 13142) | cad-core, cad-io, web-ui                    |
+| 5.6 ✅ | Templates por disciplina      | Documento inicial com layers, cores, line types e estilos de cota padronizados por disciplina (normas ABNT NBR 8403, 10067, 13142) | cad-core, cad-io, web-ui                    |
 
 ## Fase 3 — Civil e terraplanagem
 

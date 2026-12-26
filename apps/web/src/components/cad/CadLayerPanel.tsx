@@ -2,6 +2,12 @@ import React, { useState } from "react";
 import { useCadStore } from "../../state/useCadStore";
 import {
   ChangeLayerColorCommand,
+  ChangeLayerLineStyleCommand,
+  LINE_TYPES,
+  NBR_LINE_WIDTHS_MM,
+  millimetersToThickness,
+  thicknessToMillimeters,
+  type LineType,
   CreateLayerCommand,
   DeleteLayerCommand,
   RenameLayerCommand,
@@ -12,6 +18,8 @@ import {
 import { Eye, EyeOff, Lock, Unlock, Trash2, Plus } from "lucide-react";
 
 import type { CadStore } from "../../state/useCadStore";
+
+const LINE_SELECT_STYLE: React.CSSProperties = { flex: '0 0 auto', width: 96, background: 'var(--cad-bg-dark)', color: 'var(--cad-text)', border: '1px solid var(--cad-border)', fontSize: '10px', padding: '1px', borderRadius: '3px' };
 
 export function CadLayerPanel({ cad }: { cad: CadStore }) {
   const [newLayerName, setNewLayerName] = useState("");
@@ -65,7 +73,7 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
 
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflowY: 'auto', padding: '8px' }}>
         {layers.map(layer => (
-          <div key={layer.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '6px', background: layer.id === activeLayerId ? 'var(--cad-active-bg)' : 'transparent', border: layer.id === activeLayerId ? '1px solid var(--cad-active-border)' : '1px solid transparent', borderRadius: '4px', marginBottom: '4px' }}>
+          <div key={layer.id} style={{ display: 'flex', alignItems: 'center', gap: '4px 8px', flexWrap: 'wrap', padding: '6px', background: layer.id === activeLayerId ? 'var(--cad-active-bg)' : 'transparent', border: layer.id === activeLayerId ? '1px solid var(--cad-active-border)' : '1px solid transparent', borderRadius: '4px', marginBottom: '4px' }}>
             <input 
               type="radio" 
               name="activeLayer" 
@@ -98,7 +106,7 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
               />
             ) : (
               <span 
-                style={{ flex: 1, cursor: 'pointer', fontSize: '12px', color: 'var(--cad-text)', opacity: layer.visible ? 1 : 0.5, textDecoration: layer.locked ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                style={{ flex: '1 1 90px', minWidth: 0, cursor: 'pointer', fontSize: '12px', color: 'var(--cad-text)', opacity: layer.visible ? 1 : 0.5, textDecoration: layer.locked ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                 onDoubleClick={() => {
                   setRenameLayerId(layer.id);
                   setRenameValue(layer.name);
@@ -137,6 +145,30 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
                 <Trash2 size={14} />
               </button>
             )}
+
+            <select
+              value={layer.lineType ?? "solid"}
+              onChange={(e) => cad.executeCommand(new ChangeLayerLineStyleCommand(layer.id, { lineType: e.target.value === "solid" ? null : (e.target.value as LineType) }))}
+              style={LINE_SELECT_STYLE}
+              title="Tipo de linha da camada"
+              aria-label={`Tipo de linha da camada ${layer.name}`}
+            >
+              {LINE_TYPES.map((info) => <option key={info.id} value={info.id}>{info.label}</option>)}
+            </select>
+
+            <select
+              value={layer.lineThickness === undefined ? "" : String(thicknessToMillimeters(layer.lineThickness))}
+              onChange={(e) => cad.executeCommand(new ChangeLayerLineStyleCommand(layer.id, { lineThickness: e.target.value === "" ? null : millimetersToThickness(Number(e.target.value)) }))}
+              style={{ ...LINE_SELECT_STYLE, width: 70 }}
+              title="Espessura de linha da camada (mm)"
+              aria-label={`Espessura de linha da camada ${layer.name}`}
+            >
+              <option value="">0,25</option>
+              {layer.lineThickness !== undefined && !NBR_LINE_WIDTHS_MM.includes(thicknessToMillimeters(layer.lineThickness)) && (
+                <option value={String(thicknessToMillimeters(layer.lineThickness))}>{String(thicknessToMillimeters(layer.lineThickness)).replace(".", ",")}</option>
+              )}
+              {NBR_LINE_WIDTHS_MM.filter((mm) => mm !== 0.25).map((mm) => <option key={mm} value={String(mm)}>{String(mm).replace(".", ",")}</option>)}
+            </select>
           </div>
         ))}
       </div>

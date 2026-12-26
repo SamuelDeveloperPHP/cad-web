@@ -1,4 +1,4 @@
-import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, type CadDocument, type CadEntity, type DimensionEntity, type HatchEntity, type PolylineEntity, type TextEntity } from "@cad-web/cad-core";
+import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, lineTypePattern, resolveLineType, type CadDocument, type CadEntity, type DimensionEntity, type HatchEntity, type PolylineEntity, type TextEntity } from "@cad-web/cad-core";
 import type { BoundingBox } from "@cad-web/cad-geometry";
 import { appendTextGreekingPath, LOD_TEXT_MIN_PX, renderDimensionEntity, renderHatchEntity, renderTextEntity } from "./entities";
 import { rotationMatrix, transformPoint, ellipseArcPoints, type Point2D } from "@cad-web/cad-geometry";
@@ -56,8 +56,6 @@ type DotBucket = { readonly color: string; readonly xs: number[] };
 type Phase = "collect" | "hatches" | "strokes" | "dots" | "specials" | "done";
 
 const NO_DASH: ReadonlyArray<number> = [];
-const DASHED: ReadonlyArray<number> = [8, 6];
-const DOTTED: ReadonlyArray<number> = [2, 4];
 
 /**
  * Desenho de um documento em fatias de tempo. O trabalho é dividido em: coletar o que é visível (índice
@@ -318,10 +316,9 @@ export class DocumentRenderJob {
       return;
     }
 
-    const lineWidth = override ? this.style.lineWidth : entity.lineThickness !== undefined ? entity.lineThickness : this.style.lineWidth;
-    const dash = override
-      ? this.style.lineDash ?? NO_DASH
-      : entity.lineType === "dashed" ? DASHED : entity.lineType === "dotted" ? DOTTED : NO_DASH;
+    // Espessura e tipo de linha: os da entidade, senão os da camada ("por camada"), senão os do estilo.
+    const lineWidth = override ? this.style.lineWidth : entity.lineThickness ?? layer?.lineThickness ?? this.style.lineWidth;
+    const dash = override ? this.style.lineDash ?? NO_DASH : lineTypePattern(resolveLineType(entity.lineType, layer?.lineType));
 
     if (entity.type === "hatch") {
       this.hatches.push({ entity, strokeStyle: color, lineWidth, dash });

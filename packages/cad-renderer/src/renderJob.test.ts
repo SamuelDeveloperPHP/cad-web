@@ -79,6 +79,24 @@ describe("DocumentRenderJob", () => {
     expect(strokes[2]!.width).toBe(3);
   });
 
+  it("a entidade herda o tipo e a espessura da camada, e o valor próprio vence", () => {
+    const { context, strokes } = createRecordingContext();
+    const document: CadDocument = {
+      ...documentWith([
+        ...manyLines(10, { layerId: "l_eixo" }),
+        ...manyLines(10, { layerId: "l_eixo", lineType: "solid", lineThickness: 1 }),
+        ...manyLines(10, { layerId: "l_eixo", lineType: "hidden" })
+      ]),
+      layers: [...createEmptyDocument("x").layers, { id: "l_eixo", name: "EIXO", color: "#ff0000", visible: true, locked: false, order: 1, lineType: "center", lineThickness: 2.8 }]
+    };
+    renderDocument2D(context, document, viewport);
+
+    expect(strokes).toHaveLength(3);
+    expect(strokes[0]).toMatchObject({ dash: [16, 3, 4, 3], width: 2.8 });
+    expect(strokes[1]).toMatchObject({ dash: [], width: 1 });
+    expect(strokes[2]).toMatchObject({ dash: [5, 4], width: 2.8 });
+  });
+
   it("limita as formas por stroke para permitir fatias de tempo", () => {
     const { context, strokes } = createRecordingContext();
     renderDocument2D(context, documentWith(manyLines(4000)), viewport);

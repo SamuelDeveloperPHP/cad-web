@@ -73,6 +73,28 @@ export interface ApiLibrary extends ApiLibraryMeta {
   data: unknown;
 }
 
+/** Template de documento da empresa (listagem, sem o arquivo). */
+export interface ApiTemplateMeta {
+  id: string;
+  name: string;
+  discipline: string;
+  description: string | null;
+  visibility: LibraryVisibility;
+  revision: number;
+  layerCount: number;
+  dimensionStyleCount: number;
+  createdBy: string | null;
+  createdByEmail: string | null;
+  canEdit: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Template completo: `data` e o arquivo `cad-web.document-template` (validado no cliente pelo cad-io). */
+export interface ApiTemplate extends ApiTemplateMeta {
+  data: unknown;
+}
+
 /** Evento da trilha de auditoria (somente leitura). */
 export interface ApiAuditEvent {
   id: string;
@@ -452,6 +474,33 @@ export const api = {
   },
   deleteLibrary(id: string): Promise<void> {
     return apiFetch<void>(`/api/v1/libraries/${id}`, { method: "DELETE", auth: true });
+  },
+  listTemplates(): Promise<{ templates: ApiTemplateMeta[] }> {
+    return apiFetch<{ templates: ApiTemplateMeta[] }>("/api/v1/templates", { auth: true });
+  },
+  getTemplate(id: string): Promise<{ template: ApiTemplate }> {
+    return apiFetch<{ template: ApiTemplate }>(`/api/v1/templates/${id}`, { auth: true });
+  },
+  createTemplate(file: unknown, visibility: LibraryVisibility): Promise<{ template: ApiTemplateMeta }> {
+    return apiFetch<{ template: ApiTemplateMeta }>("/api/v1/templates", {
+      method: "POST",
+      body: { file, visibility },
+      auth: true,
+    });
+  },
+  updateTemplate(
+    id: string,
+    baseRevision: number,
+    patch: { file?: unknown; visibility?: LibraryVisibility },
+  ): Promise<{ template: ApiTemplateMeta }> {
+    return apiFetch<{ template: ApiTemplateMeta }>(`/api/v1/templates/${id}`, {
+      method: "PUT",
+      body: { baseRevision, ...patch },
+      auth: true,
+    });
+  },
+  deleteTemplate(id: string): Promise<void> {
+    return apiFetch<void>(`/api/v1/templates/${id}`, { method: "DELETE", auth: true });
   },
   changePassword(currentPassword: string, newPassword: string): Promise<void> {
     return apiFetch<void>("/api/v1/me/password", {

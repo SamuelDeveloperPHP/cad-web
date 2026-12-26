@@ -186,13 +186,18 @@ function bakeEntities(entities: ReadonlyArray<CadEntity>, layers: ReadonlyMap<st
       continue;
     }
 
+    // A biblioteca não leva camadas: tipo e espessura de linha da camada de origem passam para o objeto.
+    const lineType = entity.lineType ?? layer?.lineType;
+    const lineThickness = entity.lineThickness ?? layer?.lineThickness;
+    const lineStyle = { ...(lineType !== undefined ? { lineType } : {}), ...(lineThickness !== undefined ? { lineThickness } : {}) };
+
     if (layer === undefined || entity.layerId === INHERIT_LAYER_ID) {
-      out.push({ ...entity, layerId: INHERIT_LAYER_ID } as CadEntity);
+      out.push({ ...entity, ...lineStyle, layerId: INHERIT_LAYER_ID } as CadEntity);
       continue;
     }
 
     const color = entity.color ?? (isThemeColor(layer.color) ? undefined : layer.color);
-    out.push({ ...entity, layerId: INHERIT_LAYER_ID, ...(color !== undefined ? { color } : {}) } as CadEntity);
+    out.push({ ...entity, ...lineStyle, layerId: INHERIT_LAYER_ID, ...(color !== undefined ? { color } : {}) } as CadEntity);
   }
 
   return out;

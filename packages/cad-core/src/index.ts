@@ -1,4 +1,5 @@
 import { addVector, boundingBoxContainsPoint, fitPointsToBezierChain, reflectAngleAcrossAxis, reflectionMatrix, rotationMatrix, scaleMatrix, transformPoint, type BoundingBox, type DimensionArrowType, type HatchFamily, type HatchIslandStyle, type HatchLoop, type Point2D, type TextHorizontalAlign, type TextVerticalAlign } from "@cad-web/cad-geometry";
+import type { LineType } from "./lineTypes";
 import { createDimensionStyleFromPreset, getDimensionStylePresetById } from "./dimensionStylePresets";
 import { mirrorBlockReference } from "./blocks";
 import { mirrorHatch, moveHatch, rotateHatch, scaleHatch, stretchHatch } from "./hatchEntity";
@@ -9,8 +10,9 @@ export type BaseEntity = Readonly<{
   id: EntityId;
   layerId: string;
   color?: string; // A entidade sobrescreve a cor da camada quando este valor existe.
+  // Sem valor próprio, a entidade herda a espessura e o tipo de linha da camada ("por camada").
   lineThickness?: number;
-  lineType?: "solid" | "dashed" | "dotted";
+  lineType?: LineType;
 }>;
 
 export type LineEntity = BaseEntity & Readonly<{
@@ -245,6 +247,9 @@ export type CadLayer = Readonly<{
   locked: boolean;
   opacity?: number;
   order: number;
+  // Tipo e espessura de linha da camada (`lineThickness`: 1 = 0,25 mm); as entidades sem valor próprio herdam.
+  lineType?: LineType;
+  lineThickness?: number;
 }>;
 
 export type CadDisplayUnit = "um" | "mm" | "cm" | "m" | "km";
@@ -265,6 +270,9 @@ export type CadDocument = Readonly<{
   attributeDisplay?: AttributeDisplayMode;
 }>;
 
+export * from "./lineTypes";
+export * from "./documentTemplate";
+export * from "./templateCatalog";
 export { diffDocuments, type DocumentDiff } from "./diff";
 export {
   mergeDocuments,
@@ -562,6 +570,59 @@ export class CreateLayerCommand implements CadCommand {
     return {
       ...document,
       layers: document.layers.filter((l) => l.id !== this.layer.id)
+    };
+  }
+}
+
+/**
+ * Muda o tipo e/ou a espessura de linha de uma camada. `null` remove o valor da camada (volta ao padrão: contínua e
+ * espessura normal); `undefined` deixa o campo como está. O undo restaura o valor anterior exato.
+ */
+export class ChangeLayerLineStyleCommand implements CadCommand {
+  readonly type = "ChangeLayerLineStyleCommand";
+  readonly description = "Changes a layer's line type and weight.";
+  private previous: Readonly<{ lineType?: LineType; lineThickness?: number }> = {};
+
+  constructor(
+    readonly layerId: string,
+    readonly change: Readonly<{ lineType?: LineType | null; lineThickness?: number | null }>
+  ) {}
+
+  get id(): string {
+    return `cmd_change_line_style_layer_${this.layerId}`;
+  }
+
+  execute(document: CadDocument): CadDocument {
+    const layer = document.layers.find((candidate) => candidate.id === this.layerId);
+
+    if (layer === undefined) {
+      return document;
+    }
+
+    this.previous = {
+      ...(layer.lineType !== undefined ? { lineType: layer.lineType } : {}),
+      ...(layer.lineThickness !== undefined ? { lineThickness: layer.lineThickness } : {})
+    };
+
+    const { lineType: _oldType, lineThickness: _oldThickness, ...rest } = layer;
+    const lineType = this.change.lineType === undefined ? layer.lineType : this.change.lineType === null ? undefined : this.change.lineType;
+    const lineThickness = this.change.lineThickness === undefined ? layer.lineThickness : this.change.lineThickness === null ? undefined : this.change.lineThickness;
+    const updated: CadLayer = { ...rest, ...(lineType !== undefined ? { lineType } : {}), ...(lineThickness !== undefined ? { lineThickness } : {}) };
+
+    return { ...document, layers: document.layers.map((candidate) => (candidate.id === this.layerId ? updated : candidate)) };
+  }
+
+  undo(document: CadDocument): CadDocument {
+    return {
+      ...document,
+      layers: document.layers.map((candidate) => {
+        if (candidate.id !== this.layerId) {
+          return candidate;
+        }
+
+        const { lineType: _type, lineThickness: _thickness, ...rest } = candidate;
+        return { ...rest, ...this.previous };
+      })
     };
   }
 }

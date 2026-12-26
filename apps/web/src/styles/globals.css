@@ -1644,3 +1644,148 @@ button {
   font-size: 11px;
   opacity: 0.75;
 }
+
+/* Templates por disciplina */
+.cad-modal.cad-template-modal {
+  width: min(980px, 96vw);
+}
+
+.cad-template-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cad-template-layout {
+  display: grid;
+  grid-template-columns: minmax(190px, 240px) 1fr;
+  gap: 12px;
+  min-height: 0;
+}
+
+.cad-template-layout.single {
+  grid-template-columns: 1fr;
+}
+
+.cad-template-list,
+.cad-template-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cad-template-list {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.cad-template-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cad-template-group-title {
+  margin-top: 4px;
+  color: var(--cad-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cad-template-item {
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cad-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cad-template-item:hover {
+  background: var(--cad-active-bg);
+}
+
+.cad-template-item.active {
+  border-color: var(--cad-active-border);
+  background: var(--cad-active-bg);
+}
+
+.cad-template-hint {
+  color: var(--cad-text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.cad-template-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.cad-template-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.cad-template-meta span {
+  color: var(--cad-text-muted);
+}
+
+.cad-template-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.cad-template-table th,
+.cad-template-table td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--cad-border-soft);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.cad-template-table th {
+  color: var(--cad-text-muted);
+  font-weight: 600;
+}
+
+.cad-template-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--cad-border);
+  border-radius: 3px;
+  vertical-align: middle;
+}
+
+.cad-template-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--cad-border-soft);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.cad-template-manage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cad-template-manage .cad-cloud-input {
+  width: auto;
+}

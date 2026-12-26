@@ -1,6 +1,7 @@
 import {
   AddBlockDefinitionsCommand,
   ClearDocumentCommand,
+  ReplaceDocumentCommand,
   CommandHistory,
   RedefineBlockCommand,
   SetAttributeDisplayCommand,
@@ -189,6 +190,8 @@ export type CadStore = Readonly<{
   // zoomToFit enquadra o desenho importado (útil para arquivos vindos de outros programas, como o DXF).
   // false quando há um bloco em edição e o desenho não foi aberto.
   importDocument(document: CadDocument, options?: Readonly<{ zoomToFit?: boolean }>): boolean;
+  // Troca o desenho inteiro por um novo (ex.: criado de um template) com um único desfazer; false com bloco em edição.
+  replaceDocument(document: CadDocument): boolean;
   blockEdit: BlockEditState | null;
   openBlockEditor(name: string): void;
   attributeDialog: AttributeDialog | null;
@@ -951,6 +954,19 @@ export function useCadStore(): CadStore {
     return true;
   }, [history, isBlockedByBlockEdit, publishDocument, screenSize]);
 
+  const replaceDocument = useCallback((nextDocument: CadDocument) => {
+    if (isBlockedByBlockEdit()) {
+      return false;
+    }
+
+    applyCommand(new ReplaceDocumentCommand(nextDocument, "Starts a new drawing."));
+    setSelectedEntityIds([]);
+    setPreview(null);
+    setSnapResult(null);
+    setViewport(viewportCenteredOnOrigin(screenSize, DEFAULT_VIEWPORT_SCALE));
+    return true;
+  }, [applyCommand, isBlockedByBlockEdit, screenSize]);
+
   // Encerra a ferramenta em andamento antes de trocar o documento de trabalho.
   const resetInteraction = useCallback(() => {
     if (activeTool !== "pan") {
@@ -1332,6 +1348,7 @@ export function useCadStore(): CadStore {
       dispatchKeyDown,
       clearDocument,
       importDocument,
+      replaceDocument,
       blockEdit,
       openBlockEditor,
       saveBlockEditor,
@@ -1362,6 +1379,7 @@ export function useCadStore(): CadStore {
       historyAvailability.canRedo,
       historyAvailability.canUndo,
       importDocument,
+      replaceDocument,
       blockEdit,
       openBlockEditor,
       saveBlockEditor,

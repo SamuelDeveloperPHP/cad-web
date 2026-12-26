@@ -34,6 +34,9 @@ export const AUDIT_ACTIONS = [
   'library.created',
   'library.updated',
   'library.deleted',
+  'template.created',
+  'template.updated',
+  'template.deleted',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

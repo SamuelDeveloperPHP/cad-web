@@ -49,6 +49,8 @@ const TENANT_PERMISSION_ROLES = {
   'audit:read': ['admin'],
   'library:read': ['admin', 'member'],
   'library:create': ['admin', 'member'],
+  'template:read': ['admin', 'member'],
+  'template:create': ['admin', 'member'],
 } as const satisfies Record<string, readonly TenantRole[]>;
 
 export type TenantPermission = keyof typeof TENANT_PERMISSION_ROLES;
@@ -140,6 +142,30 @@ export function libraryAccessFor(input: {
   visibility: string;
 }): LibraryAccess {
   if (!tenantRoleCan(input.tenantRole, 'library:read')) {
+    return 'none';
+  }
+  if (input.tenantRole === 'admin' || (input.createdBy !== null && input.createdBy === input.userId)) {
+    return 'write';
+  }
+  return input.visibility === 'tenant' ? 'read' : 'none';
+}
+
+/** Visibilidade de um template de documento da empresa (mesmas regras das bibliotecas). */
+export const TEMPLATE_VISIBILITY = LIBRARY_VISIBILITY;
+export type TemplateVisibility = LibraryVisibility;
+export type TemplateAccess = LibraryAccess;
+
+/**
+ * Acesso de um usuario a um template da empresa: convidado nao acessa nada; o admin escreve em todos e o
+ * criador no dele; template "tenant" e lido por todos os demais, "private" so pelo criador e pelos admins.
+ */
+export function templateAccessFor(input: {
+  tenantRole: string;
+  userId: string;
+  createdBy: string | null;
+  visibility: string;
+}): TemplateAccess {
+  if (!tenantRoleCan(input.tenantRole, 'template:read')) {
     return 'none';
   }
   if (input.tenantRole === 'admin' || (input.createdBy !== null && input.createdBy === input.userId)) {

@@ -82,8 +82,11 @@ describe("DXF basics", () => {
       ["layer_novo", "Novo", "#ffffff", true, false]
     ]);
     expect(document.activeLayerId).toBe("layer_0");
-    // O tipo de linha da camada vale para as entidades POR CAMADA; a cor própria vale sobre a da camada.
-    expect(document.entities[0]).toMatchObject({ layerId: "layer_tubulacao", lineType: "dashed" });
+    // O tipo de linha fica na camada e as entidades POR CAMADA herdam; a cor própria vale sobre a da camada.
+    expect(document.layers[1]).toMatchObject({ lineType: "dashed" });
+    expect("lineType" in document.layers[0]!).toBe(false);
+    expect(document.entities[0]).toMatchObject({ layerId: "layer_tubulacao" });
+    expect((document.entities[0] as any).lineType).toBeUndefined();
     expect((document.entities[0] as any).color).toBeUndefined();
     expect(document.entities[1]).toMatchObject({ color: "#ff0000" });
     expect(document.entities[2]).toMatchObject({ color: "#00aaff" });

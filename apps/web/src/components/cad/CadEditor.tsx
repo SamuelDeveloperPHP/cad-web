@@ -16,6 +16,7 @@ import { CadTopMenu } from "./CadTopMenu";
 import { CadCloudPanel } from "./CadCloudPanel";
 import { initialAccessLink } from "../../services/accessLink";
 import { CadAttributeDialogs } from "./CadBlockPanel";
+import { CadTemplateDialog, type TemplateDialogMode } from "./CadTemplateDialog";
 
 type DisplayUnitInput = ConstructorParameters<typeof ChangeDisplayUnitCommand>[0];
 
@@ -38,6 +39,8 @@ export function CadEditor() {
   const [dxfReport, setDxfReport] = useState<Readonly<{ title: string; lines: ReadonlyArray<string>; error: boolean }> | null>(null);
   const [dxfExportChoices, setDxfExportChoices] = useState<DxfExportChoices | null>(null);
   const [dxfExporting, setDxfExporting] = useState(false);
+  // Janela de templates por disciplina (novo desenho, aplicar ao desenho e salvar como template).
+  const [templateDialog, setTemplateDialog] = useState<TemplateDialogMode | null>(null);
   const cad = useCadStore();
   // Controla a abertura do painel de desenhos na nuvem (backend).
   // Abre o painel Nuvem direto quando a página veio de um link de convite ou de redefinição de senha.
@@ -158,7 +161,12 @@ export function CadEditor() {
         canRedo={cad.canRedo}
         onNew={() => {
           if (!cad.isBlockedByBlockEdit()) {
-            cad.clearDocument();
+            setTemplateDialog("new");
+          }
+        }}
+        onTemplates={() => {
+          if (!cad.isBlockedByBlockEdit()) {
+            setTemplateDialog("apply");
           }
         }}
         onOpen={handleImportClick}
@@ -380,6 +388,18 @@ export function CadEditor() {
       )}
 
       <CadAttributeDialogs cad={cad} />
+
+      {templateDialog !== null && (
+        <CadTemplateDialog
+          cad={cad}
+          initialMode={templateDialog}
+          onClose={() => setTemplateDialog(null)}
+          onOpenCloud={() => {
+            setTemplateDialog(null);
+            setCloudOpen(true);
+          }}
+        />
+      )}
 
       <CadCloudPanel cad={cad} accessLink={initialAccessLink} open={cloudOpen && cad.blockEdit === null} onClose={() => setCloudOpen(false)} />
     </section>

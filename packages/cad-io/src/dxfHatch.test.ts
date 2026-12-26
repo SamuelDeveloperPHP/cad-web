@@ -192,13 +192,14 @@ describe("espessura de linha (370) na importação", () => {
     ].join("")
   ).document;
 
-  it("usa a espessura própria, herda a da camada e ignora padrão/da camada", () => {
+  it("guarda a espessura na camada, usa a própria quando difere e trata o padrão como 0,25 mm", () => {
     const document = withLayer(70, [
       [0, "LINE"], [8, "PESADA"], [10, 0], [20, 0], [11, 1], [21, 0],
       [0, "LINE"], [8, "PESADA"], [370, 35], [10, 0], [20, 0], [11, 2], [21, 0],
       [0, "LINE"], [8, "PESADA"], [370, -3], [10, 0], [20, 0], [11, 3], [21, 0]
     ]);
 
-    expect(document.entities.map((entity) => entity.lineThickness)).toEqual([2.8, 1.4, undefined]);
+    expect(document.layers.find((layer) => layer.name === "PESADA")?.lineThickness).toBe(2.8);
+    expect(document.entities.map((entity) => entity.lineThickness)).toEqual([undefined, 1.4, 1]);
   });
 });

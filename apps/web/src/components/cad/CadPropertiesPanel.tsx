@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
+import { LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
 import { HATCH_PATTERNS, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
 import { workingLengthFormat } from "../../services/workingUnits";
 
@@ -145,6 +145,11 @@ function PropertyInput({ value, readOnly, onChange, type = "text" }: { value: st
 
 import type { CadStore } from "../../state/useCadStore";
 
+// Rótulo do tipo de linha herdado da camada, mostrado na opção "Por camada".
+function layerLineTypeLabel(type: Parameters<typeof lineTypeInfo>[0]): string {
+  return lineTypeInfo(type).label;
+}
+
 export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
   const selectedIds = cad.selectedEntityIds;
   // O conjunto evita o custo O(N·M) de includes() em seleções grandes.
@@ -222,20 +227,19 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
 
         <PropertyRow label="Line Type">
           <select 
-            value={entities.every(e => (e as any).lineType === (first as any).lineType) ? ((first as any).lineType || "solid") : ""}
+            value={entities.every(e => (e as any).lineType === (first as any).lineType) ? ((first as any).lineType ?? "bylayer") : ""}
             onChange={e => {
               const ids = entities.filter(ent => {
                 const layer = cad.document.layers.find(l => l.id === ent.layerId);
                 return !layer?.locked;
               }).map(ent => ent.id);
-              if (ids.length > 0) handleUpdateMultiple(ids, { lineType: e.target.value } as any);
+              if (ids.length > 0) handleUpdateMultiple(ids, { lineType: e.target.value === "bylayer" ? undefined : e.target.value } as any);
             }}
             style={{ width: '100%', background: 'var(--cad-bg-dark)', color: 'var(--cad-text)', border: '1px solid var(--cad-border)', fontSize: '11px', padding: '2px' }}
           >
             <option value="" disabled>*Várias*</option>
-            <option value="solid">Solid</option>
-            <option value="dashed">Dashed</option>
-            <option value="dotted">Dotted</option>
+            <option value="bylayer">Por camada</option>
+            {LINE_TYPES.map(info => <option key={info.id} value={info.id}>{info.label}</option>)}
           </select>
         </PropertyRow>
 
@@ -309,23 +313,22 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
 
       {!isText && <PropertyRow label="Line Type">
         <select 
-          value={(entity as any).lineType || "solid"}
+          value={(entity as any).lineType ?? ""}
           disabled={isLocked}
-          onChange={e => handleUpdateSingle(entity.id, { lineType: e.target.value } as any)}
+          onChange={e => handleUpdateSingle(entity.id, { lineType: e.target.value === "" ? undefined : e.target.value } as any)}
           style={{ width: '100%', background: isLocked ? 'transparent' : 'var(--cad-bg-dark)', color: 'var(--cad-text)', border: isLocked ? 'none' : '1px solid var(--cad-border)', fontSize: '11px', padding: '2px' }}
         >
-          <option value="solid">Solid</option>
-          <option value="dashed">Dashed</option>
-          <option value="dotted">Dotted</option>
+          <option value="">Por camada ({layerLineTypeLabel(cad.document.layers.find(l => l.id === entity.layerId)?.lineType)})</option>
+          {LINE_TYPES.map(info => <option key={info.id} value={info.id}>{info.label}</option>)}
         </select>
       </PropertyRow>}
 
       {!isText && <PropertyRow label="Thickness">
         <PropertyInput 
           type="number" 
-          value={(entity as any).lineThickness ?? 1} 
+          value={(entity as any).lineThickness ?? cad.document.layers.find(l => l.id === entity.layerId)?.lineThickness ?? 1} 
           readOnly={isLocked} 
-          onChange={val => handleUpdateSingle(entity.id, { lineThickness: parseNumber(val, 1) } as any)} 
+          onChange={val => handleUpdateSingle(entity.id, { lineThickness: val === "" ? undefined : parseNumber(val, 1) } as any)} 
         />
       </PropertyRow>}
 

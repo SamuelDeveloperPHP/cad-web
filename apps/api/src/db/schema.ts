@@ -265,6 +265,38 @@ export const blockLibraries = pgTable(
 );
 
 /**
+ * Templates de documento da empresa (camadas, tipos e espessuras de linha, estilos de cota e unidades por
+ * disciplina). O arquivo `cad-web.document-template` e guardado como JSON opaco (o cliente valida o
+ * conteudo); nome, disciplina, descricao e contagens sao copiados dele para a listagem.
+ */
+export const documentTemplates = pgTable(
+  'document_templates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    discipline: text('discipline').notNull(),
+    description: text('description'),
+    // tenant: todos os usuarios da empresa (exceto convidados); private: so o criador e os admins.
+    visibility: text('visibility').notNull().default('tenant'),
+    // Sobe a cada gravacao; o cliente envia o que leu para detectar edicao concorrente.
+    revision: integer('revision').notNull().default(1),
+    layerCount: integer('layer_count').notNull().default(0),
+    dimensionStyleCount: integer('dimension_style_count').notNull().default(0),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [index('document_templates_tenant_idx').on(table.tenantId)],
+);
+
+/**
  * Trilha de auditoria da empresa (somente insercao: um gatilho no banco recusa UPDATE
  * e DELETE). Os dados de quem agiu e do alvo sao copias (e-mail, nome), sem chaves
  * estrangeiras, para o registro sobreviver a remocao do usuario, projeto ou desenho.
@@ -344,4 +376,5 @@ export type MergeRequest = typeof mergeRequests.$inferSelect;
 export type UserToken = typeof userTokens.$inferSelect;
 export type AuditEventRow = typeof auditEvents.$inferSelect;
 export type BlockLibraryRow = typeof blockLibraries.$inferSelect;
+export type DocumentTemplateRow = typeof documentTemplates.$inferSelect;
 export type MergeRequestReview = typeof mergeRequestReviews.$inferSelect;

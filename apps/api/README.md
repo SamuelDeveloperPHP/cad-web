@@ -39,6 +39,7 @@ apps/api/
       users/             gestao de usuarios da empresa (admin)
       rbac/              papeis, permissoes e autorizacao por projeto
       libraries/         bibliotecas de blocos compartilhadas da empresa
+      templates/         templates de documento (camadas, linhas, cotas) da empresa
       audit/             trilha de auditoria (registro, consulta e CSV)
     repositories/        consultas de tenants/users e projecoes publicas
     routes/health.ts     GET /health (liveness) e GET /health/ready (readiness)
@@ -93,6 +94,8 @@ npm run migrate -w @cad-web/api      # aplica as migrations no DATABASE_URL
 | DELETE | `/api/v1/users/:id`     | admin     | Remove usuario (nunca o ultimo admin)       |
 | GET/POST | `/api/v1/libraries`   | member+   | Lista (sem conteudo) / publica biblioteca de blocos |
 | GET/PUT/DELETE | `/api/v1/libraries/:id` | criador/admin escreve | Le, atualiza (`baseRevision`, 409 se velha) e apaga |
+| GET/POST | `/api/v1/templates`   | member+   | Lista (sem conteudo) / publica template de documento |
+| GET/PUT/DELETE | `/api/v1/templates/:id` | criador/admin escreve | Le, atualiza (`baseRevision`, 409 se velha) e apaga |
 | GET    | `/api/v1/audit`, `/audit/export.csv` | admin | Auditoria da empresa (filtros, cursor, CSV) |
 | GET    | `/api/v1/projects/:id/audit`, `…/export.csv` | dono do projeto | Auditoria do projeto |
 | PATCH  | `/api/v1/me/password`   | sim       | Troca a propria senha                       |

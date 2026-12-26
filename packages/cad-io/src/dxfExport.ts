@@ -1,4 +1,6 @@
 import {
+  LINE_TYPES,
+  lineTypeInfo,
   attributeDefinitions,
   attributeInDrawing,
   dimensionPrimitives,
@@ -233,6 +235,28 @@ function writeTables(
 ): void {
   writer.tag(0, "SECTION");
   writer.tag(2, "TABLES");
+
+  // Tipos de linha: todos ficam declarados (camadas e entidades podem usar qualquer um).
+  writer.tag(0, "TABLE");
+  writer.tag(2, "LTYPE");
+  writer.tag(70, LINE_TYPES.length);
+
+  for (const info of LINE_TYPES) {
+    writer.tag(0, "LTYPE");
+    writer.tag(2, info.dxfName.toUpperCase());
+    writer.tag(70, 0);
+    writer.tag(3, info.dxfDescription);
+    writer.tag(72, 65);
+    writer.tag(73, info.dxfPattern.length);
+    writer.tag(40, info.dxfPattern.reduce((total, part) => total + Math.abs(part), 0));
+
+    for (const part of info.dxfPattern) {
+      writer.tag(49, part);
+    }
+  }
+
+  writer.tag(0, "ENDTAB");
+
   writer.tag(0, "TABLE");
   writer.tag(2, "LAYER");
 
@@ -248,7 +272,7 @@ function writeTables(
     writer.tag(70, layer?.locked === true ? 4 : 0);
     // Cor negativa = camada desligada.
     writer.tag(62, layer?.visible === false ? -color : color);
-    writer.tag(6, "CONTINUOUS");
+    writer.tag(6, lineTypeInfo(layer?.lineType).dxfName.toUpperCase());
   }
 
   writer.tag(0, "ENDTAB");
@@ -287,6 +311,9 @@ function layerName(entity: CadEntity, layerNameById: Map<string, string>): strin
 function startEntity(writer: DxfWriter, type: string, entity: CadEntity, layerNameById: Map<string, string>): void {
   writer.tag(0, type);
   writer.tag(8, layerName(entity, layerNameById));
+  if (entity.lineType !== undefined) {
+    writer.tag(6, lineTypeInfo(entity.lineType).dxfName.toUpperCase());
+  }
   if (entity.color !== undefined) {
     writer.tag(62, nearestAci(entity.color));
   }

@@ -1,4 +1,4 @@
-import type { BlockDefinition, CadDocument, CadEntity, DimensionStyle } from "@cad-web/cad-core";
+import { isLineType, type BlockDefinition, type CadDocument, type CadEntity, type DimensionStyle } from "@cad-web/cad-core";
 
 export const CAD_IO_APPLICATION = "CAD-WEB";
 export const CAD_IO_SCHEMA_VERSION = "1.0.0";
@@ -157,8 +157,30 @@ export function validateCadDocument(document: CadDocument): void {
     validateCadEntity(document.entities[index], `$.entities[${index}]`);
   }
 
+  validateLayerLineStyles(document.layers);
   validateBlockDefinitions(document.blocks);
   assertOneOf(document.attributeDisplay, ["normal", "on", "off"], "$.attributeDisplay");
+}
+
+// Tipo e espessura de linha da camada são opcionais (documentos antigos não os têm), mas, se existem, precisam valer.
+function validateLayerLineStyles(layers: unknown): void {
+  if (!Array.isArray(layers)) {
+    return;
+  }
+
+  layers.forEach((layer: unknown, index: number) => {
+    if (!isRecord(layer)) {
+      return;
+    }
+
+    if (layer.lineType !== undefined && !isLineType(layer.lineType)) {
+      throw new CadIoValidationError("Layer line type is not supported", `$.layers[${index}].lineType`);
+    }
+
+    if (layer.lineThickness !== undefined && (typeof layer.lineThickness !== "number" || !Number.isFinite(layer.lineThickness) || layer.lineThickness <= 0)) {
+      throw new CadIoValidationError("Layer line thickness must be a positive number", `$.layers[${index}].lineThickness`);
+    }
+  });
 }
 
 function validateBlockDefinitions(blocks: unknown): void {

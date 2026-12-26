@@ -34,6 +34,9 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "library.created": "Biblioteca publicada",
   "library.updated": "Biblioteca atualizada",
   "library.deleted": "Biblioteca excluída",
+  "template.created": "Template publicado",
+  "template.updated": "Template atualizado",
+  "template.deleted": "Template excluído",
 };
 
 export const AUDIT_SUBJECTS: ReadonlyArray<Readonly<{ id: string; label: string }>> = [
@@ -47,6 +50,7 @@ export const AUDIT_SUBJECTS: ReadonlyArray<Readonly<{ id: string; label: string 
   { id: "commit", label: "Commits" },
   { id: "mr", label: "Merge requests" },
   { id: "library", label: "Bibliotecas" },
+  { id: "template", label: "Templates" },
 ];
 
 export function auditActionLabel(action: string): string {
@@ -104,6 +108,14 @@ export function auditDetailText(event: ApiAuditEvent): string {
     case "library.created":
     case "library.updated":
       parts.push(`${d.blocks ?? 0} bloco(s)`);
+      if (d.visibility && typeof d.visibility === "object") {
+        const v = d.visibility as { from: unknown; to: unknown };
+        parts.push(`visibilidade: ${show("visibility", v.from)} → ${show("visibility", v.to)}`);
+      }
+      break;
+    case "template.created":
+    case "template.updated":
+      parts.push(`${d.layers ?? 0} camada(s)`);
       if (d.visibility && typeof d.visibility === "object") {
         const v = d.visibility as { from: unknown; to: unknown };
         parts.push(`visibilidade: ${show("visibility", v.from)} → ${show("visibility", v.to)}`);

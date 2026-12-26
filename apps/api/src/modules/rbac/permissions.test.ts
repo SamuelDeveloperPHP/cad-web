@@ -5,6 +5,7 @@ import {
   projectRoleCan,
   resolveProjectRole,
   libraryAccessFor,
+  templateAccessFor,
   tenantRoleCan,
 } from './permissions.js';
 
@@ -87,5 +88,18 @@ describe('acesso a bibliotecas de blocos', () => {
   it('sem criador (usuario removido) so o admin escreve', () => {
     expect(libraryAccessFor({ tenantRole: 'member', userId: 'x', ...lib('tenant', null) })).toBe('read');
     expect(libraryAccessFor({ tenantRole: 'admin', userId: 'x', ...lib('tenant', null) })).toBe('write');
+  });
+});
+
+describe('acesso a templates de documento', () => {
+  const tpl = (visibility: string, createdBy: string | null = 'dono') => ({ visibility, createdBy });
+
+  it('segue as regras das bibliotecas: convidado nao acessa, admin escreve, criador escreve, os outros leem so os da empresa', () => {
+    expect(templateAccessFor({ tenantRole: 'guest', userId: 'dono', ...tpl('tenant') })).toBe('none');
+    expect(templateAccessFor({ tenantRole: 'admin', userId: 'x', ...tpl('private') })).toBe('write');
+    expect(templateAccessFor({ tenantRole: 'member', userId: 'dono', ...tpl('private') })).toBe('write');
+    expect(templateAccessFor({ tenantRole: 'member', userId: 'outro', ...tpl('tenant') })).toBe('read');
+    expect(templateAccessFor({ tenantRole: 'member', userId: 'outro', ...tpl('private') })).toBe('none');
+    expect(templateAccessFor({ tenantRole: 'member', userId: 'x', ...tpl('tenant', null) })).toBe('read');
   });
 });

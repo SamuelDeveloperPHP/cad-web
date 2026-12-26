@@ -1,4 +1,4 @@
-import { expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type LineEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
+import { lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type LineEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
 import type { CadJsonExportOptions } from "./json";
 import { CAD_IO_APPLICATION, CAD_IO_SCHEMA_VERSION, validateCadDocument } from "./json";
 
@@ -71,10 +71,17 @@ export function* createSvgExportChunks(
     const layerEntities = entitiesByLayer.get(layer.id) || [];
     if (layerEntities.length === 0) continue;
 
-    yield `    <g data-layer-id="${escapeSvgAttribute(layer.id)}" data-layer-name="${escapeSvgAttribute(layer.name)}">\n`;
+    // Tipo e espessura da camada ficam no grupo; as entidades herdam, como "por camada".
+    const layerPattern = lineTypePattern(layer.lineType);
+    const layerStyle = [
+      layer.lineThickness !== undefined ? ` stroke-width="${formatNumber(layer.lineThickness, precision)}"` : "",
+      layerPattern.length > 0 ? ` stroke-dasharray="${layerPattern.join(" ")}"` : ""
+    ].join("");
+
+    yield `    <g data-layer-id="${escapeSvgAttribute(layer.id)}" data-layer-name="${escapeSvgAttribute(layer.name)}"${layerStyle}>\n`;
     for (const entity of layerEntities) {
-    yield `    ${decorateEntityElement(serializeEntityToSvg(entity, precision, document), entity, embed, entityOrder.get(entity) ?? 0)}\n`;
-  }
+      yield `    ${decorateEntityElement(serializeEntityToSvg(entity, precision, document), entity, embed, entityOrder.get(entity) ?? 0, layerPattern.length > 0)}\n`;
+    }
 
     yield `    </g>\n`;
   }
@@ -87,7 +94,7 @@ export function* createSvgExportChunks(
  * Acrescenta ao elemento raiz da entidade os atributos de aparência (cor, espessura, tracejado) e, quando
  * pedido, o JSON da entidade em data-cad-entity (fonte exata para a reimportação).
  */
-function decorateEntityElement(markup: string, entity: CadEntity, embed: boolean, order: number): string {
+function decorateEntityElement(markup: string, entity: CadEntity, embed: boolean, order: number, layerDashed = false): string {
   if (markup === "") {
     return markup;
   }
@@ -97,8 +104,13 @@ function decorateEntityElement(markup: string, entity: CadEntity, embed: boolean
   if (entity.type !== "text" && entity.type !== "dimension") {
     if (entity.color !== undefined) attributes.push(`stroke="${escapeSvgAttribute(entity.color)}"`);
     if (entity.lineThickness !== undefined) attributes.push(`stroke-width="${entity.lineThickness}"`);
-    if (entity.lineType === "dashed") attributes.push(`stroke-dasharray="8 6"`);
-    if (entity.lineType === "dotted") attributes.push(`stroke-dasharray="2 4"`);
+    if (entity.lineType !== undefined) {
+      const pattern = lineTypePattern(entity.lineType);
+
+      // Contínua própria numa camada tracejada precisa desligar o tracejado herdado do grupo.
+      if (pattern.length > 0) attributes.push(`stroke-dasharray="${pattern.join(" ")}"`);
+      else if (layerDashed) attributes.push(`stroke-dasharray="none"`);
+    }
   }
 
   if (embed) {

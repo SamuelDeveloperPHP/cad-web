@@ -1,5 +1,6 @@
 import {
   attributeDefinitions,
+  type LineType,
   attributeInDrawing,
   blockReferenceMatrix,
   createEmptyDocument,
@@ -260,8 +261,8 @@ const EPSILON = 1e-9;
 const TWO_PI = Math.PI * 2;
 const MAX_ARRAY_INSERTS = 10_000;
 
-// Tipos de linha do AutoCAD → os tipos do CAD-WEB (sólido, tracejado, pontilhado).
-function mapLineType(name: string | undefined): CadEntity["lineType"] | null {
+// Tipos de linha do AutoCAD → os tipos do CAD-WEB (contínua, tracejada, pontilhada, traço-ponto, centro, oculta).
+function mapLineType(name: string | undefined): LineType | null {
   if (name === undefined) {
     return null;
   }
@@ -276,11 +277,23 @@ function mapLineType(name: string | undefined): CadEntity["lineType"] | null {
     return "solid";
   }
 
+  if (/DASHDOT|PHANTOM|DIVIDE|BORDER/.test(upper)) {
+    return "dashdot";
+  }
+
+  if (/CENTER/.test(upper)) {
+    return "center";
+  }
+
+  if (/HIDDEN/.test(upper)) {
+    return "hidden";
+  }
+
   if (/DOT$|^DOT|DOTTED/.test(upper) && !/DASH/.test(upper)) {
     return "dotted";
   }
 
-  return /DASH|HIDDEN|CENTER|PHANTOM|DIVIDE|BORDER|ACAD_ISO/.test(upper) ? "dashed" : "solid";
+  return /DASH|ACAD_ISO/.test(upper) ? "dashed" : "solid";
 }
 
 type ImportedAttribute = Readonly<{ tag: string; flags: number; text: TextEntity }>;
@@ -291,7 +304,7 @@ type PendingAttributes = Readonly<{ anchor: BlockReferenceEntity; attributes: Re
 class DxfConverter {
   readonly layers: CadLayer[] = [];
   private readonly layerIds = new Map<string, string>();
-  private readonly layerLineTypes = new Map<string, CadEntity["lineType"]>();
+  private readonly layerLineTypes = new Map<string, LineType>();
   // Estilos de cota (tabela DIMSTYLE) e o id de cada nome em maiúsculas.
   readonly dimensionStyles: DimensionStyle[] = [];
   private readonly dimStyleByName = new Map<string, string>();
@@ -411,8 +424,18 @@ class DxfConverter {
         this.layerThickness.set(id, thickness);
       }
 
-      // Desligada (cor negativa) e congelada (bit 1) ficam invisíveis; bit 4 = bloqueada.
-      this.layers.push({ id, name, color, visible: colorIndex >= 0 && (flags & 1) === 0, locked: (flags & 4) !== 0, order: this.layers.length });
+      // Desligada (cor negativa) e congelada (bit 1) ficam invisíveis; bit 4 = bloqueada. Tipo e espessura de linha
+      // ficam na camada: as entidades sem valor próprio herdam ("por camada").
+      this.layers.push({
+        id,
+        name,
+        color,
+        visible: colorIndex >= 0 && (flags & 1) === 0,
+        locked: (flags & 4) !== 0,
+        order: this.layers.length,
+        ...(lineType !== null && lineType !== "solid" ? { lineType } : {}),
+        ...(thickness !== null ? { lineThickness: thickness } : {})
+      });
     }
   }
 
@@ -479,23 +502,26 @@ class DxfConverter {
     return `dxf_${prefix}_${handle !== undefined && handle !== "" ? handle : this.counter}_${this.counter}`;
   }
 
-  private base(record: DxfRecord, prefix: string): Readonly<{ id: string; layerId: string; color?: string; lineThickness?: number; lineType?: "solid" | "dashed" | "dotted" }> {
+  private base(record: DxfRecord, prefix: string): Readonly<{ id: string; layerId: string; color?: string; lineThickness?: number; lineType?: LineType }> {
     const layerId = this.layerOf(record);
     const trueColor = record.str(420) !== undefined ? trueColorToHex(record.num(420, -1)) : null;
     const index = record.num(62, 256);
     const color = trueColor ?? (index > 0 && index < 256 ? aciToHex(index) : null);
+    // Só o valor próprio vai para a entidade (e apenas se diferir do da camada); o resto é herdado da camada.
     const ownLineType = mapLineType(record.str(6));
-    const lineType = ownLineType ?? this.layerLineTypes.get(layerId) ?? null;
-    // 370: -1 = da camada, -2 = do bloco, -3 = padrão; só o valor próprio (≥ 0) vale. Sem ele, vale o da camada.
+    const lineType = ownLineType !== null && ownLineType !== (this.layerLineTypes.get(layerId) ?? "solid") ? ownLineType : null;
+    // 370: -1 = da camada, -2 = do bloco, -3 = padrão (0,25 mm); só o valor próprio vale, e só se diferir do da camada.
     const ownWeight = record.num(370, -1);
-    const thickness = ownWeight >= 0 ? lineweightToThickness(ownWeight) : ownWeight === -3 ? null : this.layerThickness.get(layerId) ?? null;
+    const layerThickness = this.layerThickness.get(layerId) ?? 1;
+    const ownThickness = ownWeight >= 0 ? lineweightToThickness(ownWeight) ?? 1 : ownWeight === -3 ? 1 : null;
+    const thickness = ownThickness !== null && ownThickness !== layerThickness ? ownThickness : null;
 
     return {
       id: this.nextId(prefix, record),
       layerId,
       ...(thickness !== null ? { lineThickness: thickness } : {}),
       ...(color !== null ? { color } : {}),
-      ...(lineType !== null && lineType !== "solid" ? { lineType } : {})
+      ...(lineType !== null ? { lineType } : {})
     };
   }
 

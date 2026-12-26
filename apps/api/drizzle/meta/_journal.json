@@ -57,6 +57,13 @@
       "when": 1798313548689,
       "tag": "0007_invites_and_resets",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798315715072,
+      "tag": "0008_document_templates",
+      "breakpoints": true
     }
   ]
 }

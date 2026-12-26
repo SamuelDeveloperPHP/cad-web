@@ -164,8 +164,9 @@ export function CadBlockPanel({ cad }: { cad: CadStore }) {
 }
 
 // Janela modal nativa: prende o foco, deixa o fundo inerte e o Esc cancela.
-export function Modal({ title, onCancel, onSubmit, children, actions }: {
+export function Modal({ title, onCancel, onSubmit, children, actions, className }: {
   title: string;
+  className?: string;
   onCancel(): void;
   onSubmit(): void;
   children: ReactNode;
@@ -184,7 +185,7 @@ export function Modal({ title, onCancel, onSubmit, children, actions }: {
   return (
     <dialog
       ref={ref}
-      className="cad-modal"
+      className={className === undefined ? "cad-modal" : `cad-modal ${className}`}
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
