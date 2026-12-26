@@ -7,7 +7,7 @@ import {
 } from "@cad-web/cad-core";
 import { evaluateBezierChain, nearestOnBezierChain } from "@cad-web/cad-geometry";
 import { describe, expect, it } from "vitest";
-import { createDxfExport, parseDxfDocument, parseDxfDocumentWithReport, serializeCadDocumentToDxf } from "./index";
+import { createDxfExport, parseDxfDocument, parseDxfDocumentWithReport, serializeCadDocumentToDxfModern } from "./index";
 
 const near = (value: number, expected: number, digits = 6) => expect(value).toBeCloseTo(expected, digits);
 
@@ -29,9 +29,9 @@ function pairsOf(text: string): ReadonlyArray<Pair> {
   return result;
 }
 
-function roundTrip(entities: ReadonlyArray<CadEntity>, extra: Partial<CadDocument> = {}, options: Parameters<typeof serializeCadDocumentToDxf>[1] = {}) {
+function roundTrip(entities: ReadonlyArray<CadEntity>, extra: Partial<CadDocument> = {}, options: Parameters<typeof serializeCadDocumentToDxfModern>[1] = {}) {
   const document = documentWith(entities, extra);
-  const text = serializeCadDocumentToDxf(document, options);
+  const text = serializeCadDocumentToDxfModern(document, options);
   return { text, ...parseDxfDocumentWithReport(text) };
 }
 
@@ -40,7 +40,7 @@ const line = (id: string, x1: number, y1: number, x2: number, y2: number, extra:
 
 describe("estrutura do arquivo DXF exportado", () => {
   it("grava as seções na ordem, termina em EOF e usa CRLF", () => {
-    const text = serializeCadDocumentToDxf(documentWith([line("a", 0, 0, 10, 0)]));
+    const text = serializeCadDocumentToDxfModern(documentWith([line("a", 0, 0, 10, 0)]));
     const pairs = pairsOf(text);
     const names = pairs.filter(([code], index) => code === 2 && pairs[index - 1]?.[1] === "SECTION").map(([, value]) => value);
 
@@ -55,13 +55,13 @@ describe("estrutura do arquivo DXF exportado", () => {
   it("declara a versão pedida (R2018 por padrão, R2000 opcional)", () => {
     const document = documentWith([line("a", 0, 0, 1, 1)]);
 
-    expect(serializeCadDocumentToDxf(document)).toContain("$ACADVER\r\n  1\r\nAC1032".replace("  1", "1"));
-    expect(serializeCadDocumentToDxf(document, { version: "R2000" })).toContain("AC1015");
+    expect(serializeCadDocumentToDxfModern(document)).toContain("$ACADVER\r\n  1\r\nAC1032".replace("  1", "1"));
+    expect(serializeCadDocumentToDxfModern(document, { version: "R2000" })).toContain("AC1015");
   });
 
   it("não repete handles e deixa o $HANDSEED acima do maior handle", () => {
     const entities: CadEntity[] = Array.from({ length: 50 }, (_unused, index) => line(`l${index}`, index, 0, index, 10));
-    const pairs = pairsOf(serializeCadDocumentToDxf(documentWith(entities)));
+    const pairs = pairsOf(serializeCadDocumentToDxfModern(documentWith(entities)));
     const handles = pairs.filter(([code]) => code === 5 || code === 105).map(([, value]) => value.trim());
     const seedIndex = pairs.findIndex(([code, value]) => code === 9 && value === "$HANDSEED");
     const seed = parseInt(pairs[seedIndex + 1]![1], 16);
@@ -73,7 +73,7 @@ describe("estrutura do arquivo DXF exportado", () => {
   });
 
   it("cada entidade do espaço modelo aponta (330) o registro *Model_Space", () => {
-    const pairs = pairsOf(serializeCadDocumentToDxf(documentWith([line("a", 0, 0, 1, 1), line("b", 1, 1, 2, 2)])));
+    const pairs = pairsOf(serializeCadDocumentToDxfModern(documentWith([line("a", 0, 0, 1, 1), line("b", 1, 1, 2, 2)])));
     const recordIndex = pairs.findIndex(([code, value], index) => code === 0 && value === "BLOCK_RECORD" && pairs[index + 5]?.[1] === "*Model_Space");
     const modelHandle = pairs[recordIndex + 1]![1];
     const start = pairs.findIndex(([code, value]) => code === 2 && value === "ENTITIES");
@@ -99,7 +99,7 @@ describe("estrutura do arquivo DXF exportado", () => {
   });
 
   it("aceita escolher a unidade de saída", () => {
-    const text = serializeCadDocumentToDxf(documentWith([line("a", 0, 0, 1000, 0)]), { unit: "cm" });
+    const text = serializeCadDocumentToDxfModern(documentWith([line("a", 0, 0, 1000, 0)]), { unit: "cm" });
     const imported = parseDxfDocument(text).entities[0] as Extract<CadEntity, { type: "line" }>;
 
     near(imported.end.x, 1000);
@@ -319,7 +319,7 @@ describe("camadas", () => {
       ],
       { layers: [...base.layers, { id: "pav", name: "Pavimento São", color: "#ffffff", visible: true, locked: false, order: 1 }] }
     );
-    const text = serializeCadDocumentToDxf(document, { version: "R2000" });
+    const text = serializeCadDocumentToDxfModern(document, { version: "R2000" });
 
     // eslint-disable-next-line no-control-regex
     expect(/^[\x00-\x7f]*$/.test(text)).toBe(true);
@@ -332,7 +332,7 @@ describe("camadas", () => {
   it("R2018: mantém UTF-8 nos nomes de camada", () => {
     const base = createEmptyDocument("x");
     const document = documentWith([], { layers: [...base.layers, { id: "pav", name: "Pavimento São", color: "#ffffff", visible: true, locked: false, order: 1 }] });
-    const text = serializeCadDocumentToDxf(document);
+    const text = serializeCadDocumentToDxfModern(document);
 
     expect(text).toContain("Pavimento São");
     expect(parseDxfDocument(new TextEncoder().encode(text)).layers.map((layer) => layer.name)).toContain("Pavimento São");
@@ -352,7 +352,7 @@ describe("blocos", () => {
   it("exporta definições e referências com posição, rotação e escalas (inclusive espelhada)", () => {
     const reference: BlockReferenceEntity = { id: "r", layerId: "layer_0", type: "block", blockName: "Pilar", position: { x: 100, y: 50 }, rotation: 0.5, scaleX: 2, scaleY: -1.5 };
     const document = documentWith([reference], { blocks: [pillar] });
-    const text = serializeCadDocumentToDxf(document);
+    const text = serializeCadDocumentToDxfModern(document);
     const imported = parseDxfDocument(text);
     const original = expandBlockReference(document.blocks, reference);
     const result = expandBlockReference(imported.blocks, imported.entities[0] as BlockReferenceEntity);
@@ -369,7 +369,7 @@ describe("blocos", () => {
   it("blocos aninhados e nomes inválidos", () => {
     const outer = { name: "Conjunto/1", basePoint: { x: 0, y: 0 }, entities: [{ id: "i", layerId: "layer_0", type: "block", blockName: "Pilar", position: { x: 0, y: 0 } }] as CadEntity[] };
     const document = documentWith([{ id: "r", layerId: "layer_0", type: "block", blockName: "Conjunto/1", position: { x: 1, y: 1 } }], { blocks: [pillar, outer] });
-    const imported = parseDxfDocument(serializeCadDocumentToDxf(document));
+    const imported = parseDxfDocument(serializeCadDocumentToDxfModern(document));
 
     expect(imported.blocks!.map((block) => block.name).sort()).toEqual(["Conjunto_1", "Pilar"]);
     expect((imported.entities[0] as BlockReferenceEntity).blockName).toBe("Conjunto_1");
@@ -401,7 +401,7 @@ describe("cotas", () => {
   ] as CadEntity[];
 
   it("modo nativo: DIMENSION com bloco anônimo *D e DIMSTYLE", () => {
-    const text = serializeCadDocumentToDxf(documentWith(dimensions()));
+    const text = serializeCadDocumentToDxfModern(documentWith(dimensions()));
     const pairs = pairsOf(text);
     const types = pairs.filter(([code, value], index) => code === 0 && value === "DIMENSION" && pairs[index + 1]![0] === 5).length;
     const blocks = pairs.filter(([code, value]) => code === 2 && /^\*D\d+$/.test(value));
@@ -444,7 +444,7 @@ describe("cotas", () => {
     const style = { ...base.dimensionStyles[0]!, arrowType: "arrow" as const };
     const dimension = { ...dimensions()[0]!, textOverride: "VÃO 1" } as CadEntity;
     const document = documentWith([dimension], { dimensionStyles: [style] });
-    const text = serializeCadDocumentToDxf(document);
+    const text = serializeCadDocumentToDxfModern(document);
 
     expect(pairsOf(text).some(([code, value]) => code === 0 && value === "SOLID")).toBe(true);
     const imported = parseDxfDocument(text);

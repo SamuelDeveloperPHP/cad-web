@@ -32,9 +32,9 @@ Estrutura completa do R2000+: `HEADER` ($ACADVER, $INSUNITS, $EXTMIN/$EXTMAX, $H
 
 ## Arquivos
 
-- `packages/cad-io/src/dxfExport.ts` — `createDxfExport(document, options)` devolve `{ chunks, report() }`; `serializeCadDocumentToDxf` e `createDxfExportChunks` para uso direto. Uma passada de preparação define nomes, handles reservados, extensão e o limite do `$HANDSEED`; a gravação sai em pedaços de ~64 KB.
+- `packages/cad-io/src/dxfExportModern.ts` — `createDxfExport(document, options)` devolve `{ chunks, report() }`; `serializeCadDocumentToDxf` e `createDxfExportChunks` para uso direto. Uma passada de preparação define nomes, handles reservados, extensão e o limite do `$HANDSEED`; a gravação sai em pedaços de ~64 KB.
 - `packages/cad-io/src/dxfDimension.ts` — geometria da cota em primitivas neutras (mesmas regras do renderer) e pontos de definição por tipo.
-- `packages/cad-io/src/dxfExport.test.ts` — 31 testes: estrutura (seções, handles, proprietários), ida e volta de cada entidade, camadas, R2000 ASCII, blocos (inclusive espelhados e recursivos), cotas nativas e explodidas, entidades inválidas, 60 mil entidades.
+- `packages/cad-io/src/dxfExportModern.test.ts` — 31 testes: estrutura (seções, handles, proprietários), ida e volta de cada entidade, camadas, R2000 ASCII, blocos (inclusive espelhados e recursivos), cotas nativas e explodidas, entidades inválidas, 60 mil entidades.
 - `apps/web/src/services/dxfExportService.ts` — gera cedendo o controle a cada 8 ms, monta o `Blob`, baixa e lembra as últimas opções.
 - `apps/web/src/components/cad/CadDxfExportDialog.tsx` — diálogo de opções (versão, unidade, cotas); entradas "Exportar DXF…" no menu do topo e "Exp DXF" no ribbon; o resumo aparece no mesmo painel da importação.
 

@@ -148,7 +148,7 @@ export function* createDxfExportChunks(document: CadDocument, options: DxfExport
   yield* createDxfExport(document, options).chunks;
 }
 
-export function serializeCadDocumentToDxf(document: CadDocument, options: DxfExportOptions = {}): string {
+export function serializeCadDocumentToDxfModern(document: CadDocument, options: DxfExportOptions = {}): string {
   return Array.from(createDxfExport(document, options).chunks).join("");
 }
 
