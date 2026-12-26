@@ -179,7 +179,7 @@ export async function loadPersistedDocument(): Promise<CadDocument | null> {
 const SERIALIZE_SLICE_MS = 8;
 
 // Devolve o controle ao navegador (entrada do usuário e desenho) antes de continuar o trabalho longo.
-function yieldToMain(): Promise<void> {
+export function yieldToMain(): Promise<void> {
   const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
 
   if (scheduler?.yield !== undefined) {

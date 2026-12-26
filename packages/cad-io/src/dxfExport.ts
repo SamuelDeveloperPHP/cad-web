@@ -1,0 +1,1608 @@
+import {
+  entityBoundingBox,
+  resolveDimensionStyle,
+  type BlockDefinition,
+  type CadDocument,
+  type CadEntity,
+  type CadLayer,
+  type DimensionEntity,
+  type DimensionStyle,
+  type TextEntity
+} from "@cad-web/cad-core";
+import {
+  arcVisualAngles,
+  worldRadiansToVisualDegrees,
+  TEXT_LINE_SPACING_RATIO,
+  type Point2D
+} from "@cad-web/cad-geometry";
+import { aciToHex } from "./dxfColors";
+import { buildDimensionExport, type DimensionExport, type DimensionPrimitive } from "./dxfDimension";
+
+/**
+ * Exportação para DXF ASCII (R2000 ou R2018), o par da importação de dxf.ts.
+ *
+ * Convenções (o inverso exato da importação):
+ * - O documento tem Y para baixo e geometria em mm; o DXF tem Y para cima, então todo Y troca de sinal, os ângulos
+ *   viram graus anti-horários (worldRadiansToVisualDegrees) e as medidas são divididas pela unidade de saída
+ *   ($INSUNITS). Por padrão a unidade de saída é a unidade de trabalho do documento (displayUnit).
+ * - Camadas (cor ACI + cor verdadeira, desligada, bloqueada), blocos (BLOCK/INSERT com escala, rotação e espelhamento),
+ *   LINE, CIRCLE, ARC, ELLIPSE (inclusive arcos), LWPOLYLINE (polylines e retângulos), SPLINE (B-spline cúbica exata a
+ *   partir da cadeia de Béziers), TEXT/MTEXT com estilos de fonte e DIMENSION nativa com bloco anônimo (*D) e DIMSTYLE
+ *   são gravados com handles, proprietários e tabelas completas, como o AutoCAD espera.
+ * - O arquivo sai em pedaços de texto (gerador), então um desenho de dezenas de milhares de objetos não exige uma
+ *   única string gigante nem trava a interface.
+ */
+
+export type DxfExportVersion = "R2000" | "R2018";
+export type DxfExportUnit = "auto" | "um" | "mm" | "cm" | "m" | "km" | "in";
+// "native": DIMENSION do DXF (editável no AutoCAD) com bloco anônimo; "exploded": linhas, setas e texto soltos.
+export type DxfExportDimensionMode = "native" | "exploded";
+
+export type DxfExportOptions = Readonly<{
+  version?: DxfExportVersion;
+  unit?: DxfExportUnit;
+  dimensions?: DxfExportDimensionMode;
+}>;
+
+export type DxfExportReport = Readonly<{
+  version: DxfExportVersion;
+  unit: string;
+  // Milímetros por unidade de saída (a geometria é dividida por este fator).
+  scaleFromMillimeters: number;
+  // Entidades do desenho gravadas no espaço modelo (referências de bloco e cotas incluídas).
+  entities: number;
+  blocks: number;
+  layers: number;
+  byType: Readonly<Record<string, number>>;
+  // Entidades não gravadas (geometria inválida, bloco inexistente ou recursivo), com a contagem.
+  skipped: Readonly<Record<string, number>>;
+  warnings: ReadonlyArray<string>;
+}>;
+
+export type DxfExport = Readonly<{
+  // Pedaços de texto do arquivo, na ordem; o relatório só fica completo depois de consumir todos.
+  chunks: Iterable<string>;
+  report: () => DxfExportReport;
+}>;
+
+const UNITS: Readonly<Record<Exclude<DxfExportUnit, "auto">, Readonly<{ code: number; factor: number; label: string }>>> = {
+  um: { code: 13, factor: 0.001, label: "micrometers" },
+  mm: { code: 4, factor: 1, label: "millimeters" },
+  cm: { code: 5, factor: 10, label: "centimeters" },
+  m: { code: 6, factor: 1000, label: "meters" },
+  km: { code: 7, factor: 1_000_000, label: "kilometers" },
+  in: { code: 1, factor: 25.4, label: "inches" }
+};
+
+const NEW_LINE = "\r\n";
+const FLUSH_SIZE = 1 << 16;
+const TWO_PI = Math.PI * 2;
+const EPSILON = 1e-9;
+const FALLBACK_FONT = "Arial";
+
+// Handles fixos das tabelas e objetos estruturais; os demais (camadas, estilos, blocos, entidades) vêm de 0x100.
+const H = {
+  layerTable: "1",
+  ltypeTable: "2",
+  appidTable: "3",
+  dimstyleTable: "4",
+  styleTable: "5",
+  ucsTable: "6",
+  viewTable: "7",
+  vportTable: "8",
+  blockRecordTable: "9",
+  rootDictionary: "A",
+  groupDictionary: "B",
+  layoutDictionary: "C",
+  vport: "10",
+  appidAcad: "11",
+  ltypeByBlock: "12",
+  ltypeByLayer: "13",
+  ltypeContinuous: "14",
+  ltypeDashed: "15",
+  ltypeDot: "16",
+  styleStandard: "17",
+  dimstyleStandard: "18",
+  modelRecord: "19",
+  paperRecord: "1A",
+  modelBlock: "1B",
+  modelEndBlock: "1C",
+  paperBlock: "1D",
+  paperEndBlock: "1E",
+  modelLayout: "1F",
+  paperLayout: "20"
+} as const;
+const FIRST_DYNAMIC_HANDLE = 0x100;
+
+// Cor de um elemento: hex do documento, "ByBlock" (cota dentro do bloco anônimo) ou ByLayer (indefinido).
+type Look = Readonly<{ color?: string | "byblock"; lineType?: "solid" | "dashed" | "dotted" }>;
+
+type TextStyleKey = string;
+
+type Prepared = {
+  scale: number;
+  unitCode: number;
+  unitLabel: string;
+  layerNames: Map<string, string>;
+  layers: CadLayer[];
+  blockNames: Map<string, string>;
+  blockRecords: Map<string, string>;
+  // Blocos que alcançam a si mesmos: as referências recursivas são descartadas.
+  reachable: Map<string, Set<string>>;
+  textStyles: Map<TextStyleKey, Readonly<{ name: string; family: string; bold: boolean; italic: boolean }>>;
+  dimStyleNames: Map<string, string>;
+  dimBlocks: Map<DimensionEntity, Readonly<{ name: string; record: string }>>;
+  extents: Readonly<{ minX: number; minY: number; maxX: number; maxY: number }> | null;
+  // Primeiro handle livre depois dos que a preparação reservou (registros de bloco).
+  firstFreeHandle: number;
+  handleSeedBound: number;
+};
+
+export function createDxfExport(document: CadDocument, options: DxfExportOptions = {}): DxfExport {
+  // Sem validação estrita: entidades inválidas são puladas e contadas no relatório, em vez de bloquear a exportação.
+  const exporter = new DxfExporter(document, options);
+  return { chunks: exporter.chunks(), report: () => exporter.buildReport() };
+}
+
+export function* createDxfExportChunks(document: CadDocument, options: DxfExportOptions = {}): Iterable<string> {
+  yield* createDxfExport(document, options).chunks;
+}
+
+export function serializeCadDocumentToDxf(document: CadDocument, options: DxfExportOptions = {}): string {
+  return Array.from(createDxfExport(document, options).chunks).join("");
+}
+
+// ------------------------------------------------------------------------------------------------
+// Formatação
+// ------------------------------------------------------------------------------------------------
+
+function fmt(value: number): string {
+  if (!Number.isFinite(value)) {
+    return "0.0";
+  }
+
+  const rounded = Math.round(value * 1e9) / 1e9;
+
+  if (Math.abs(rounded) < 1e-9) {
+    return "0.0";
+  }
+
+  let text = String(rounded);
+
+  if (text.includes("e")) {
+    text = rounded.toFixed(9).replace(/0+$/, "");
+  }
+
+  return text.includes(".") ? (text.endsWith(".") ? `${text}0` : text) : `${text}.0`;
+}
+
+const INVALID_NAME_CHARS = /[<>/\\":;?*|=`\u0000-\u001f\u007f]/g;
+
+function sanitizeName(raw: string, fallback: string): string {
+  const cleaned = raw.replace(INVALID_NAME_CHARS, "_").trim().slice(0, 255);
+  return cleaned === "" ? fallback : cleaned;
+}
+
+function uniqueName(base: string, used: Set<string>): string {
+  let name = base;
+  let suffix = 2;
+
+  while (used.has(name.toLowerCase())) {
+    name = `${base.slice(0, 250)}_${suffix}`;
+    suffix += 1;
+  }
+
+  used.add(name.toLowerCase());
+  return name;
+}
+
+function hexToRgb(hex: string): [number, number, number] | null {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+
+  if (match === null) {
+    return null;
+  }
+
+  const digits = match[1]!.length === 3 ? match[1]!.split("").map((char) => char + char).join("") : match[1]!;
+  return [parseInt(digits.slice(0, 2), 16), parseInt(digits.slice(2, 4), 16), parseInt(digits.slice(4, 6), 16)];
+}
+
+type AciPalette = Readonly<{ rgb: ReadonlyArray<readonly [number, number, number]>; exact: ReadonlyMap<number, number> }>;
+let cachedPalette: AciPalette | null = null;
+
+function aciPalette(): AciPalette {
+  if (cachedPalette !== null) {
+    return cachedPalette;
+  }
+
+  const rgb: Array<readonly [number, number, number]> = [];
+  const exact = new Map<number, number>();
+
+  for (let index = 1; index <= 255; index += 1) {
+    const hex = aciToHex(index);
+    const parsed = hex === null ? null : hexToRgb(hex);
+
+    if (parsed !== null) {
+      rgb.push(parsed);
+      const key = (parsed[0] << 16) | (parsed[1] << 8) | parsed[2];
+
+      if (!exact.has(key)) {
+        exact.set(key, index);
+      }
+    } else {
+      rgb.push([0, 0, 0]);
+    }
+  }
+
+  cachedPalette = { rgb, exact };
+  return cachedPalette;
+}
+
+// Índice ACI mais próximo de uma cor e a cor verdadeira (24 bits) quando não for exata.
+function resolveAci(hex: string): Readonly<{ aci: number; trueColor: number | null }> | null {
+  const parsed = hexToRgb(hex);
+
+  if (parsed === null) {
+    return null;
+  }
+
+  const key = (parsed[0] << 16) | (parsed[1] << 8) | parsed[2];
+  const palette = aciPalette();
+  const exact = palette.exact.get(key);
+
+  if (exact !== undefined) {
+    return { aci: exact, trueColor: null };
+  }
+
+  let best = 7;
+  let bestDistance = Infinity;
+
+  for (let index = 0; index < palette.rgb.length; index += 1) {
+    const [red, green, blue] = palette.rgb[index]!;
+    const distance = (red - parsed[0]) ** 2 + (green - parsed[1]) ** 2 + (blue - parsed[2]) ** 2;
+
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = index + 1;
+    }
+  }
+
+  return { aci: best, trueColor: key };
+}
+
+function finitePoint(point: Point2D | undefined): point is Point2D {
+  return point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y);
+}
+
+function normalizeRadians(value: number): number {
+  const normalized = ((value % TWO_PI) + TWO_PI) % TWO_PI;
+  return normalized;
+}
+
+function fontFamilyOf(entity: TextEntity): string {
+  const first = (entity.fontFamily ?? "").split(",")[0]?.replace(/["']/g, "").trim() ?? "";
+
+  if (first === "") {
+    return FALLBACK_FONT;
+  }
+
+  const generic: Readonly<Record<string, string>> = { "sans-serif": "Arial", serif: "Times New Roman", monospace: "Courier New", "system-ui": "Arial" };
+  return generic[first.toLowerCase()] ?? first;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Exportador
+// ------------------------------------------------------------------------------------------------
+
+class DxfExporter {
+  private readonly modern: boolean;
+  private readonly p: Prepared;
+  private readonly nativeDimensions: boolean;
+  private out = "";
+  private nextHandle = FIRST_DYNAMIC_HANDLE;
+  private readonly byType = new Map<string, number>();
+  private readonly skipped = new Map<string, number>();
+  private readonly warnings: string[] = [];
+  private exportedEntities = 0;
+  private warnedColor = false;
+  private warnedFeatures = new Set<string>();
+
+  constructor(private readonly document: CadDocument, options: DxfExportOptions) {
+    this.modern = (options.version ?? "R2018") === "R2018";
+    this.nativeDimensions = (options.dimensions ?? "native") === "native";
+    this.p = this.prepare(options);
+    this.nextHandle = this.p.firstFreeHandle;
+    this.version = options.version ?? "R2018";
+  }
+
+  private readonly version: DxfExportVersion;
+
+  buildReport(): DxfExportReport {
+    return {
+      version: this.version,
+      unit: this.p.unitLabel,
+      scaleFromMillimeters: this.p.scale,
+      entities: this.exportedEntities,
+      blocks: this.document.blocks?.length ?? 0,
+      layers: this.p.layers.length,
+      byType: Object.fromEntries(this.byType),
+      skipped: Object.fromEntries(this.skipped),
+      warnings: this.warnings
+    };
+  }
+
+  // ---- preparação (uma passada barata antes de gravar, para tabelas, handles e extensão) ----
+
+  // Nome válido para o DXF; no R2000 também sem acentos (ver nm), antes de checar a unicidade.
+  private cleanName(raw: string, fallback: string): string {
+    const folded = this.modern ? raw : raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\u0020-\u007e]/g, "_");
+    return sanitizeName(folded, fallback);
+  }
+
+  private prepare(options: DxfExportOptions): Prepared {
+    const document = this.document;
+    const requested = options.unit ?? "auto";
+    const unitKey: Exclude<DxfExportUnit, "auto"> =
+      requested !== "auto" ? requested : ((document.displayUnit ?? (document.units === "in" ? "in" : document.units)) as Exclude<DxfExportUnit, "auto">);
+    const unit = UNITS[unitKey] ?? UNITS.mm;
+
+    // Camadas: o nome vira único e válido; "0" é obrigatório (a camada layer_0 do documento assume esse nome).
+    const usedLayerNames = new Set<string>(["0"]);
+    const layerNames = new Map<string, string>();
+    const layers = [...document.layers].sort((a, b) => a.order - b.order);
+    const hasLayerZero = layers.some((layer) => layer.name.trim() === "0");
+    let zeroAssigned = false;
+
+    for (const layer of layers) {
+      if (!zeroAssigned && (layer.name.trim() === "0" || (layer.id === "layer_0" && !hasLayerZero))) {
+        zeroAssigned = true;
+        layerNames.set(layer.id, "0");
+        continue;
+      }
+
+      layerNames.set(layer.id, uniqueName(this.cleanName(layer.name, "Layer"), usedLayerNames));
+    }
+
+    // Blocos: nomes únicos, sem o prefixo "*" (reservado), e fecho transitivo para barrar referências recursivas.
+    const blocks = document.blocks ?? [];
+    const usedBlockNames = new Set<string>();
+    const blockNames = new Map<string, string>();
+    const blockRecords = new Map<string, string>();
+    let handleCounter = FIRST_DYNAMIC_HANDLE;
+    const reserve = (): string => (handleCounter++).toString(16).toUpperCase();
+
+    for (const block of blocks) {
+      const safe = this.cleanName(block.name.replace(/^\*+/, ""), "Block");
+      blockNames.set(block.name, uniqueName(safe, usedBlockNames));
+      blockRecords.set(block.name, reserve());
+    }
+
+    const reachable = new Map<string, Set<string>>();
+    const directRefs = new Map<string, Set<string>>();
+
+    for (const block of blocks) {
+      directRefs.set(block.name, new Set(block.entities.filter((entity) => entity.type === "block").map((entity) => (entity as { blockName: string }).blockName)));
+    }
+
+    for (const block of blocks) {
+      const seen = new Set<string>();
+      const stack = [...(directRefs.get(block.name) ?? [])];
+
+      while (stack.length > 0) {
+        const name = stack.pop()!;
+
+        if (!seen.has(name)) {
+          seen.add(name);
+          stack.push(...(directRefs.get(name) ?? []));
+        }
+      }
+
+      reachable.set(block.name, seen);
+    }
+
+    // Estilos de texto (fonte, negrito, itálico) e de cota usados.
+    const textStyles = new Map<TextStyleKey, { name: string; family: string; bold: boolean; italic: boolean }>();
+    const usedStyleNames = new Set<string>(["standard"]);
+    const dimBlocks = new Map<DimensionEntity, { name: string; record: string }>();
+    let dimensionCount = 0;
+    let entityTotal = 0;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    const visit = (entity: CadEntity, topLevel: boolean): void => {
+      entityTotal += 1;
+
+      if (entity.type === "text") {
+        const family = fontFamilyOf(entity);
+        const bold = entity.bold === true;
+        const italic = entity.italic === true;
+        const key = `${family.toLowerCase()}|${bold}|${italic}`;
+
+        if (!textStyles.has(key)) {
+          const isDefault = family === FALLBACK_FONT && !bold && !italic;
+          textStyles.set(key, { name: isDefault ? "Standard" : uniqueName(this.cleanName(`${family}${bold ? "_B" : ""}${italic ? "_I" : ""}`, "Font"), usedStyleNames), family, bold, italic });
+        }
+      }
+
+      if (entity.type === "dimension" && this.nativeDimensions) {
+        dimensionCount += 1;
+        dimBlocks.set(entity, { name: `*D${dimensionCount}`, record: reserve() });
+      }
+
+      if (topLevel) {
+        const box = entityBoundingBox(entity, blocks);
+
+        if (Number.isFinite(box.minX) && Number.isFinite(box.minY) && Number.isFinite(box.maxX) && Number.isFinite(box.maxY)) {
+          minX = Math.min(minX, box.minX);
+          minY = Math.min(minY, box.minY);
+          maxX = Math.max(maxX, box.maxX);
+          maxY = Math.max(maxY, box.maxY);
+        }
+      }
+    };
+
+    for (const entity of document.entities) {
+      visit(entity, true);
+    }
+
+    for (const block of blocks) {
+      for (const entity of block.entities) {
+        visit(entity, false);
+      }
+    }
+
+    const dimStyleNames = new Map<string, string>();
+    const usedDimNames = new Set<string>(["standard"]);
+
+    for (const style of document.dimensionStyles) {
+      const name = style.name.trim().toLowerCase() === "standard" && !dimStyleNames.has("__standard") ? "Standard" : uniqueName(this.cleanName(style.name, "Dim"), usedDimNames);
+
+      if (name === "Standard") {
+        dimStyleNames.set("__standard", style.id);
+      }
+
+      dimStyleNames.set(style.id, name);
+    }
+
+    const structuralHandles = layers.length + textStyles.size + document.dimensionStyles.length + blocks.length * 3 + dimensionCount * 24;
+
+    return {
+      scale: unit.factor,
+      unitCode: unit.code,
+      unitLabel: unit.label,
+      layerNames,
+      layers,
+      blockNames,
+      blockRecords,
+      reachable,
+      textStyles,
+      dimStyleNames,
+      dimBlocks,
+      extents: Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null,
+      firstFreeHandle: handleCounter,
+      // Limite superior dos handles que serão gravados; o $HANDSEED vai no início do arquivo, antes de contá-los.
+      handleSeedBound: handleCounter + structuralHandles + entityTotal + 256
+    };
+  }
+
+  // ---- primitivas de saída ----
+
+  private g(code: number, value: string | number): void {
+    this.out += `${code}${NEW_LINE}${value}${NEW_LINE}`;
+  }
+
+  private gn(code: number, value: number): void {
+    this.out += `${code}${NEW_LINE}${fmt(value)}${NEW_LINE}`;
+  }
+
+  // Texto de um grupo: em R2000 (página de código ANSI) o que não é ASCII vira \U+XXXX; quebras viram espaço.
+  private s(code: number, value: string): void {
+    this.g(code, this.encode(value.replace(/[\r\n\t]+/g, " ")));
+  }
+
+  // Identificadores (camada, bloco, estilo): no R2000 ficam em ASCII (sem acento), pois nomes não aceitam \U+ em todos os leitores.
+  private nm(code: number, value: string): void {
+    if (this.modern) {
+      this.g(code, this.encode(value.replace(/[\r\n\t]+/g, " ")));
+      return;
+    }
+
+    // eslint-disable-next-line no-control-regex
+    const ascii = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\u0020-\u007e]/g, "_");
+    this.g(code, ascii);
+  }
+
+  private encode(value: string): string {
+    // eslint-disable-next-line no-control-regex
+    const clean = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+
+    if (this.modern) {
+      return clean;
+    }
+
+    let result = "";
+
+    for (let index = 0; index < clean.length; index += 1) {
+      const code = clean.charCodeAt(index);
+      result += code > 0x7e ? `\\U+${code.toString(16).toUpperCase().padStart(4, "0")}` : clean[index];
+    }
+
+    return result;
+  }
+
+  private handle(): string {
+    const text = this.nextHandle.toString(16).toUpperCase();
+    this.nextHandle += 1;
+    return text;
+  }
+
+  private x(value: number): number {
+    return value / this.p.scale;
+  }
+
+  private y(value: number): number {
+    return -value / this.p.scale;
+  }
+
+  // Ponto (grupos base, base+10, base+20) já convertido para o espaço do DXF.
+  private point(code: number, point: Point2D): void {
+    this.gn(code, this.x(point.x));
+    this.gn(code + 10, this.y(point.y));
+    this.gn(code + 20, 0);
+  }
+
+  private layerName(layerId: string): string {
+    return this.p.layerNames.get(layerId) ?? "0";
+  }
+
+  private skip(reason: string, count = 1): void {
+    this.skipped.set(reason, (this.skipped.get(reason) ?? 0) + count);
+  }
+
+  private warn(message: string): void {
+    if (this.warnings.length < 50 && !this.warnings.includes(message)) {
+      this.warnings.push(message);
+    }
+  }
+
+  private colorGroups(color: string | "byblock" | undefined): void {
+    if (color === undefined) {
+      return;
+    }
+
+    if (color === "byblock") {
+      this.g(62, 0);
+      return;
+    }
+
+    const resolved = resolveAci(color);
+
+    if (resolved === null) {
+      if (!this.warnedColor) {
+        this.warnedColor = true;
+        this.warn(`Color "${color}" is not a #rrggbb value; the entity uses its layer color.`);
+      }
+
+      return;
+    }
+
+    this.g(62, resolved.aci);
+
+    if (resolved.trueColor !== null) {
+      this.g(420, resolved.trueColor);
+    }
+  }
+
+  // Cabeçalho comum das entidades: tipo, handle, proprietário, camada, tipo de linha e cor.
+  private begin(type: string, owner: string, layer: string, look: Look | undefined): void {
+    this.g(0, type);
+    this.g(5, this.handle());
+    this.g(330, owner);
+    this.g(100, "AcDbEntity");
+    this.nm(8, layer);
+
+    if (look?.lineType !== undefined) {
+      this.g(6, look.lineType === "dashed" ? "DASHED" : look.lineType === "dotted" ? "DOT" : "Continuous");
+    }
+
+    this.colorGroups(look?.color);
+  }
+
+  private lookOf(entity: CadEntity): Look {
+    return {
+      ...(entity.color !== undefined ? { color: entity.color } : {}),
+      ...(entity.lineType !== undefined ? { lineType: entity.lineType } : {})
+    };
+  }
+
+  // ---- arquivo ----
+
+  *chunks(): Generator<string> {
+    this.writeHeader();
+    this.writeClasses();
+    yield* this.flushAll();
+    this.writeTables();
+    yield* this.flushAll();
+    yield* this.writeBlocks();
+    yield* this.writeEntitiesSection();
+    this.writeObjects();
+    this.g(0, "EOF");
+    yield* this.flushAll();
+  }
+
+  private *flushAll(): Generator<string> {
+    if (this.out !== "") {
+      const text = this.out;
+      this.out = "";
+      yield text;
+    }
+  }
+
+  private *maybeFlush(): Generator<string> {
+    if (this.out.length >= FLUSH_SIZE) {
+      yield* this.flushAll();
+    }
+  }
+
+  private section(name: string): void {
+    this.g(0, "SECTION");
+    this.g(2, name);
+  }
+
+  private endSection(): void {
+    this.g(0, "ENDSEC");
+  }
+
+  private writeHeader(): void {
+    const extents = this.p.extents;
+    const minX = extents !== null ? this.x(extents.minX) : 0;
+    const minY = extents !== null ? this.y(extents.maxY) : 0;
+    const maxX = extents !== null ? this.x(extents.maxX) : 0;
+    const maxY = extents !== null ? this.y(extents.minY) : 0;
+    const standardDim = this.standardDimensionStyle();
+
+    this.section("HEADER");
+    this.g(9, "$ACADVER");
+    this.g(1, this.modern ? "AC1032" : "AC1015");
+    this.g(9, "$DWGCODEPAGE");
+    this.g(3, "ANSI_1252");
+    this.g(9, "$INSBASE");
+    this.gn(10, 0); this.gn(20, 0); this.gn(30, 0);
+    this.g(9, "$EXTMIN");
+    this.gn(10, minX); this.gn(20, minY); this.gn(30, 0);
+    this.g(9, "$EXTMAX");
+    this.gn(10, maxX); this.gn(20, maxY); this.gn(30, 0);
+    this.g(9, "$LIMMIN");
+    this.gn(10, minX); this.gn(20, minY);
+    this.g(9, "$LIMMAX");
+    this.gn(10, maxX); this.gn(20, maxY);
+    this.g(9, "$LTSCALE");
+    this.gn(40, 1);
+    this.g(9, "$TEXTSTYLE");
+    this.g(7, "Standard");
+    this.g(9, "$CLAYER");
+    this.nm(8, this.layerName(this.document.activeLayerId));
+    this.g(9, "$CELTYPE");
+    this.g(6, "ByLayer");
+    this.g(9, "$CECOLOR");
+    this.g(62, 256);
+    this.g(9, "$DIMSTYLE");
+    this.nm(2, this.p.dimStyleNames.get(this.document.activeDimensionStyleId) ?? "Standard");
+    this.g(9, "$DIMSCALE");
+    this.gn(40, 1);
+    this.g(9, "$DIMTXT");
+    this.gn(40, this.x(standardDim.textHeight));
+    this.g(9, "$DIMASZ");
+    this.gn(40, this.x(standardDim.arrowSize));
+    this.g(9, "$DIMEXO");
+    this.gn(40, this.x(standardDim.extensionOffset));
+    this.g(9, "$DIMEXE");
+    this.gn(40, this.x(standardDim.extensionOvershoot));
+    this.g(9, "$DIMDEC");
+    this.g(70, standardDim.precision);
+    this.g(9, "$HANDSEED");
+    this.g(5, Math.ceil(this.p.handleSeedBound).toString(16).toUpperCase());
+    this.g(9, "$MEASUREMENT");
+    this.g(70, this.p.unitCode === 1 ? 0 : 1);
+    this.g(9, "$INSUNITS");
+    this.g(70, this.p.unitCode);
+    this.g(9, "$LUNITS");
+    this.g(70, 2);
+    this.g(9, "$LUPREC");
+    this.g(70, 4);
+    this.g(9, "$AUNITS");
+    this.g(70, 0);
+    this.g(9, "$AUPREC");
+    this.g(70, 2);
+    this.endSection();
+  }
+
+  private standardDimensionStyle(): DimensionStyle {
+    const styles = this.document.dimensionStyles;
+    return styles.find((style) => style.id === this.document.activeDimensionStyleId) ?? styles.find((style) => style.isDefault === true) ?? styles[0] ?? {
+      id: "dimstyle_standard", name: "Standard", textHeight: 12, arrowSize: 6, extensionOffset: 2, extensionOvershoot: 3, precision: 2, unitSuffix: " mm", arrowType: "tick"
+    };
+  }
+
+  private writeClasses(): void {
+    this.section("CLASSES");
+
+    for (const [name, className] of [["ACDBDICTIONARYWDFLT", "AcDbDictionaryWithDefault"], ["ACDBPLACEHOLDER", "AcDbPlaceHolder"], ["LAYOUT", "AcDbLayout"]] as const) {
+      this.g(0, "CLASS");
+      this.g(1, name);
+      this.g(2, className);
+      this.g(3, "ObjectDBX Classes");
+      this.g(90, 0);
+      this.g(91, 0);
+      this.g(280, 0);
+      this.g(281, 0);
+    }
+
+    this.endSection();
+  }
+
+  // ---- tabelas ----
+
+  private tableStart(name: string, handle: string, count: number, extra?: () => void): void {
+    this.g(0, "TABLE");
+    this.g(2, name);
+    this.g(5, handle);
+    this.g(330, "0");
+    this.g(100, "AcDbSymbolTable");
+    this.g(70, count);
+    extra?.();
+  }
+
+  private tableRecord(type: string, handle: string, table: string, marker: string): void {
+    this.g(0, type);
+    this.g(5, handle);
+    this.g(330, table);
+    this.g(100, "AcDbSymbolTableRecord");
+    this.g(100, marker);
+  }
+
+  private writeTables(): void {
+    this.section("TABLES");
+
+    // VPORT: a janela inicial abre enquadrada na extensão do desenho.
+    this.tableStart("VPORT", H.vportTable, 1);
+    this.tableRecord("VPORT", H.vport, H.vportTable, "AcDbViewportTableRecord");
+    this.g(2, "*Active");
+    this.g(70, 0);
+    this.gn(10, 0); this.gn(20, 0);
+    this.gn(11, 1); this.gn(21, 1);
+    const extents = this.p.extents;
+    const width = extents !== null ? (extents.maxX - extents.minX) / this.p.scale : 100;
+    const height = extents !== null ? (extents.maxY - extents.minY) / this.p.scale : 100;
+    const centerX = extents !== null ? this.x((extents.minX + extents.maxX) / 2) : 0;
+    const centerY = extents !== null ? this.y((extents.minY + extents.maxY) / 2) : 0;
+    const aspect = 1.5;
+    const viewHeight = Math.max(height, width / aspect, 1e-6) * 1.1;
+    this.gn(12, centerX); this.gn(22, centerY);
+    this.gn(13, 0); this.gn(23, 0);
+    this.gn(14, 0.5); this.gn(24, 0.5);
+    this.gn(15, 0.5); this.gn(25, 0.5);
+    this.gn(16, 0); this.gn(26, 0); this.gn(36, 1);
+    this.gn(17, 0); this.gn(27, 0); this.gn(37, 0);
+    this.gn(40, viewHeight);
+    this.gn(41, aspect);
+    this.gn(42, 50);
+    this.g(71, 0);
+    this.g(72, 1000);
+    this.g(73, 1);
+    this.g(74, 3);
+    this.g(0, "ENDTAB");
+
+    this.tableStart("LTYPE", H.ltypeTable, 5);
+    this.linetype(H.ltypeByBlock, "ByBlock", "", []);
+    this.linetype(H.ltypeByLayer, "ByLayer", "", []);
+    this.linetype(H.ltypeContinuous, "Continuous", "Solid line", []);
+    // Padrões em milímetros (traço 12, vazio 6; ponto com vazio 6), convertidos para a unidade de saída.
+    this.linetype(H.ltypeDashed, "DASHED", "Dashed __ __ __", [12 / this.p.scale, -6 / this.p.scale]);
+    this.linetype(H.ltypeDot, "DOT", "Dot . . . .", [0, -6 / this.p.scale]);
+    this.g(0, "ENDTAB");
+
+    this.tableStart("LAYER", H.layerTable, this.p.layers.length + 1);
+    // A camada 0 sempre existe; a do documento "layer_0" (ou a de nome "0") assume o seu lugar.
+    const zeroLayer = this.p.layers.find((layer) => this.layerName(layer.id) === "0") ?? null;
+    this.layerRecord("0", zeroLayer);
+
+    for (const layer of this.p.layers) {
+      if (layer !== zeroLayer) {
+        this.layerRecord(this.layerName(layer.id), layer);
+      }
+    }
+
+    this.g(0, "ENDTAB");
+
+    this.tableStart("STYLE", H.styleTable, this.p.textStyles.size + 1);
+    this.styleRecord(H.styleStandard, "Standard", FALLBACK_FONT, false, false);
+
+    for (const style of this.p.textStyles.values()) {
+      if (style.name !== "Standard") {
+        this.styleRecord(this.handle(), style.name, style.family, style.bold, style.italic);
+      }
+    }
+
+    this.g(0, "ENDTAB");
+
+    this.tableStart("VIEW", H.viewTable, 0);
+    this.g(0, "ENDTAB");
+    this.tableStart("UCS", H.ucsTable, 0);
+    this.g(0, "ENDTAB");
+
+    this.tableStart("APPID", H.appidTable, 1);
+    this.tableRecord("APPID", H.appidAcad, H.appidTable, "AcDbRegAppTableRecord");
+    this.g(2, "ACAD");
+    this.g(70, 0);
+    this.g(0, "ENDTAB");
+
+    this.writeDimensionStyles();
+
+    // BLOCK_RECORD: espaço modelo e papel, os blocos do usuário e os blocos anônimos das cotas.
+    const records: Array<readonly [string, string]> = [];
+
+    for (const [name, record] of this.p.blockRecords) {
+      records.push([this.p.blockNames.get(name)!, record]);
+    }
+
+    for (const info of this.p.dimBlocks.values()) {
+      records.push([info.name, info.record]);
+    }
+
+    this.tableStart("BLOCK_RECORD", H.blockRecordTable, records.length + 2);
+    this.blockRecord(H.modelRecord, "*Model_Space", H.modelLayout);
+    this.blockRecord(H.paperRecord, "*Paper_Space", H.paperLayout);
+
+    for (const [name, record] of records) {
+      this.blockRecord(record, name, "0");
+    }
+
+    this.g(0, "ENDTAB");
+    this.endSection();
+  }
+
+  private linetype(handle: string, name: string, description: string, pattern: ReadonlyArray<number>): void {
+    this.tableRecord("LTYPE", handle, H.ltypeTable, "AcDbLinetypeTableRecord");
+    this.g(2, name);
+    this.g(70, 0);
+    this.g(3, description);
+    this.g(72, 65);
+    this.g(73, pattern.length);
+    this.gn(40, pattern.reduce((total, part) => total + Math.abs(part), 0));
+
+    for (const part of pattern) {
+      this.gn(49, part);
+      this.g(74, 0);
+    }
+  }
+
+  private layerRecord(name: string, layer: CadLayer | null): void {
+    this.tableRecord("LAYER", this.handle(), H.layerTable, "AcDbLayerTableRecord");
+    this.nm(2, name);
+    this.g(70, layer?.locked === true ? 4 : 0);
+
+    const resolved = resolveAci(layer?.color ?? "#ffffff") ?? { aci: 7, trueColor: null };
+    // Cor negativa = camada desligada.
+    this.g(62, layer?.visible === false ? -resolved.aci : resolved.aci);
+
+    if (resolved.trueColor !== null) {
+      this.g(420, resolved.trueColor);
+    }
+
+    this.g(6, "Continuous");
+    this.g(370, -3);
+  }
+
+  private styleRecord(handle: string, name: string, family: string, bold: boolean, italic: boolean): void {
+    this.tableRecord("STYLE", handle, H.styleTable, "AcDbTextStyleTableRecord");
+    this.nm(2, name);
+    this.g(70, 0);
+    this.gn(40, 0);
+    this.gn(41, 1);
+    this.gn(50, 0);
+    this.g(71, 0);
+    this.gn(42, 2.5);
+    this.nm(3, `${family.replace(/\s+/g, "").toLowerCase()}.ttf`);
+    this.g(4, "");
+    // Dados estendidos do AutoCAD: família TrueType e bits de negrito/itálico.
+    this.g(1001, "ACAD");
+    this.s(1000, family);
+    this.g(1071, 34 + (bold ? 0x2000000 : 0) + (italic ? 0x1000000 : 0));
+  }
+
+  private writeDimensionStyles(): void {
+    const styles = this.document.dimensionStyles;
+    const names = styles.map((style) => this.p.dimStyleNames.get(style.id) ?? "Standard");
+    const hasStandard = names.includes("Standard");
+    this.tableStart("DIMSTYLE", H.dimstyleTable, names.length + (hasStandard ? 0 : 1), () => this.g(100, "AcDbDimStyleTable"));
+
+    if (!hasStandard) {
+      this.dimStyleRecord(H.dimstyleStandard, "Standard", this.standardDimensionStyle());
+    }
+
+    for (const style of styles) {
+      const name = this.p.dimStyleNames.get(style.id) ?? "Standard";
+      this.dimStyleRecord(name === "Standard" ? H.dimstyleStandard : this.handle(), name, style);
+    }
+
+    this.g(0, "ENDTAB");
+  }
+
+  private dimStyleRecord(handle: string, name: string, style: DimensionStyle): void {
+    this.g(0, "DIMSTYLE");
+    this.g(105, handle);
+    this.g(330, H.dimstyleTable);
+    this.g(100, "AcDbSymbolTableRecord");
+    this.g(100, "AcDbDimStyleTableRecord");
+    this.nm(2, name);
+    this.g(70, 0);
+    this.s(3, style.unitSuffix);
+    this.gn(40, 1);
+    this.gn(41, this.x(style.arrowSize));
+    this.gn(42, this.x(style.extensionOffset));
+    this.gn(44, this.x(style.extensionOvershoot));
+    this.gn(140, this.x(style.textHeight));
+    // DIMTSZ > 0 troca as setas por marcas arquitetônicas, como o tipo "tick" do CAD-WEB.
+    this.gn(142, style.arrowType === "tick" ? this.x(style.arrowSize) : 0);
+    this.g(271, Math.max(0, Math.min(8, Math.round(style.precision))));
+    this.g(172, 0);
+
+    const line = resolveAci(style.lineColor ?? style.color ?? "");
+    const text = resolveAci(style.textColor ?? style.lineColor ?? style.color ?? "");
+
+    if (line !== null) {
+      this.g(176, line.aci);
+      this.g(177, line.aci);
+    }
+
+    if (text !== null) {
+      this.g(178, text.aci);
+    }
+  }
+
+  private blockRecord(handle: string, name: string, layout: string): void {
+    this.tableRecord("BLOCK_RECORD", handle, H.blockRecordTable, "AcDbBlockTableRecord");
+    this.nm(2, name);
+    this.g(340, layout);
+    this.g(70, 0);
+    this.g(280, 1);
+    this.g(281, 0);
+  }
+
+  // ---- blocos ----
+
+  private blockHeader(name: string, record: string, flags: number, base: Point2D): void {
+    this.g(0, "BLOCK");
+    this.g(5, this.handle());
+    this.g(330, record);
+    this.g(100, "AcDbEntity");
+    this.g(8, "0");
+    this.g(100, "AcDbBlockBegin");
+    this.nm(2, name);
+    this.g(70, flags);
+    this.point(10, base);
+    this.nm(3, name);
+    this.g(1, "");
+  }
+
+  private blockFooter(record: string): void {
+    this.g(0, "ENDBLK");
+    this.g(5, this.handle());
+    this.g(330, record);
+    this.g(100, "AcDbEntity");
+    this.g(8, "0");
+    this.g(100, "AcDbBlockEnd");
+  }
+
+  private *writeBlocks(): Generator<string> {
+    this.section("BLOCKS");
+
+    // Espaços modelo e papel (handles fixos, para casar com BLOCK_RECORD e LAYOUT).
+    this.g(0, "BLOCK");
+    this.g(5, H.modelBlock);
+    this.g(330, H.modelRecord);
+    this.g(100, "AcDbEntity");
+    this.g(8, "0");
+    this.g(100, "AcDbBlockBegin");
+    this.g(2, "*Model_Space");
+    this.g(70, 0);
+    this.gn(10, 0); this.gn(20, 0); this.gn(30, 0);
+    this.g(3, "*Model_Space");
+    this.g(1, "");
+    this.g(0, "ENDBLK");
+    this.g(5, H.modelEndBlock);
+    this.g(330, H.modelRecord);
+    this.g(100, "AcDbEntity");
+    this.g(8, "0");
+    this.g(100, "AcDbBlockEnd");
+    this.g(0, "BLOCK");
+    this.g(5, H.paperBlock);
+    this.g(330, H.paperRecord);
+    this.g(100, "AcDbEntity");
+    this.g(8, "0");
+    this.g(100, "AcDbBlockBegin");
+    this.g(2, "*Paper_Space");
+    this.g(70, 0);
+    this.gn(10, 0); this.gn(20, 0); this.gn(30, 0);
+    this.g(3, "*Paper_Space");
+    this.g(1, "");
+    this.g(0, "ENDBLK");
+    this.g(5, H.paperEndBlock);
+    this.g(330, H.paperRecord);
+    this.g(100, "AcDbEntity");
+    this.g(8, "0");
+    this.g(100, "AcDbBlockEnd");
+
+    for (const block of this.document.blocks ?? []) {
+      const record = this.p.blockRecords.get(block.name)!;
+      this.blockHeader(this.p.blockNames.get(block.name)!, record, 0, block.basePoint);
+
+      for (const entity of block.entities) {
+        this.writeEntity(entity, record, block);
+        yield* this.maybeFlush();
+      }
+
+      this.blockFooter(record);
+    }
+
+    // Blocos anônimos das cotas nativas.
+    for (const [entity, info] of this.p.dimBlocks) {
+      const exported = buildDimensionExport(this.document, entity);
+
+      this.blockHeader(info.name, info.record, 1, { x: 0, y: 0 });
+
+      if (exported !== null) {
+        this.dimensionContent(exported, info.record, "0", { color: "byblock" });
+      }
+
+      this.blockFooter(info.record);
+      yield* this.maybeFlush();
+    }
+
+    this.endSection();
+  }
+
+  // ---- entidades ----
+
+  private *writeEntitiesSection(): Generator<string> {
+    this.section("ENTITIES");
+
+    for (const entity of this.document.entities) {
+      if (this.writeEntity(entity, H.modelRecord, null)) {
+        this.exportedEntities += 1;
+        this.byType.set(entity.type, (this.byType.get(entity.type) ?? 0) + 1);
+      }
+
+      yield* this.maybeFlush();
+    }
+
+    this.endSection();
+  }
+
+  // Grava a entidade; devolve false quando ela é descartada (geometria inválida ou bloco inexistente).
+  private writeEntity(entity: CadEntity, owner: string, inBlock: BlockDefinition | null): boolean {
+    const layer = this.layerName(entity.layerId);
+    const look = this.lookOf(entity);
+    const reject = (reason: string): false => {
+      this.skip(`${entity.type} (${reason})`);
+      return false;
+    };
+
+    if (entity.lineThickness !== undefined && entity.lineThickness > 0 && !this.warnedFeatures.has("thickness")) {
+      this.warnedFeatures.add("thickness");
+      this.warn("Line thickness is a screen property in CAD-WEB and is not written to the DXF.");
+    }
+
+    switch (entity.type) {
+      case "line": {
+        if (!finitePoint(entity.start) || !finitePoint(entity.end)) {
+          return reject("invalid geometry");
+        }
+
+        this.begin("LINE", owner, layer, look);
+        this.g(100, "AcDbLine");
+        this.point(10, entity.start);
+        this.point(11, entity.end);
+        return true;
+      }
+      case "circle": {
+        if (!finitePoint(entity.center) || !(entity.radius > 0)) {
+          return reject("invalid geometry");
+        }
+
+        this.circle(owner, layer, look, entity.center, entity.radius);
+        return true;
+      }
+      case "arc": {
+        if (!finitePoint(entity.center) || !(entity.radius > 0) || !Number.isFinite(entity.startAngle) || !Number.isFinite(entity.endAngle)) {
+          return reject("invalid geometry");
+        }
+
+        const visual = arcVisualAngles(entity);
+
+        if (visual.sweep >= 360 - 1e-7) {
+          this.circle(owner, layer, look, entity.center, entity.radius);
+          return true;
+        }
+
+        this.arc(owner, layer, look, entity.center, entity.radius, visual.start, visual.end);
+        return true;
+      }
+      case "ellipse":
+        return this.ellipse(entity, owner, layer, look) || reject("invalid geometry");
+      case "polyline": {
+        if (entity.points.length < 2 || !entity.points.every(finitePoint)) {
+          return reject("invalid geometry");
+        }
+
+        this.lwpolyline(owner, layer, look, entity.points, entity.closed && entity.points.length >= 3);
+        return true;
+      }
+      case "rectangle": {
+        if (![entity.x, entity.y, entity.width, entity.height].every(Number.isFinite)) {
+          return reject("invalid geometry");
+        }
+
+        const rotation = entity.rotation ?? 0;
+        const cos = Math.cos(rotation);
+        const sin = Math.sin(rotation);
+        const corners = [[0, 0], [entity.width, 0], [entity.width, entity.height], [0, entity.height]].map(([dx, dy]) => ({
+          x: entity.x + dx! * cos - dy! * sin,
+          y: entity.y + dx! * sin + dy! * cos
+        }));
+
+        this.lwpolyline(owner, layer, look, corners, true);
+        return true;
+      }
+      case "spline":
+        return this.spline(entity, owner, layer, look) || reject("invalid geometry");
+      case "text":
+        return this.text(entity, owner, layer, look) || reject("empty or invalid text");
+      case "block": {
+        const name = this.p.blockNames.get(entity.blockName);
+
+        if (name === undefined || !finitePoint(entity.position)) {
+          return reject("block not defined");
+        }
+
+        // Referência recursiva: o bloco de destino alcança o bloco que contém a referência.
+        if (inBlock !== null && (entity.blockName === inBlock.name || this.p.reachable.get(entity.blockName)?.has(inBlock.name) === true)) {
+          this.warn(`Recursive block reference in "${inBlock.name}" to "${entity.blockName}" was skipped.`);
+          return reject("recursive block");
+        }
+
+        this.begin("INSERT", owner, layer, look);
+        this.g(100, "AcDbBlockReference");
+        this.nm(2, name);
+        this.point(10, entity.position);
+        this.gn(41, entity.scaleX ?? 1);
+        this.gn(42, entity.scaleY ?? 1);
+        this.gn(43, 1);
+        this.gn(50, worldRadiansToVisualDegrees(entity.rotation ?? 0));
+        return true;
+      }
+      case "dimension":
+        return this.dimension(entity, owner, layer, look) || reject("invalid geometry");
+      default:
+        return reject("unsupported type");
+    }
+  }
+
+  private circle(owner: string, layer: string, look: Look | undefined, center: Point2D, radius: number): void {
+    this.begin("CIRCLE", owner, layer, look);
+    this.g(100, "AcDbCircle");
+    this.point(10, center);
+    this.gn(40, radius / this.p.scale);
+  }
+
+  private arc(owner: string, layer: string, look: Look | undefined, center: Point2D, radius: number, startDegrees: number, endDegrees: number): void {
+    this.begin("ARC", owner, layer, look);
+    this.g(100, "AcDbCircle");
+    this.point(10, center);
+    this.gn(40, radius / this.p.scale);
+    this.g(100, "AcDbArc");
+    this.gn(50, startDegrees);
+    this.gn(51, endDegrees);
+  }
+
+  private lwpolyline(owner: string, layer: string, look: Look | undefined, points: ReadonlyArray<Point2D>, closed: boolean): void {
+    this.begin("LWPOLYLINE", owner, layer, look);
+    this.g(100, "AcDbPolyline");
+    this.g(90, points.length);
+    this.g(70, closed ? 1 : 0);
+
+    for (const point of points) {
+      this.gn(10, this.x(point.x));
+      this.gn(20, this.y(point.y));
+    }
+  }
+
+  private ellipse(entity: Extract<CadEntity, { type: "ellipse" }>, owner: string, layer: string, look: Look): boolean {
+    const { radiusX, radiusY } = entity;
+
+    if (!finitePoint(entity.center) || !(radiusX > 0) || !(radiusY > 0) || !Number.isFinite(entity.rotation)) {
+      return false;
+    }
+
+    // O eixo maior vai em 11/21; quando o eixo local Y é o maior, o eixo gira 90° e o parâmetro desloca −90°.
+    const swapped = radiusY > radiusX;
+    const major = swapped ? radiusY : radiusX;
+    const minor = swapped ? radiusX : radiusY;
+    const axisRotation = entity.rotation + (swapped ? Math.PI / 2 : 0);
+    const shift = swapped ? Math.PI / 2 : 0;
+    let startParam = 0;
+    let endParam = TWO_PI;
+
+    if (entity.startAngle !== undefined && entity.endAngle !== undefined && Number.isFinite(entity.startAngle) && Number.isFinite(entity.endAngle)) {
+      const raw = entity.endAngle - entity.startAngle;
+
+      if (Math.abs(raw) < TWO_PI - EPSILON) {
+        const sweep = normalizeRadians(raw);
+        // Os parâmetros do DXF crescem no sentido anti-horário visual: no documento (Y para baixo) trocam de sinal.
+        startParam = normalizeRadians(-(entity.startAngle + sweep - shift));
+        endParam = normalizeRadians(-(entity.startAngle - shift));
+
+        if (endParam <= startParam + EPSILON) {
+          endParam += TWO_PI;
+        }
+      }
+    }
+
+    this.begin("ELLIPSE", owner, layer, look);
+    this.g(100, "AcDbEllipse");
+    this.point(10, entity.center);
+    this.gn(11, (major * Math.cos(axisRotation)) / this.p.scale);
+    this.gn(21, (-major * Math.sin(axisRotation)) / this.p.scale);
+    this.gn(31, 0);
+    this.gn(210, 0); this.gn(220, 0); this.gn(230, 1);
+    this.gn(40, minor / major);
+    this.gn(41, startParam);
+    this.gn(42, endParam);
+    return true;
+  }
+
+  private spline(entity: Extract<CadEntity, { type: "spline" }>, owner: string, layer: string, look: Look): boolean {
+    const control = entity.controlPoints;
+
+    // Cadeia de Béziers cúbicas: 3n + 1 pontos, n >= 1.
+    if (control.length < 4 || (control.length - 1) % 3 !== 0 || !control.every(finitePoint)) {
+      return false;
+    }
+
+    const segments = (control.length - 1) / 3;
+    // B-spline cúbica fixada nas pontas com multiplicidade 3 nos nós internos: reproduz as Béziers exatamente.
+    const knots: number[] = [0, 0, 0, 0];
+
+    for (let index = 1; index < segments; index += 1) {
+      knots.push(index, index, index);
+    }
+
+    knots.push(segments, segments, segments, segments);
+
+    const fit = entity.fitPoints !== undefined && entity.fitPoints.length >= 2 && entity.fitPoints.every(finitePoint) ? entity.fitPoints : [];
+
+    this.begin("SPLINE", owner, layer, look);
+    this.g(100, "AcDbSpline");
+    this.gn(210, 0); this.gn(220, 0); this.gn(230, 1);
+    this.g(70, 8 + (entity.closed ? 1 : 0));
+    this.g(71, 3);
+    this.g(72, knots.length);
+    this.g(73, control.length);
+    this.g(74, fit.length);
+    this.gn(42, 1e-7);
+    this.gn(43, 1e-7);
+    this.gn(44, 1e-10);
+
+    for (const knot of knots) {
+      this.gn(40, knot);
+    }
+
+    for (const point of control) {
+      this.point(10, point);
+    }
+
+    for (const point of fit) {
+      this.point(11, point);
+    }
+
+    return true;
+  }
+
+  private text(entity: TextEntity, owner: string, layer: string, look: Look): boolean {
+    if (!finitePoint(entity.position) || !(entity.height > 0) || entity.content.trim() === "") {
+      return false;
+    }
+
+    const family = fontFamilyOf(entity);
+    const style = this.p.textStyles.get(`${family.toLowerCase()}|${entity.bold === true}|${entity.italic === true}`)?.name ?? "Standard";
+    const horizontal = entity.horizontalAlign ?? "left";
+    const vertical = entity.verticalAlign ?? "baseline";
+    const degrees = worldRadiansToVisualDegrees(entity.rotation ?? 0);
+    const lines = entity.content.split(/\r?\n/);
+
+    if (lines.length === 1) {
+      const h = horizontal === "center" ? 1 : horizontal === "right" ? 2 : 0;
+      const v = vertical === "bottom" ? 1 : vertical === "middle" ? 2 : vertical === "top" ? 3 : 0;
+      // %% inicia códigos especiais no TEXT (%%d, %%p, %%c): o % literal vira %%%.
+      const content = this.encode(lines[0]!.replace(/[\r\n\t]+/g, " ").replace(/%/g, "%%%"));
+
+      this.begin("TEXT", owner, layer, look);
+      this.g(100, "AcDbText");
+      this.point(10, entity.position);
+      this.gn(40, entity.height / this.p.scale);
+      this.g(1, content);
+      this.gn(50, degrees);
+      this.nm(7, style);
+      this.g(72, h);
+
+      if (h !== 0 || v !== 0) {
+        this.point(11, entity.position);
+      }
+
+      this.g(100, "AcDbText");
+      this.g(73, v);
+      return true;
+    }
+
+    const column = horizontal === "center" ? 1 : horizontal === "right" ? 2 : 0;
+    // O texto de várias linhas ancora a primeira linha em cima ou o bloco no meio/embaixo (linha de base = embaixo).
+    const row = vertical === "top" ? 0 : vertical === "middle" ? 1 : 2;
+    const raw = lines.map((line) => line.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}")).join("\\P");
+    const encoded = this.encode(raw);
+    const radians = (degrees * Math.PI) / 180;
+
+    this.begin("MTEXT", owner, layer, look);
+    this.g(100, "AcDbMText");
+    this.point(10, entity.position);
+    this.gn(40, entity.height / this.p.scale);
+    this.gn(41, 0);
+    this.g(71, row * 3 + column + 1);
+    this.g(72, 1);
+
+    // O conteúdo vai em pedaços de até 250 caracteres (grupo 3) com o último no grupo 1.
+    let rest = encoded;
+
+    while (rest.length > 250) {
+      // Não corta no meio de um escape \U+XXXX nem de um par de barras.
+      let cut = 250;
+      const slash = rest.lastIndexOf("\\", cut - 1);
+
+      if (slash >= cut - 6 && slash !== -1) {
+        cut = slash;
+      }
+
+      this.g(3, rest.slice(0, cut));
+      rest = rest.slice(cut);
+    }
+
+    this.g(1, rest);
+    this.nm(7, style);
+    this.gn(11, Math.cos(radians));
+    this.gn(21, Math.sin(radians));
+    this.gn(31, 0);
+    this.g(73, 1);
+    this.gn(44, TEXT_LINE_SPACING_RATIO / (5 / 3));
+    return true;
+  }
+
+  // ---- cotas ----
+
+  private dimension(entity: DimensionEntity, owner: string, layer: string, look: Look): boolean {
+    const exported = buildDimensionExport(this.document, entity);
+
+    if (exported === null) {
+      return false;
+    }
+
+    const info = this.p.dimBlocks.get(entity);
+
+    if (info === undefined) {
+      // Modo "exploded": linhas, setas e texto soltos, na camada e na cor da cota.
+      this.dimensionContent(exported, owner, layer, { ...look, ...(look.color === undefined && exported.lineColor !== undefined ? { color: exported.lineColor } : {}) });
+      return true;
+    }
+
+    const resolved = resolveDimensionStyle(this.document, entity);
+    const styleName = this.p.dimStyleNames.get(entity.dimensionStyleId ?? resolved.id) ?? this.p.dimStyleNames.get(this.document.activeDimensionStyleId) ?? "Standard";
+    const definition = exported.definition;
+
+    this.begin("DIMENSION", owner, layer, look);
+    this.g(100, "AcDbDimension");
+    this.g(280, 0);
+    this.nm(2, info.name);
+    this.nm(3, styleName);
+
+    switch (definition.type) {
+      case "linear":
+      case "aligned":
+        this.point(10, definition.lineStart);
+        break;
+      case "radius":
+        this.point(10, definition.center);
+        break;
+      case "diameter":
+        this.point(10, definition.near);
+        break;
+      case "angular":
+        this.point(10, definition.arcPoint);
+        break;
+    }
+
+    this.point(11, exported.textPosition);
+    const typeCode = definition.type === "linear" ? 0 : definition.type === "aligned" ? 1 : definition.type === "radius" ? 4 : definition.type === "diameter" ? 3 : 5;
+    // 32 = o bloco anônimo pertence só a esta cota; o texto exibido vira o texto fixo da cota.
+    this.g(70, typeCode + 32);
+    this.g(71, 5);
+    this.s(1, exported.text.content);
+
+    switch (definition.type) {
+      case "linear":
+        this.g(100, "AcDbAlignedDimension");
+        this.point(13, definition.first);
+        this.point(14, definition.second);
+        this.gn(50, definition.angle);
+        this.g(100, "AcDbRotatedDimension");
+        break;
+      case "aligned":
+        this.g(100, "AcDbAlignedDimension");
+        this.point(13, definition.first);
+        this.point(14, definition.second);
+        break;
+      case "radius":
+        this.g(100, "AcDbRadialDimension");
+        this.point(15, definition.onCircle);
+        this.gn(40, 0);
+        break;
+      case "diameter":
+        this.g(100, "AcDbDiametricDimension");
+        this.point(15, definition.far);
+        this.gn(40, 0);
+        break;
+      case "angular":
+        this.g(100, "AcDb3PointAngularDimension");
+        this.point(13, definition.first);
+        this.point(14, definition.second);
+        this.point(15, definition.vertex);
+        this.point(16, definition.arcPoint);
+        break;
+    }
+
+    return true;
+  }
+
+  // Linhas, arcos, setas e texto da cota, dentro do bloco anônimo (cor ByBlock) ou soltos (modo exploded).
+  private dimensionContent(exported: DimensionExport, owner: string, layer: string, look: Look): void {
+    const lineLook: Look = exported.lineColor !== undefined ? { ...look, color: exported.lineColor } : look;
+    const textLook: Look = exported.textColor !== undefined ? { ...look, color: exported.textColor } : look;
+
+    for (const primitive of exported.primitives) {
+      this.dimensionPrimitive(primitive, owner, layer, lineLook);
+    }
+
+    const text = exported.text;
+    const degrees = worldRadiansToVisualDegrees(text.rotation);
+
+    // Texto centralizado em seu ponto (anexo "meio-centro"); uma só linha, sem fundo.
+    this.begin("TEXT", owner, layer, textLook);
+    this.g(100, "AcDbText");
+    this.point(10, text.position);
+    this.gn(40, text.height / this.p.scale);
+    this.g(1, this.encode(text.content.replace(/[\r\n\t]+/g, " ").replace(/%/g, "%%%")));
+    this.gn(50, degrees);
+    this.g(7, "Standard");
+    this.g(72, 1);
+    this.point(11, text.position);
+    this.g(100, "AcDbText");
+    this.g(73, 2);
+  }
+
+  private dimensionPrimitive(primitive: DimensionPrimitive, owner: string, layer: string, look: Look): void {
+    switch (primitive.kind) {
+      case "line":
+        this.begin("LINE", owner, layer, look);
+        this.g(100, "AcDbLine");
+        this.point(10, primitive.a);
+        this.point(11, primitive.b);
+        break;
+      case "arc":
+        this.arc(owner, layer, look, primitive.center, primitive.radius, primitive.startDegrees, primitive.endDegrees);
+        break;
+      case "polyline":
+        this.lwpolyline(owner, layer, look, primitive.points, false);
+        break;
+      case "solid": {
+        const [first, second, third] = primitive.points;
+        // O SOLID liga os vértices na ordem 1, 2, 4, 3: o triângulo repete o terceiro como quarto.
+        this.begin("SOLID", owner, layer, look);
+        this.g(100, "AcDbTrace");
+        this.point(10, first);
+        this.point(11, second);
+        this.point(12, third);
+        this.point(13, third);
+        break;
+      }
+      case "dot": {
+        // Ponto cheio = "donut": polyline de dois vértices com bulge 1 e largura igual ao raio.
+        const half = primitive.radius / 2;
+        this.begin("LWPOLYLINE", owner, layer, look);
+        this.g(100, "AcDbPolyline");
+        this.g(90, 2);
+        this.g(70, 1);
+        this.gn(43, primitive.radius / this.p.scale);
+        this.gn(10, this.x(primitive.center.x - half));
+        this.gn(20, this.y(primitive.center.y));
+        this.gn(42, 1);
+        this.gn(10, this.x(primitive.center.x + half));
+        this.gn(20, this.y(primitive.center.y));
+        this.gn(42, 1);
+        break;
+      }
+    }
+  }
+
+  // ---- objetos ----
+
+  private writeObjects(): void {
+    this.section("OBJECTS");
+    const dictionary = (handle: string, owner: string, entries: ReadonlyArray<readonly [string, string]>): void => {
+      this.g(0, "DICTIONARY");
+      this.g(5, handle);
+      this.g(330, owner);
+      this.g(100, "AcDbDictionary");
+      this.g(281, 1);
+
+      for (const [name, target] of entries) {
+        this.g(3, name);
+        this.g(350, target);
+      }
+    };
+
+    dictionary(H.rootDictionary, "0", [["ACAD_GROUP", H.groupDictionary], ["ACAD_LAYOUT", H.layoutDictionary]]);
+    dictionary(H.groupDictionary, H.rootDictionary, []);
+    dictionary(H.layoutDictionary, H.rootDictionary, [["Model", H.modelLayout], ["Layout1", H.paperLayout]]);
+
+    for (const [handle, name, record, tab, isModel] of [[H.modelLayout, "Model", H.modelRecord, 0, true], [H.paperLayout, "Layout1", H.paperRecord, 1, false]] as const) {
+      this.g(0, "LAYOUT");
+      this.g(5, handle);
+      this.g(330, H.layoutDictionary);
+      this.g(100, "AcDbPlotSettings");
+      this.g(1, "");
+      this.g(4, "A3");
+      this.g(6, "");
+      this.gn(40, 7.5); this.gn(41, 20); this.gn(42, 7.5); this.gn(43, 20);
+      this.gn(44, 420); this.gn(45, 297);
+      this.gn(46, 0); this.gn(47, 0); this.gn(48, 0); this.gn(49, 0);
+      this.gn(140, 0); this.gn(141, 0); this.gn(142, 1); this.gn(143, 1);
+      this.g(70, isModel ? 1024 : 0);
+      this.g(72, 1);
+      this.g(73, 0);
+      this.g(74, 5);
+      this.g(7, "");
+      this.g(75, 16);
+      this.g(76, 0);
+      this.g(77, 2);
+      this.g(78, 300);
+      this.gn(147, 1); this.gn(148, 0); this.gn(149, 0);
+      this.g(100, "AcDbLayout");
+      this.g(1, name);
+      this.g(70, 1);
+      this.g(71, tab);
+      this.gn(10, 0); this.gn(20, 0);
+      this.gn(11, 420); this.gn(21, 297);
+      this.gn(12, 0); this.gn(22, 0); this.gn(32, 0);
+      this.gn(14, 1e20); this.gn(24, 1e20); this.gn(34, 1e20);
+      this.gn(15, -1e20); this.gn(25, -1e20); this.gn(35, -1e20);
+      this.gn(146, 0);
+      this.gn(13, 0); this.gn(23, 0); this.gn(33, 0);
+      this.gn(16, 1); this.gn(26, 0); this.gn(36, 0);
+      this.gn(17, 0); this.gn(27, 1); this.gn(37, 0);
+      this.g(76, 1);
+      this.g(330, record);
+    }
+
+    this.endSection();
+  }
+}

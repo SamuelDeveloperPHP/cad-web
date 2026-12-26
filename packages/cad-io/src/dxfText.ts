@@ -14,6 +14,11 @@ function decodeEscapes(text: string): string {
     .replace(/%%[uUoO]/g, "");
 }
 
+// Nomes de camada e de bloco: só os escapes \U+XXXX (R2000 grava assim o que não é ASCII).
+export function decodeDxfName(name: string): string {
+  return name.replace(/\\U\+([0-9A-Fa-f]{4})/g, (_match, hex: string) => String.fromCodePoint(parseInt(hex, 16)));
+}
+
 export function decodeDxfText(text: string): string {
   return decodeEscapes(text);
 }

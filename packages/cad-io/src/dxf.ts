@@ -11,7 +11,7 @@ import {
 import { fitPointsToBezierChain, visualDegreesToWorldRadians, type Point2D } from "@cad-web/cad-geometry";
 import { aciToHex, trueColorToHex } from "./dxfColors";
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
-import { decodeDxfText, stripMtextFormatting } from "./dxfText";
+import { decodeDxfName, decodeDxfText, stripMtextFormatting } from "./dxfText";
 import { validateCadDocument } from "./json";
 
 /**
@@ -300,7 +300,7 @@ class DxfConverter {
         continue;
       }
 
-      const name = (record.str(2) ?? "").trim();
+      const name = decodeDxfName(record.str(2) ?? "").trim();
 
       if (name === "" || this.layerIds.has(name)) {
         continue;
@@ -344,7 +344,7 @@ class DxfConverter {
 
   // Camada da entidade; nomes ausentes na tabela entram com a cor padrão.
   layerOf(record: DxfRecord): string {
-    const name = (record.str(8) ?? "0").trim() || "0";
+    const name = decodeDxfName(record.str(8) ?? "0").trim() || "0";
     const known = this.layerIds.has(name);
     const id = this.registerLayer(name);
 
@@ -756,7 +756,7 @@ class DxfConverter {
   }
 
   private insert(record: DxfRecord, flip: boolean): CadEntity[] {
-    const name = (record.str(2) ?? "").trim();
+    const name = decodeDxfName(record.str(2) ?? "").trim();
 
     if (name === "") {
       return [];
@@ -820,7 +820,7 @@ class DxfConverter {
 
   // A cota vira uma referência ao bloco anônimo (*D1...) que o AutoCAD grava com a geometria já posicionada.
   private dimension(record: DxfRecord): CadEntity[] {
-    const name = (record.str(2) ?? "").trim();
+    const name = decodeDxfName(record.str(2) ?? "").trim();
 
     if (name === "") {
       this.skip("DIMENSION (without geometry block)");
@@ -1086,7 +1086,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
         end += 1;
       }
 
-      const name = (record.str(2) ?? record.str(3) ?? "").trim();
+      const name = decodeDxfName(record.str(2) ?? record.str(3) ?? "").trim();
       const lower = name.toLowerCase();
 
       if (name !== "" && !IGNORED_BLOCK_PREFIXES.some((prefix) => lower.startsWith(prefix))) {

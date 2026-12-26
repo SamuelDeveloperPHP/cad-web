@@ -1,0 +1,86 @@
+import { useEffect, useRef, useState } from "react";
+import type { DxfExportChoices } from "../../services/dxfExportService";
+
+type CadDxfExportDialogProps = Readonly<{
+  initialChoices: DxfExportChoices;
+  // Unidade de trabalho do desenho: é o que "Automática" vai gravar.
+  workingUnit: string;
+  busy: boolean;
+  onCancel(): void;
+  onExport(choices: DxfExportChoices): void;
+}>;
+
+// Opções da exportação DXF (versão do arquivo, unidade de saída e modo das cotas).
+export function CadDxfExportDialog(props: CadDxfExportDialogProps) {
+  const [choices, setChoices] = useState<DxfExportChoices>(props.initialChoices);
+  const exportButton = useRef<HTMLButtonElement | null>(null);
+
+  // O foco vai para o botão Exportar só ao abrir; trocar uma opção não pode roubá-lo do campo.
+  useEffect(() => {
+    exportButton.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !props.busy) {
+        props.onCancel();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [props.busy, props.onCancel]);
+
+  return (
+    <div className="cad-dialog-backdrop" role="presentation">
+      <form
+        className="cad-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cad-dxf-export-title"
+        onSubmit={(event) => {
+          event.preventDefault();
+          props.onExport(choices);
+        }}
+      >
+        <h2 id="cad-dxf-export-title">Exportar DXF</h2>
+
+        <label>
+          <span>Versão do arquivo</span>
+          <select value={choices.version} onChange={(event) => setChoices({ ...choices, version: event.target.value as DxfExportChoices["version"] })}>
+            <option value="R2018">AutoCAD 2018+ (R2018, UTF-8)</option>
+            <option value="R2000">AutoCAD 2000 (R2000, máxima compatibilidade)</option>
+          </select>
+        </label>
+
+        <label>
+          <span>Unidade do arquivo</span>
+          <select value={choices.unit} onChange={(event) => setChoices({ ...choices, unit: event.target.value as DxfExportChoices["unit"] })}>
+            <option value="auto">Automática (unidade de trabalho: {props.workingUnit})</option>
+            <option value="mm">Milímetros</option>
+            <option value="cm">Centímetros</option>
+            <option value="m">Metros</option>
+            <option value="km">Quilômetros</option>
+            <option value="um">Micrômetros</option>
+            <option value="in">Polegadas</option>
+          </select>
+        </label>
+
+        <label>
+          <span>Cotas</span>
+          <select value={choices.dimensions} onChange={(event) => setChoices({ ...choices, dimensions: event.target.value as DxfExportChoices["dimensions"] })}>
+            <option value="native">Cotas nativas (editáveis no AutoCAD)</option>
+            <option value="exploded">Explodidas (linhas, setas e texto soltos)</option>
+          </select>
+        </label>
+
+        <p className="cad-dialog-hint">Y para cima, camadas, blocos, estilos de texto e de cota são gravados. A espessura de linha da tela não é gravada.</p>
+
+        <div className="cad-dialog-actions">
+          <button type="button" onClick={props.onCancel} disabled={props.busy}>Cancelar</button>
+          <button ref={exportButton} type="submit" className="primary" disabled={props.busy}>{props.busy ? "Exportando…" : "Exportar"}</button>
+        </div>
+      </form>
+    </div>
+  );
+}

@@ -57,6 +57,7 @@ type CadRibbonProps = Readonly<{
   onImport(): void;
   onImportSvg(): void;
   onImportDxf(): void;
+  onExportDxf(): void;
   activeLayerName: string;
   activeLayerVisible: boolean;
   activeLayerLocked: boolean;
@@ -239,6 +240,10 @@ export function CadRibbon(props: CadRibbonProps) {
         <button className="cad-ribbon-btn" type="button" onClick={props.onExportSvg} title="Exportar SVG">
           <Upload size={20} />
           <span>Exp SVG</span>
+        </button>
+        <button className="cad-ribbon-btn" type="button" onClick={props.onExportDxf} title="Exportar DXF (AutoCAD R2000 e R2018)">
+          <Upload size={20} />
+          <span>Exp DXF</span>
         </button>
         <button className="cad-ribbon-btn danger" type="button" onClick={props.onClear} title="Limpar desenho">
           <Trash2 size={20} />

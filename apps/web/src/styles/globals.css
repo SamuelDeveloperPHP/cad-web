@@ -1013,6 +1013,84 @@ button {
   cursor: pointer;
 }
 
+/* Diálogo de opções (exportação DXF). */
+.cad-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 6, 23, 0.55);
+}
+
+.cad-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(420px, calc(100vw - 32px));
+  padding: 16px 18px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 10px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 13px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
+.cad-dialog h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.cad-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cad-dialog select {
+  padding: 6px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 6px;
+  background: #111827;
+  color: inherit;
+  font: inherit;
+}
+
+.cad-dialog-hint {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cad-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cad-dialog-actions button {
+  padding: 6px 14px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cad-dialog-actions button.primary {
+  border-color: rgba(56, 189, 248, 0.7);
+  background: rgba(56, 189, 248, 0.18);
+}
+
+.cad-dialog-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* Menu de contexto da ferramenta ativa (modos do grip), aberto com o botão direito sobre o canvas. */
 .cad-context-menu {
   position: absolute;

@@ -3,7 +3,9 @@ import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useRef, useState } from "react";
 import { useCadStore } from "../../state/useCadStore";
 import { downloadCadDocument, downloadSvgDocument, readCadDocumentFile, readDxfDocumentFile, readSvgDocumentFile } from "../../services/cadJsonExport";
+import { DEFAULT_DXF_EXPORT_CHOICES, describeDxfExport, downloadBlob, exportDxfDocument, loadDxfExportChoices, storeDxfExportChoices, type DxfExportChoices } from "../../services/dxfExportService";
 import { createToolKeyboardEvent } from "../../tools/toolEvents";
+import { CadDxfExportDialog } from "./CadDxfExportDialog";
 import { CadCanvas } from "./CadCanvas";
 import { CadCommandLine } from "./CadCommandLine";
 import { CadDiagnosticPanel } from "./CadDiagnosticPanel";
@@ -31,6 +33,8 @@ export function CadEditor() {
   const dxfFileInputRef = useRef<HTMLInputElement | null>(null);
   // Resumo da última importação DXF (o que entrou, o que foi ignorado e avisos), fechado pelo usuário.
   const [dxfReport, setDxfReport] = useState<Readonly<{ title: string; lines: ReadonlyArray<string>; error: boolean }> | null>(null);
+  const [dxfExportChoices, setDxfExportChoices] = useState<DxfExportChoices | null>(null);
+  const [dxfExporting, setDxfExporting] = useState(false);
   const cad = useCadStore();
 
   useEffect(() => {
@@ -79,6 +83,28 @@ export function CadEditor() {
     dxfFileInputRef.current?.click();
   };
 
+  const handleOpenDxfExport = () => {
+    setDxfExportChoices(typeof localStorage === "undefined" ? DEFAULT_DXF_EXPORT_CHOICES : loadDxfExportChoices());
+  };
+
+  const handleExportDxf = (choices: DxfExportChoices) => {
+    storeDxfExportChoices(choices);
+    setDxfExporting(true);
+
+    exportDxfDocument(cad.document, { version: choices.version, unit: choices.unit, dimensions: choices.dimensions })
+      .then(({ blob, report }) => {
+        const filename = "cad-web-drawing.dxf";
+        downloadBlob(blob, filename);
+        setDxfExportChoices(null);
+        setDxfReport({ title: "DXF exported", error: false, lines: describeDxfExport(report, filename) });
+      })
+      .catch((error: unknown) => {
+        setDxfExportChoices(null);
+        setDxfReport({ title: "DXF export failed", error: true, lines: [error instanceof Error ? error.message : "Unexpected error while exporting the file."] });
+      })
+      .finally(() => setDxfExporting(false));
+  };
+
   const handleCreateLayer = () => {
     const name = window.prompt("Nome da nova layer", `Layer ${cad.document.layers.length + 1}`)?.trim();
 
@@ -116,6 +142,7 @@ export function CadEditor() {
         }}
         onImportSvg={handleImportSvgClick}
         onImportDxf={handleImportDxfClick}
+        onExportDxf={handleOpenDxfExport}
         onExportSvg={() => {
           if (confirmLargeExport()) {
             downloadSvgDocument(cad.document);
@@ -144,6 +171,7 @@ export function CadEditor() {
         onImport={handleImportClick}
         onImportSvg={handleImportSvgClick}
         onImportDxf={handleImportDxfClick}
+        onExportDxf={handleOpenDxfExport}
         activeLayerName={activeLayerName}
         activeLayerVisible={activeLayer?.visible ?? true}
         activeLayerLocked={activeLayer?.locked ?? false}
@@ -272,6 +300,15 @@ export function CadEditor() {
             });
         }}
       />
+      {dxfExportChoices !== null && (
+        <CadDxfExportDialog
+          initialChoices={dxfExportChoices}
+          workingUnit={cad.document.displayUnit || cad.document.units}
+          busy={dxfExporting}
+          onCancel={() => setDxfExportChoices(null)}
+          onExport={handleExportDxf}
+        />
+      )}
       {dxfReport !== null && (
         <aside className={`cad-import-report ${dxfReport.error ? "error" : ""}`} role="status" aria-live="polite">
           <div className="cad-import-report-title">

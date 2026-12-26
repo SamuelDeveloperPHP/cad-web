@@ -10,6 +10,7 @@ type CadTopMenuProps = Readonly<{
   onImportSvg(): void;
   onImportDxf(): void;
   onExportSvg(): void;
+  onExportDxf(): void;
   onUndo(): void;
   onRedo(): void;
 }>;
@@ -67,12 +68,13 @@ export function CadTopMenu(props: CadTopMenuProps) {
           </div>
         </div>
         <div className="cad-qat-menu">
-          <button className="cad-qat-btn" type="button" aria-haspopup="menu" title="Exportar arquivo (JSON, SVG)">
+          <button className="cad-qat-btn" type="button" aria-haspopup="menu" title="Exportar arquivo (JSON, SVG, DXF)">
             <FileDown size={17} />
           </button>
           <div className="cad-qat-dropdown" role="menu">
             <button type="button" role="menuitem" onClick={props.onSave}>Exportar JSON</button>
             <button type="button" role="menuitem" onClick={props.onExportSvg}>Exportar SVG</button>
+            <button type="button" role="menuitem" onClick={props.onExportDxf}>Exportar DXF…</button>
           </div>
         </div>
         <span className="cad-qat-sep" />
