@@ -14,8 +14,10 @@
     "dev:watch": "tsc -b --watch --preserveWatchOutput",
     "build": "tsc -b && npm run build --workspace @cad-web/web",
     "preview": "npm run preview --workspace @cad-web/web",
-    "test": "tsc -b && npm run test --workspaces --if-present",
-    "typecheck": "tsc -b"
+    "test": "tsc -b && npm run test --workspaces --if-present && npm run test:scripts",
+    "typecheck": "tsc -b",
+    "migrate:library": "vite-node scripts/migrate-library/migrate-library.mjs --",
+    "test:scripts": "vitest run --root scripts/migrate-library"
   },
   "devDependencies": {
     "typescript": "^5.8.0",

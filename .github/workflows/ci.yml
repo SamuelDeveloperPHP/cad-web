@@ -38,6 +38,9 @@ jobs:
       - name: Testes unitários (todos os workspaces)
         run: npm run test --workspaces --if-present
 
+      - name: Testes do script de migração de bibliotecas
+        run: npm run test:scripts
+
       - name: Build de produção do app web
         run: npm run build --workspace @cad-web/web
 

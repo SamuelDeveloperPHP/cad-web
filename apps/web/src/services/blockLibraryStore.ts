@@ -217,6 +217,25 @@ export function adoptLibrary(library: BlockLibrary): BlockLibrary {
   return result.library;
 }
 
+/**
+ * Acrescenta as bibliotecas de uma migração às do usuário numa só alteração. Com `replace`, uma biblioteca do
+ * usuário com o mesmo id (migração anterior da mesma pasta) é substituída; sem ele, vira uma cópia com id novo.
+ */
+export function addMigratedLibraries(libraries: ReadonlyArray<BlockLibrary>, replace: boolean): ReadonlyArray<BlockLibrary> {
+  let current = snapshot.userLibraries;
+  const added: BlockLibrary[] = [];
+
+  for (const library of libraries) {
+    const result = addImportedLibrary(current, library, builtInLibraryIds(), replace ? "replace" : "copy");
+
+    current = result.libraries;
+    added.push(result.library);
+  }
+
+  update(() => current);
+  return added;
+}
+
 /** Biblioteca do usuário pelo id (para publicar na nuvem). */
 export function findUserLibrary(libraryId: string): BlockLibrary | undefined {
   return snapshot.userLibraries.find((library) => library.id === libraryId);

@@ -13,7 +13,7 @@ import {
   type LibraryEntry
 } from "@cad-web/cad-library";
 import { convertUnit } from "@cad-web/cad-geometry";
-import { Cloud, CloudUpload, Copy, Download, FolderPlus, Globe, Lock, Pencil, Plus, RefreshCw, Search, Trash2, Upload } from "lucide-react";
+import { Cloud, CloudUpload, Copy, Download, FileInput, FolderPlus, Globe, Lock, Pencil, Plus, RefreshCw, Search, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   deleteUserLibrary,
@@ -42,6 +42,7 @@ import {
 import type { LibraryVisibility } from "../../services/apiClient";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { LibraryMigrateDialog } from "./CadLibraryMigrateDialog";
 import { libraryThumbnail } from "./libraryThumbnail";
 
 type Filter = LibraryDiscipline | "todas" | "usuario" | "nuvem";
@@ -137,6 +138,7 @@ export function CadLibraryPanel({ cad }: { cad: CadStore }) {
   const [status, setStatus] = useState("");
   const [conflict, setConflict] = useState<Readonly<{ block: LibraryBlock; names: ReadonlyArray<string>; insert: boolean }> | null>(null);
   const [editing, setEditing] = useState<Readonly<{ library: BlockLibrary; block: LibraryBlock }> | null>(null);
+  const [migrating, setMigrating] = useState(false);
   const currentCloud = cloud.libraries.find((entry) => entry.cloudId === cloudLibraryId) ?? null;
   const fileInput = useRef<HTMLInputElement | null>(null);
 
@@ -252,6 +254,9 @@ export function CadLibraryPanel({ cad }: { cad: CadStore }) {
         </select>
         <button type="button" className="cad-cloud-btn" title="Importar uma biblioteca de um arquivo (.json)" onClick={() => fileInput.current?.click()}>
           <Upload size={14} /> Importar
+        </button>
+        <button type="button" className="cad-cloud-btn" title="Migrar arquivos DXF (ou uma pasta) da biblioteca antiga para bibliotecas do CAD-WEB" data-testid="library-migrate-button" onClick={() => setMigrating(true)}>
+          <FileInput size={14} /> Importar DXF
         </button>
         <input
           ref={fileInput}
@@ -496,6 +501,20 @@ export function CadLibraryPanel({ cad }: { cad: CadStore }) {
             escolha importar a versão da biblioteca com um nome novo ou continuar com a definição que já está no desenho.
           </p>
         </Modal>
+      )}
+
+      {migrating && (
+        <LibraryMigrateDialog
+          onClose={(message, firstLibraryId) => {
+            setMigrating(false);
+
+            if (message !== null) {
+              setFilter("usuario");
+              setUserLibraryId(firstLibraryId ?? "");
+              setStatus(message);
+            }
+          }}
+        />
       )}
 
       {editing !== null && (
