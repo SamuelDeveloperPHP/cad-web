@@ -15,6 +15,18 @@ export interface AppEnv {
   readonly corsOrigins: readonly string[] | undefined;
   /** Nivel de log do pino (trace, debug, info, warn, error, fatal). */
   readonly logLevel: string;
+  /** Endereco publico do editor (base dos links dos e-mails). */
+  readonly appUrl: string | undefined;
+  /** smtp envia de verdade; log so registra no log. Padrao: smtp se SMTP_HOST existir. */
+  readonly mailTransport: 'smtp' | 'log';
+  readonly smtp: {
+    readonly host: string | undefined;
+    readonly port: number;
+    readonly secure: boolean;
+    readonly user: string | undefined;
+    readonly pass: string | undefined;
+    readonly from: string | undefined;
+  };
 }
 
 /** Le e valida as variaveis de ambiente, usando padroes de desenvolvimento. */
@@ -36,6 +48,17 @@ export function loadEnv(): AppEnv {
 
   const logLevel = process.env.LOG_LEVEL ?? 'info';
 
+  const smtpPort = Number.parseInt(process.env.SMTP_PORT || '587', 10);
+  if (Number.isNaN(smtpPort) || smtpPort <= 0) {
+    throw new Error(`SMTP_PORT invalida: "${process.env.SMTP_PORT}"`);
+  }
+  // Variavel vazia (ex.: docker-compose sem valor) conta como ausente.
+  const transportRaw = process.env.MAIL_TRANSPORT || undefined;
+  if (transportRaw !== undefined && transportRaw !== 'smtp' && transportRaw !== 'log') {
+    throw new Error(`MAIL_TRANSPORT invalido: "${transportRaw}" (use smtp ou log)`);
+  }
+  const mailTransport = transportRaw ?? (process.env.SMTP_HOST ? 'smtp' : 'log');
+
   return {
     port,
     nodeEnv,
@@ -43,6 +66,17 @@ export function loadEnv(): AppEnv {
     jwtSecret: process.env.JWT_SECRET,
     corsOrigins,
     logLevel,
+    appUrl: process.env.APP_URL || undefined,
+    mailTransport,
+    smtp: {
+      host: process.env.SMTP_HOST,
+      port: smtpPort,
+      // Porta 465 usa TLS direto; as demais, STARTTLS quando disponivel.
+      secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : smtpPort === 465,
+      user: process.env.SMTP_USER || undefined,
+      pass: process.env.SMTP_PASS || undefined,
+      from: process.env.MAIL_FROM || undefined,
+    },
   };
 }
 

@@ -71,10 +71,12 @@ export function userRoutes({ db }: AppDeps): Router {
       res.status(422).json({ error: 'ValidationError', issues: parsed.error.issues });
       return;
     }
-    const patch: { role?: string; passwordHash?: string } = {};
+    const patch: { role?: string; passwordHash?: string; sessionsValidFrom?: Date } = {};
     if (parsed.data.role !== undefined) patch.role = parsed.data.role;
     if (parsed.data.password !== undefined) {
       patch.passwordHash = await hashPassword(parsed.data.password);
+      // A senha foi redefinida pelo admin: sessoes abertas com a senha antiga caem.
+      patch.sessionsValidFrom = new Date();
     }
     // Papel anterior, para constar no registro da mudanca.
     const before = await findUserInTenant(db, auth.tenantId, req.params.userId);

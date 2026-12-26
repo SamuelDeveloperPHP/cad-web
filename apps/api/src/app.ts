@@ -23,6 +23,9 @@ import { authRateLimiter, buildCors } from './middleware/security.js';
 import { notFound } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import type { AppDatabase } from './db/client.js';
+import type { Mailer } from './modules/mail/mailer.js';
+import { invitationRoutes } from './modules/invitations/invitations.routes.js';
+import { recoveryRoutes } from './modules/auth/recovery.routes.js';
 
 /** Dependencias injetadas na aplicacao; facilita trocar o banco nos testes. */
 export interface AppDeps {
@@ -34,6 +37,10 @@ export interface AppDeps {
   rateLimit?: boolean;
   /** Logger pino para o log de requisicoes; ausente desliga o log (testes). */
   logger?: Logger;
+  /** Envio de e-mails (convites e redefinicao de senha). */
+  mailer: Mailer;
+  /** Endereco publico do editor, base dos links dos e-mails (ex.: https://host/app/). */
+  appUrl: string;
 }
 
 /**
@@ -64,15 +71,16 @@ export function createApp(deps: AppDeps): Express {
 
   // Rotas publicas de autenticacao (com rate limit).
   if (deps.rateLimit ?? true) {
-    v1.use('/auth', authRateLimiter(), authRoutes(deps));
+    v1.use('/auth', authRateLimiter(), authRoutes(deps), recoveryRoutes(deps));
   } else {
-    v1.use('/auth', authRoutes(deps));
+    v1.use('/auth', authRoutes(deps), recoveryRoutes(deps));
   }
 
   // Rotas protegidas: exigem um token valido (autenticacao aplicada uma vez).
   const secure = express.Router();
   secure.use(authenticate(deps.jwtSecret, deps.db));
   secure.use('/', accountRoutes(deps));
+  secure.use('/users/invitations', invitationRoutes(deps));
   secure.use('/users', userRoutes(deps));
   secure.use('/audit', auditRoutes(deps));
   secure.use('/libraries', libraryRoutes(deps));

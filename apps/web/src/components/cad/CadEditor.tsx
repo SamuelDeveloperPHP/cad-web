@@ -14,6 +14,7 @@ import { CadRightPanel } from "./CadRightPanel";
 import { CadStatusBar } from "./CadStatusBar";
 import { CadTopMenu } from "./CadTopMenu";
 import { CadCloudPanel } from "./CadCloudPanel";
+import { initialAccessLink } from "../../services/accessLink";
 import { CadAttributeDialogs } from "./CadBlockPanel";
 
 type DisplayUnitInput = ConstructorParameters<typeof ChangeDisplayUnitCommand>[0];
@@ -39,7 +40,8 @@ export function CadEditor() {
   const [dxfExporting, setDxfExporting] = useState(false);
   const cad = useCadStore();
   // Controla a abertura do painel de desenhos na nuvem (backend).
-  const [cloudOpen, setCloudOpen] = useState(false);
+  // Abre o painel Nuvem direto quando a página veio de um link de convite ou de redefinição de senha.
+  const [cloudOpen, setCloudOpen] = useState(initialAccessLink !== null);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -379,7 +381,7 @@ export function CadEditor() {
 
       <CadAttributeDialogs cad={cad} />
 
-      <CadCloudPanel cad={cad} open={cloudOpen && cad.blockEdit === null} onClose={() => setCloudOpen(false)} />
+      <CadCloudPanel cad={cad} accessLink={initialAccessLink} open={cloudOpen && cad.blockEdit === null} onClose={() => setCloudOpen(false)} />
     </section>
   );
 }

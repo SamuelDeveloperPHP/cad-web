@@ -6,11 +6,17 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "auth.register": "Empresa criada",
   "auth.login": "Login",
   "auth.login_failed": "Tentativa de login com senha errada",
+  "auth.password_reset_requested": "Redefinição de senha pedida",
+  "auth.password_reset_completed": "Senha redefinida pelo link",
   "account.password_changed": "Senha própria alterada",
   "user.created": "Usuário cadastrado",
   "user.role_changed": "Papel do usuário alterado",
   "user.password_reset": "Senha do usuário redefinida",
   "user.deleted": "Usuário removido",
+  "invite.created": "Convite enviado",
+  "invite.resent": "Convite reenviado",
+  "invite.revoked": "Convite revogado",
+  "invite.accepted": "Convite aceito",
   "project.created": "Projeto criado",
   "project.updated": "Projeto alterado",
   "project.deleted": "Projeto excluído",
@@ -34,6 +40,7 @@ export const AUDIT_SUBJECTS: ReadonlyArray<Readonly<{ id: string; label: string 
   { id: "", label: "Tudo" },
   { id: "auth", label: "Login e cadastro" },
   { id: "user", label: "Usuários" },
+  { id: "invite", label: "Convites" },
   { id: "project", label: "Projetos e membros" },
   { id: "drawing", label: "Desenhos" },
   { id: "branch", label: "Branches" },
@@ -64,6 +71,9 @@ export function auditDetailText(event: ApiAuditEvent): string {
     case "user.role_changed":
       parts.push(`${tenantRoleLabel(str("from") ?? "—")} → ${tenantRoleLabel(str("to") ?? "—")}`);
       break;
+    case "invite.created":
+    case "invite.resent":
+    case "invite.accepted":
     case "user.created":
     case "user.deleted":
       if (str("role")) parts.push(tenantRoleLabel(str("role")!));

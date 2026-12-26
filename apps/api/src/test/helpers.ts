@@ -36,3 +36,12 @@ export async function addUserAndLogin(
   const login = await request(app).post('/api/v1/auth/login').send({ email, password: 'segredo123' });
   return { id: created.body.user.id as string, token: login.body.token as string };
 }
+
+/** Extrai o token de um link `?invite=` / `?reset=` do texto de um e-mail. */
+export function tokenFromMail(text: string, key: 'invite' | 'reset'): string {
+  const match = new RegExp(`[?&]${key}=([A-Za-z0-9_-]+)`).exec(text);
+  if (!match?.[1]) {
+    throw new Error(`Sem link ${key} no e-mail`);
+  }
+  return match[1];
+}

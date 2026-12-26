@@ -35,6 +35,16 @@ services:
       LOG_LEVEL: info
       # Troque por um segredo forte e secreto em producao real.
       JWT_SECRET: ${JWT_SECRET:-troque-este-segredo-em-producao-0123456789}
+      # Endereco publico do editor: base dos links dos e-mails de convite e de redefinicao de senha.
+      APP_URL: ${APP_URL:-http://localhost:8085/app/}
+      # E-mail: sem SMTP_HOST os e-mails so vao para o log (nada e entregue).
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-NexoCAD <nao-responda@localhost>}
     # Aplica as migrations e so entao sobe o servidor.
     command: sh -c "node dist/db/migrate.js && node dist/server.js"
     ports:

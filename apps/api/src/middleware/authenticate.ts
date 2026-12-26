@@ -32,6 +32,14 @@ export function authenticate(jwtSecret: string, db: AppDatabase) {
       res.status(401).json({ error: 'Unauthorized', message: 'Token invalido ou expirado' });
       return;
     }
+    // Sessoes emitidas antes de uma redefinicao de senha deixam de valer.
+    if (
+      user.sessionsValidFrom &&
+      claims.iat < Math.floor(user.sessionsValidFrom.getTime() / 1000)
+    ) {
+      res.status(401).json({ error: 'Unauthorized', message: 'Sessao encerrada: entre novamente' });
+      return;
+    }
     // Disponibiliza a identidade autenticada (com o papel atual) para os handlers seguintes.
     req.user = { id: user.id, tenantId: user.tenantId, role: user.role, email: user.email };
     next();

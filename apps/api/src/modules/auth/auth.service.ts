@@ -53,8 +53,13 @@ export async function signToken(claims: TokenClaims, secret: string): Promise<st
     .sign(key);
 }
 
+/** Claims de um token ja verificado, com o instante de emissao (segundos desde 1970). */
+export interface VerifiedClaims extends TokenClaims {
+  iat: number;
+}
+
 /** Valida um JWT e devolve as claims; lanca se invalido, adulterado ou expirado. */
-export async function verifyToken(token: string, secret: string): Promise<TokenClaims> {
+export async function verifyToken(token: string, secret: string): Promise<VerifiedClaims> {
   const key = new TextEncoder().encode(secret);
   // Fixa o algoritmo esperado para evitar ataques de confusao de algoritmo.
   const { payload } = await jwtVerify(token, key, { algorithms: [JWT_ALG] });
@@ -66,5 +71,5 @@ export async function verifyToken(token: string, secret: string): Promise<TokenC
     throw new Error('Token sem as claims obrigatorias');
   }
 
-  return { sub, tid, role };
+  return { sub, tid, role, iat: typeof payload.iat === 'number' ? payload.iat : 0 };
 }

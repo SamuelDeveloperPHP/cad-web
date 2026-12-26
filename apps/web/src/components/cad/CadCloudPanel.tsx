@@ -16,6 +16,8 @@ import { CadHistorySection } from "./CadHistorySection";
 import { CadMergeRequestsSection } from "./CadMergeRequestsSection";
 import { CadProjectAccessSection } from "./CadProjectAccessSection";
 import { CadAuditSection } from "./CadAuditSection";
+import { CadForgotPassword, CadInviteAccept, CadResetPassword } from "./CadAccessLinks";
+import type { AccessLink } from "../../services/accessLink";
 import { CadTeamSection } from "./CadTeamSection";
 import { projectRoleLabel } from "./cloudRoles";
 
@@ -27,6 +29,8 @@ export interface CloudPanelCad {
 
 type CadCloudPanelProps = Readonly<{
   cad: CloudPanelCad;
+  // Link de convite / redefinição aberto pelo e-mail (consumido uma vez).
+  accessLink?: AccessLink | null;
   open: boolean;
   onClose(): void;
 }>;
@@ -41,8 +45,10 @@ function payloadToDocument(payload: Record<string, unknown>): CadDocument {
   return parseCadDocument(JSON.stringify(payload));
 }
 
-export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+export function CadCloudPanel({ cad, accessLink = null, open, onClose }: CadCloudPanelProps) {
+  const [mode, setMode] = useState<"login" | "register" | "forgot">(accessLink?.kind === "forgot" ? "forgot" : "login");
+  // Convite ou redefinição em andamento: tem prioridade sobre o resto do painel.
+  const [link, setLink] = useState<AccessLink | null>(accessLink !== null && accessLink.kind !== "forgot" ? accessLink : null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [tenantName, setTenantName] = useState("");
@@ -140,7 +146,13 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
       setPassword("");
       await refreshProjects();
     } catch (err) {
-      fail(err);
+      // No login, o 401 é "credenciais inválidas" (e não sessão encerrada): mostra a mensagem da API.
+      if (err instanceof ApiError && err.status === 401 && session === null) {
+        setError(err.message);
+        setNotice(null);
+      } else {
+        fail(err);
+      }
     } finally {
       setBusy(false);
     }
@@ -251,7 +263,34 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
           {error !== null && <p className="cad-cloud-msg error">{error}</p>}
           {notice !== null && <p className="cad-cloud-msg notice">{notice}</p>}
 
-          {session === null ? (
+          {link !== null && link.kind === "invite" ? (
+            <CadInviteAccept
+              token={link.token}
+              onCancel={() => setLink(null)}
+              onAccepted={(accepted) => {
+                setLink(null);
+                setSession(accepted);
+                setNotice(`Bem-vindo(a), ${accepted.user.email}!`);
+                void refreshProjects().catch(fail);
+              }}
+            />
+          ) : link !== null && link.kind === "reset" ? (
+            <CadResetPassword
+              token={link.token}
+              onCancel={() => {
+                setLink(null);
+                setMode("forgot");
+              }}
+              onDone={() => {
+                setLink(null);
+                handleLogout();
+                setMode("login");
+                setNotice("Senha redefinida. Entre com a nova senha.");
+              }}
+            />
+          ) : session === null && mode === "forgot" ? (
+            <CadForgotPassword initialEmail={email} onBack={() => setMode("login")} />
+          ) : session === null ? (
             <form className="cad-cloud-form" onSubmit={handleAuth}>
               <div className="cad-cloud-tabs">
                 <button
@@ -306,6 +345,11 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
               <button type="submit" className="cad-cloud-btn primary" disabled={busy}>
                 {mode === "register" ? "Criar e entrar" : "Entrar"}
               </button>
+              {mode === "login" && (
+                <button type="button" className="cad-cloud-ghost" onClick={() => { setError(null); setNotice(null); setMode("forgot"); }}>
+                  Esqueci minha senha
+                </button>
+              )}
             </form>
           ) : (
             <>

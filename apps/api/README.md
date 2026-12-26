@@ -52,6 +52,14 @@ Veja `.env.example`. Para subir o servidor sao obrigatorias `DATABASE_URL` e
 `NODE_ENV` (development), `CORS_ORIGINS` (lista separada por virgula; ausente
 reflete a origem — defina em producao), `LOG_LEVEL` (info).
 
+E-mail (convites e redefinicao de senha): `APP_URL` (endereco publico do editor,
+base dos links; obrigatorio em producao, ex.: `https://seu-dominio/app/`),
+`SMTP_HOST`, `SMTP_PORT` (587), `SMTP_SECURE` (`true` com TLS direto; padrao
+`true` so na porta 465), `SMTP_USER`, `SMTP_PASS` e `MAIL_FROM` (obrigatorio com
+SMTP). `MAIL_TRANSPORT=smtp|log`: o padrao e `smtp` quando ha `SMTP_HOST` e `log`
+caso contrario — no modo `log` o e-mail inteiro (com o link) vai para o log do
+servidor e nada e entregue (o convite devolve o link na resposta so fora de producao).
+
 ## Comandos
 
 ```bash
@@ -72,6 +80,12 @@ npm run migrate -w @cad-web/api      # aplica as migrations no DATABASE_URL
 | GET    | `/health/ready`         | nao       | Readiness (checa o banco)                   |
 | POST   | `/api/v1/auth/register` | nao       | Cria empresa + usuario admin, devolve token |
 | POST   | `/api/v1/auth/login`    | nao       | Autentica e devolve token                   |
+| POST   | `/api/v1/auth/forgot-password` | nao | Pede o link de redefinicao (202 sempre igual) |
+| POST   | `/api/v1/auth/reset-password`  | nao | Troca a senha pelo token do e-mail (204)    |
+| POST   | `/api/v1/auth/invitations/lookup` | nao | Dados do convite a partir do token       |
+| POST   | `/api/v1/auth/invitations/accept` | nao | Aceita o convite, define a senha, devolve token |
+| GET/POST | `/api/v1/users/invitations` | admin | Lista convites pendentes / convida por e-mail |
+| POST/DELETE | `/api/v1/users/invitations/:id/resend`, `/:id` | admin | Reenvia (link novo) / revoga |
 | GET    | `/api/v1/me`            | sim       | Usuario autenticado + empresa               |
 | GET    | `/api/v1/users`         | sim       | Usuarios da empresa (isolado por tenant)    |
 | POST   | `/api/v1/users`         | admin     | Cadastra usuario (email, senha, papel)      |
@@ -136,4 +150,4 @@ rodar so a API: `docker compose up --build api`.
 
 Seguir a fase 8 do roadmap: papeis/permissoes (RBAC), projetos e desenhos,
 branches e commits (snapshot JSON imutavel), merge requests e integracao com o
-app web. Refresh tokens e verificacao de e-mail quando necessario.
+app web. Refresh tokens quando necessario.

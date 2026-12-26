@@ -101,6 +101,24 @@ export interface AuditFilters {
   to?: string;
 }
 
+/** Convite pendente de aceite (nunca traz o token: ele so existe no e-mail). */
+export interface ApiInvitation {
+  id: string;
+  email: string;
+  role: TenantRole;
+  invitedByEmail: string | null;
+  expiresAt: string;
+  createdAt: string;
+  expired: boolean;
+}
+
+/** Resultado de criar/reenviar um convite; `devLink` so vem em desenvolvimento, sem SMTP. */
+export interface InvitationResult {
+  invitation: { id: string; email: string; role: TenantRole; expiresAt: string; createdAt: string };
+  emailSent: boolean;
+  devLink?: string;
+}
+
 export interface ApiMember {
   userId: string;
   email: string;
@@ -311,6 +329,30 @@ export const api = {
       method: "POST",
       body: { email, password },
     });
+  },
+  lookupInvitation(token: string): Promise<{ invitation: { email: string; role: TenantRole; tenantName: string; expiresAt: string } }> {
+    return apiFetch("/api/v1/auth/invitations/lookup", { method: "POST", body: { token } });
+  },
+  acceptInvitation(token: string, password: string): Promise<AuthResponse> {
+    return apiFetch<AuthResponse>("/api/v1/auth/invitations/accept", { method: "POST", body: { token, password } });
+  },
+  forgotPassword(email: string): Promise<{ message: string }> {
+    return apiFetch("/api/v1/auth/forgot-password", { method: "POST", body: { email } });
+  },
+  resetPassword(token: string, password: string): Promise<void> {
+    return apiFetch<void>("/api/v1/auth/reset-password", { method: "POST", body: { token, password } });
+  },
+  listInvitations(): Promise<{ invitations: ApiInvitation[] }> {
+    return apiFetch("/api/v1/users/invitations", { auth: true });
+  },
+  createInvitation(email: string, role: TenantRole): Promise<InvitationResult> {
+    return apiFetch("/api/v1/users/invitations", { method: "POST", body: { email, role }, auth: true });
+  },
+  resendInvitation(id: string): Promise<InvitationResult> {
+    return apiFetch(`/api/v1/users/invitations/${id}/resend`, { method: "POST", auth: true });
+  },
+  revokeInvitation(id: string): Promise<void> {
+    return apiFetch<void>(`/api/v1/users/invitations/${id}`, { method: "DELETE", auth: true });
   },
   me(): Promise<{ user: ApiUser; tenant: ApiTenant | null }> {
     return apiFetch<{ user: ApiUser; tenant: ApiTenant | null }>("/api/v1/me", { auth: true });

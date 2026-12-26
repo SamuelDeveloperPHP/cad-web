@@ -39,7 +39,8 @@ export async function createTenantWithAdmin(
 
 /** Busca um usuario pelo e-mail (unico globalmente nesta fatia). */
 export async function findUserByEmail(db: AppDatabase, email: string): Promise<User | undefined> {
-  const rows = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  // Sem diferenciar maiusculas: "Ana@x.com" e "ana@x.com" sao a mesma conta.
+  const rows = await db.select().from(users).where(sql`lower(${users.email}) = lower(${email})`).limit(1);
   return rows[0];
 }
 
@@ -135,7 +136,7 @@ export async function updateUserGuarded(
   db: AppDatabase,
   tenantId: string,
   id: string,
-  patch: { role?: string; passwordHash?: string },
+  patch: { role?: string; passwordHash?: string; sessionsValidFrom?: Date },
 ): Promise<GuardedResult<User>> {
   return db.transaction(async (tx) => {
     const target = (

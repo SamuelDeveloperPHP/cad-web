@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { KeyRound, Trash2, UserPlus } from "lucide-react";
-import { api, type ApiUser, type TenantRole } from "../../services/apiClient";
+import { KeyRound, Mail, RefreshCw, Trash2, UserPlus, X } from "lucide-react";
+import { api, type ApiInvitation, type ApiUser, type InvitationResult, type TenantRole } from "../../services/apiClient";
 import { TENANT_ROLE_LABELS, tenantRoleLabel } from "./cloudRoles";
 
 type CadTeamSectionProps = Readonly<{
@@ -24,14 +24,20 @@ export function CadTeamSection({ me, onChanged, onError, onNotice }: CadTeamSect
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<TenantRole>("member");
+  const [invitations, setInvitations] = useState<ApiInvitation[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<TenantRole>("member");
 
   const reload = useCallback(async () => {
     try {
       setUsers((await api.listUsers()).users);
+      if (isAdmin) {
+        setInvitations((await api.listInvitations()).invitations);
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : "Erro inesperado.");
     }
-  }, [onError]);
+  }, [onError, isAdmin]);
 
   useEffect(() => {
     void reload();
@@ -48,6 +54,23 @@ export function CadTeamSection({ me, onChanged, onError, onNotice }: CadTeamSect
     } finally {
       setBusy(false);
     }
+  };
+
+  // Texto do aviso após convidar/reenviar: diz se o e-mail saiu e, sem SMTP (dev), mostra o link.
+  const inviteNotice = (result: InvitationResult, verb: string): string => {
+    const base = result.emailSent
+      ? `Convite ${verb} para ${result.invitation.email}.`
+      : `Convite ${verb} para ${result.invitation.email}, mas o e-mail não pôde ser enviado: use "Reenviar" ou confira a configuração de e-mail do servidor.`;
+    return result.devLink ? `${base} (Sem SMTP, modo desenvolvimento) Link: ${result.devLink}` : base;
+  };
+
+  const sendInvite = (event: FormEvent): void => {
+    event.preventDefault();
+    void run(async () => {
+      const result = await api.createInvitation(inviteEmail.trim(), inviteRole);
+      setInviteEmail("");
+      return inviteNotice(result, "enviado");
+    });
   };
 
   const addUser = (event: FormEvent): void => {
@@ -135,6 +158,71 @@ export function CadTeamSection({ me, onChanged, onError, onNotice }: CadTeamSect
           </div>
         ))}
       </div>
+
+      {isAdmin && invitations.length > 0 && (
+        <div className="cad-cloud-list" data-testid="pending-invitations" aria-label="Convites pendentes">
+          {invitations.map((invitation) => (
+            <div key={invitation.id} className="cad-team-row">
+              <span className="cad-team-email" title={invitation.email}>
+                {invitation.email}
+                <em>
+                  {" "}· convite pendente · {tenantRoleLabel(invitation.role)}
+                  {invitation.expired ? " · expirado" : ` · vence em ${new Date(invitation.expiresAt).toLocaleDateString("pt-BR")}`}
+                </em>
+              </span>
+              <button
+                type="button"
+                className="cad-cloud-ghost"
+                disabled={busy}
+                title="Reenviar o convite (o link anterior deixa de valer)"
+                aria-label={`Reenviar convite para ${invitation.email}`}
+                onClick={() => void run(async () => inviteNotice(await api.resendInvitation(invitation.id), "reenviado"))}
+              >
+                <RefreshCw size={13} />
+              </button>
+              <button
+                type="button"
+                className="cad-cloud-ghost"
+                disabled={busy}
+                title="Revogar o convite"
+                aria-label={`Revogar convite de ${invitation.email}`}
+                onClick={() =>
+                  void run(async () => {
+                    await api.revokeInvitation(invitation.id);
+                    return `Convite de ${invitation.email} revogado.`;
+                  })
+                }
+              >
+                <X size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {isAdmin && (
+        <form className="cad-team-add" onSubmit={sendInvite} data-testid="invite-form">
+          <input
+            className="cad-cloud-input"
+            type="email"
+            placeholder="Convidar por e-mail"
+            aria-label="E-mail do convidado"
+            value={inviteEmail}
+            onChange={(event) => setInviteEmail(event.target.value)}
+            required
+          />
+          <select className="cad-cloud-input" aria-label="Papel do convidado" value={inviteRole} onChange={(event) => setInviteRole(event.target.value as TenantRole)}>
+            {ROLES.map((value) => (
+              <option key={value} value={value}>
+                {TENANT_ROLE_LABELS[value]}
+              </option>
+            ))}
+          </select>
+          <button type="submit" className="cad-cloud-btn primary" disabled={busy}>
+            <Mail size={14} /> Convidar
+          </button>
+        </form>
+      )}
 
       {isAdmin && (
         <form className="cad-team-add" onSubmit={addUser}>

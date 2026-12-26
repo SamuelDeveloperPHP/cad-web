@@ -29,6 +29,8 @@ export const users = pgTable(
     passwordHash: text('password_hash').notNull(),
     // Papel na empresa: admin | member | guest (ver modules/rbac/permissions.ts).
     role: text('role').notNull().default('admin'),
+    // Tokens de acesso emitidos antes deste instante deixam de valer (redefinicao de senha).
+    sessionsValidFrom: timestamp('sessions_valid_from', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -296,6 +298,40 @@ export const auditEvents = pgTable(
   ],
 );
 
+/**
+ * Links de uso unico enviados por e-mail: convite para entrar na empresa (`invite`) e
+ * redefinicao de senha (`reset`). So o hash SHA-256 do token e guardado; o token em si
+ * existe apenas no link do e-mail.
+ */
+export const userTokens = pgTable(
+  'user_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    // invite | reset
+    purpose: text('purpose').notNull(),
+    email: text('email').notNull(),
+    // Reset: usuario dono da senha. Convite: nulo (o usuario ainda nao existe).
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    // Convite: papel na empresa que o convidado recebe.
+    role: text('role'),
+    invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    // Usado (aceito/concluido) ou revogado: o link nao vale mais.
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('user_tokens_hash_unique').on(table.tokenHash),
+    index('user_tokens_tenant_purpose_idx').on(table.tenantId, table.purpose),
+    index('user_tokens_email_idx').on(table.email),
+  ],
+);
+
 /** Tipos inferidos para uso nas camadas de servico e apresentacao. */
 export type Tenant = typeof tenants.$inferSelect;
 export type User = typeof users.$inferSelect;
@@ -305,6 +341,7 @@ export type Drawing = typeof drawings.$inferSelect;
 export type Branch = typeof branches.$inferSelect;
 export type Commit = typeof commits.$inferSelect;
 export type MergeRequest = typeof mergeRequests.$inferSelect;
+export type UserToken = typeof userTokens.$inferSelect;
 export type AuditEventRow = typeof auditEvents.$inferSelect;
 export type BlockLibraryRow = typeof blockLibraries.$inferSelect;
 export type MergeRequestReview = typeof mergeRequestReviews.$inferSelect;
