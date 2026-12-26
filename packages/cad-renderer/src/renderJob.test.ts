@@ -191,3 +191,44 @@ describe("DocumentRenderJob", () => {
     expect(stats.visibleEntities).toBe(1);
   });
 });
+
+describe("hachura no renderer", () => {
+  const hatchEntity = (extra: Record<string, unknown> = {}): CadEntity => ({
+    id: "h1",
+    layerId: "layer_0",
+    type: "hatch",
+    loops: [{ points: [{ x: 10, y: 10 }, { x: 110, y: 10 }, { x: 110, y: 110 }, { x: 10, y: 110 }] }],
+    fill: "pattern",
+    pattern: { name: "ANSI31", scale: 1, angle: 0 },
+    ...extra
+  }) as CadEntity;
+
+  it("o padrão vira um único traço com as linhas recortadas e vem antes dos demais traços", () => {
+    const { context, strokes, calls } = createRecordingContext();
+    const line = { id: "l1", layerId: "layer_0", type: "line", start: { x: 0, y: 0 }, end: { x: 50, y: 50 } } as CadEntity;
+    const stats = renderDocument2D(context, documentWith([line, hatchEntity()]), { origin: { x: 0, y: 0 }, scale: 4 });
+
+    expect(stats.renderedEntities).toBe(2);
+    // O primeiro traço é o da hachura (muitas linhas); o da linha vem depois.
+    expect(strokes.length).toBe(2);
+    expect(strokes[0]!.segments).toBeGreaterThan(20);
+    expect(strokes[1]!.segments).toBe(1);
+    expect(calls.indexOf("stroke")).toBeLessThan(calls.lastIndexOf("stroke"));
+  });
+
+  it("a hachura sólida preenche com evenodd e não traça linhas", () => {
+    const { context, strokes, calls } = createRecordingContext();
+    renderDocument2D(context, documentWith([hatchEntity({ fill: "solid", pattern: undefined })]), viewport);
+
+    expect(calls).toContain("fill");
+    expect(strokes).toHaveLength(0);
+  });
+
+  it("um padrão mais denso que 2,5 px por linha vira fundo translúcido", () => {
+    const { context, strokes, calls } = createRecordingContext();
+    renderDocument2D(context, documentWith([hatchEntity()]), { origin: { x: 0, y: 0 }, scale: 0.5 });
+
+    expect(calls).toContain("fill");
+    expect(strokes).toHaveLength(0);
+  });
+});

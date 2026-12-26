@@ -47,6 +47,7 @@ const toolLabels: Record<ActiveCadTool, string> = {
   ellipse: "Ellipse",
   ellipseArc: "Ellipse Arc",
   text: "Text",
+  hatch: "Hatch",
   spline: "Spline",
   block: "Block",
   blockBase: "Base Point",

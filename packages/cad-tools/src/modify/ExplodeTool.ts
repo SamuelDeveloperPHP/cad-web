@@ -1,16 +1,18 @@
 import {
   ExplodeEntitiesCommand,
   explodeBlockReference,
+  hatchPatternFill,
   type CadDocument,
   type CadEntity,
   type EntityId,
+  type HatchEntity,
   type ExplodeEntityPair,
   type LineEntity,
   type PolylineEntity,
   type RectangleEntity,
   getEntityById
 } from "@cad-web/cad-core";
-import { explodePolylineToLines, explodeRectangleToLines, type SegmentGeometry } from "@cad-web/cad-geometry";
+import { explodePolylineToLines, explodeRectangleToLines, flattenHatchLoop, type SegmentGeometry } from "@cad-web/cad-geometry";
 import type { CadTool } from "../contracts/CadTool";
 import type { ToolContext } from "../contracts/ToolContext";
 import type { ToolKeyboardEvent, ToolPointerEvent } from "../contracts/ToolEvent";
@@ -139,7 +141,7 @@ export class ExplodeTool implements CadTool {
       const message = this.mode === "burst"
         ? "[Burst] Nothing to burst: select block inserts"
         : unsupportedCount > 0
-          ? "[Explode] Nothing to explode: only blocks, rectangles and polylines can be exploded (splines, ellipses, circles, arcs, lines and texts are already primitives)"
+          ? "[Explode] Nothing to explode: only blocks, hatches, rectangles and polylines can be exploded (splines, ellipses, circles, arcs, lines and texts are already primitives)"
           : "[Explode] Nothing to explode";
       context.showMessage(message);
       return { type: "error", message };
@@ -201,6 +203,10 @@ function explodeEntityToPair(entity: CadEntity, document: CadDocument, burst = f
     return explodePolyline(entity);
   }
 
+  if (entity.type === "hatch") {
+    return explodeHatch(entity);
+  }
+
   return null;
 }
 
@@ -234,6 +240,39 @@ function explodePolyline(entity: PolylineEntity): ExplodeEntityPair | null {
     originalEntity: entity,
     resultEntities: segments.map((segment, index) => buildLineEntity(entity, segment, index))
   };
+}
+
+// O padrão vira as linhas que a tela desenha; a hachura sólida, os contornos como polylines fechadas.
+function explodeHatch(entity: HatchEntity): ExplodeEntityPair | null {
+  const appearance = {
+    ...(entity.color !== undefined ? { color: entity.color } : {}),
+    ...(entity.lineThickness !== undefined ? { lineThickness: entity.lineThickness } : {})
+  };
+
+  if (entity.fill === "pattern") {
+    const { segments } = hatchPatternFill(entity);
+    const lines = segments.map((segment, index): LineEntity => ({
+      id: createExplodeLineId(entity.id, index),
+      layerId: entity.layerId || "layer_0",
+      type: "line",
+      start: segment.start,
+      end: segment.end,
+      ...appearance
+    }));
+
+    return lines.length === 0 ? null : { originalEntity: entity, resultEntities: lines };
+  }
+
+  const outlines = entity.loops.map((loop, index): PolylineEntity => ({
+    id: createExplodeId("polyline", entity.id, index),
+    layerId: entity.layerId || "layer_0",
+    type: "polyline",
+    points: flattenHatchLoop(loop),
+    closed: true,
+    ...appearance
+  }));
+
+  return outlines.length === 0 ? null : { originalEntity: entity, resultEntities: outlines };
 }
 
 function buildLineEntity(

@@ -156,9 +156,9 @@ describe("cad-io JSON", () => {
       ...createEmptyDocument("doc_invalid"),
       entities: [
         {
-          id: "hatch_001",
+          id: "wall_001",
           layerId: "layer_0",
-          type: "hatch",
+          type: "wall",
           points: []
         }
       ]

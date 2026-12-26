@@ -1,5 +1,5 @@
 import type { AttributeDefinition, CadDocument, EntityId, TextEntity } from "@cad-web/cad-core";
-import type { Point2D, SnapEntity, SnapResult } from "@cad-web/cad-geometry";
+import type { HatchIslandStyle, Point2D, SnapEntity, SnapResult } from "@cad-web/cad-geometry";
 import type { ToolPointerEvent } from "./ToolEvent";
 import type { CadCommand, CadPreview } from "./ToolResult";
 
@@ -62,6 +62,22 @@ export type AttributeDefinitionRequest = Readonly<{
   onCancel(): void;
 }>;
 
+// O que a hachura usa ao ser criada: preenchimento sólido ou padrão (da biblioteca), escala, ângulo e ilhas.
+export type HatchSettings = Readonly<{
+  fill: "solid" | "pattern";
+  pattern: string;
+  scale: number;
+  // Graus, anti-horário na tela.
+  angle: number;
+  islands: HatchIslandStyle;
+}>;
+
+export type HatchSettingsRequest = Readonly<{
+  initial: HatchSettings;
+  onConfirm(settings: HatchSettings): void;
+  onCancel(): void;
+}>;
+
 export interface ToolContext {
   // O contexto fornece apenas capacidades controladas para impedir que ferramentas alterem o documento diretamente.
   readonly document: CadDocument;
@@ -91,6 +107,8 @@ export interface ToolContext {
   // Janelas de atributos. Sem elas (ex.: testes e automação) a inserção usa os valores padrão.
   requestAttributeValues?(request: AttributeValuesRequest): void;
   requestAttributeDefinition?(request: AttributeDefinitionRequest): void;
+  // Janela de configuração da hachura. Sem ela a ferramenta usa as últimas configurações.
+  requestHatchSettings?(request: HatchSettingsRequest): void;
 
   cancelCurrentTool(): void;
 }

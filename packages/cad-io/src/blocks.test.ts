@@ -36,7 +36,7 @@ describe("blocks in JSON", () => {
     const document = documentWithBlock();
 
     expect(() => serializeCadDocument({ ...document, blocks: [VALVE, VALVE] })).toThrow(CadIoValidationError);
-    expect(() => serializeCadDocument({ ...document, blocks: [{ ...VALVE, entities: [{ id: "x", layerId: "layer_0", type: "hatch" } as any] }] })).toThrow("$.blocks[0].entities[0].type");
+    expect(() => serializeCadDocument({ ...document, blocks: [{ ...VALVE, entities: [{ id: "x", layerId: "layer_0", type: "wall" } as any] }] })).toThrow("$.blocks[0].entities[0].type");
     expect(() => serializeCadDocument({ ...document, entities: [{ ...document.entities[0]!, scaleX: 0 } as any] })).toThrow("Block scale must not be zero");
   });
 });

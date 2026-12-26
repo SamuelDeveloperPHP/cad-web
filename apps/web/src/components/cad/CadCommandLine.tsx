@@ -23,6 +23,7 @@ const toolPrompts: Record<ActiveCadTool, string> = {
   ellipse: "[Ellipse] Specify center point",
   ellipseArc: "[Ellipse Arc] Specify center point",
   text: "[Text] Specify insertion point",
+  hatch: "[Hatch] Pick internal point or [Select objects/seTtings]",
   spline: "[Spline] Specify first point",
   block: "[Block] Select objects, then run BLOCK",
   blockBase: "[Base] Specify the new base point",

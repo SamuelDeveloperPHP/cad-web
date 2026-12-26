@@ -1,6 +1,7 @@
-import { addVector, boundingBoxContainsPoint, fitPointsToBezierChain, reflectAngleAcrossAxis, reflectionMatrix, rotationMatrix, scaleMatrix, transformPoint, type BoundingBox, type DimensionArrowType, type Point2D, type TextHorizontalAlign, type TextVerticalAlign } from "@cad-web/cad-geometry";
+import { addVector, boundingBoxContainsPoint, fitPointsToBezierChain, reflectAngleAcrossAxis, reflectionMatrix, rotationMatrix, scaleMatrix, transformPoint, type BoundingBox, type DimensionArrowType, type HatchFamily, type HatchIslandStyle, type HatchLoop, type Point2D, type TextHorizontalAlign, type TextVerticalAlign } from "@cad-web/cad-geometry";
 import { createDimensionStyleFromPreset, getDimensionStylePresetById } from "./dimensionStylePresets";
 import { mirrorBlockReference } from "./blocks";
+import { mirrorHatch, moveHatch, rotateHatch, scaleHatch, stretchHatch } from "./hatchEntity";
 
 export type EntityId = string;
 
@@ -209,7 +210,28 @@ export type BlockDefinition = Readonly<{
   entities: ReadonlyArray<CadEntity>;
 }>;
 
-export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity;
+// Preenchimento de uma região fechada: cor sólida ou padrão de linhas (ANSI31, BRICK...). Os contornos são laços
+// fechados com arcos por bulge (ver cad-geometry/hatch.ts); o padrão é escalado e girado em torno da origem do desenho.
+export type HatchPattern = Readonly<{
+  // Nome do padrão da biblioteca ou de um padrão importado; families (ângulos visuais, como no .pat) o define quando
+  // o nome não está na biblioteca ou foi editado.
+  name: string;
+  scale: number;
+  // Graus, anti-horário na tela.
+  angle: number;
+  families?: ReadonlyArray<HatchFamily>;
+}>;
+
+export type HatchEntity = BaseEntity & Readonly<{
+  type: "hatch";
+  loops: ReadonlyArray<HatchLoop>;
+  fill: "solid" | "pattern";
+  // Presente quando fill === "pattern".
+  pattern?: HatchPattern;
+  islands?: HatchIslandStyle;
+}>;
+
+export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity | HatchEntity;
 
 export type CadLayer = Readonly<{
   id: string;
@@ -1495,6 +1517,10 @@ export function moveEntity(entity: CadEntity, displacement: Point2D): CadEntity 
     return { ...entity, position: addVector(entity.position, displacement) };
   }
 
+  if (entity.type === "hatch") {
+    return moveHatch(entity, displacement);
+  }
+
   return entity;
 }
 
@@ -1633,6 +1659,10 @@ export function rotateEntity(entity: CadEntity, pivot: Point2D, angleRadians: nu
     return transformSpline(entity, (point) => transformPoint(point, matrix));
   }
 
+  if (entity.type === "hatch") {
+    return rotateHatch(entity, rotationMatrix(angleRadians, pivot), angleRadians);
+  }
+
   if (entity.type === "text") {
     // O rotate gira o ponto de inserção pelo pivô e soma o ângulo à linha de base.
     const matrix = rotationMatrix(angleRadians, pivot);
@@ -1734,6 +1764,10 @@ export function scaleEntity(entity: CadEntity, pivot: Point2D, factor: number): 
     return transformSpline(entity, (point) => transformPoint(point, matrix));
   }
 
+  if (entity.type === "hatch") {
+    return scaleHatch(entity, matrix, factor);
+  }
+
   if (entity.type === "text") {
     // O scale move o ponto de inserção e multiplica a altura; a rotação se mantém.
     return {
@@ -1819,6 +1853,10 @@ export function mirrorEntity(entity: CadEntity, axisStart: Point2D, axisEnd: Poi
 
   if (entity.type === "text") {
     return mirrorTextEntity(entity, transformPoint(entity.position, matrix), axisAngle);
+  }
+
+  if (entity.type === "hatch") {
+    return mirrorHatch(entity, matrix);
   }
 
   if (entity.type === "spline") {
@@ -1969,6 +2007,11 @@ export function stretchEntity(entity: CadEntity, window: BoundingBox, displaceme
     return boundingBoxContainsPoint(window, entity.position)
       ? { ...entity, position: move(entity.position) }
       : entity;
+  }
+
+  if (entity.type === "hatch") {
+    // Os vértices dentro da janela andam; os arcos (bulges) acompanham o vértice de partida.
+    return stretchHatch(entity, window, move);
   }
 
   if (entity.type === "dimension") {
@@ -2559,3 +2602,5 @@ export * from "./dimensionStylePresets";
 export * from "./spatial";
 export * from "./array";
 export * from "./blocks";
+export { detectHatchBoundary, hatchBoundaryPaths, selectedHatchBoundary } from "./hatchBoundary";
+export { hatchArea, hatchBoundingBox, hatchFamilies, hatchFillLoopIndexes, hatchPatternFill, transformHatchByMatrix } from "./hatchEntity";

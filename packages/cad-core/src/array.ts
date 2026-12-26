@@ -7,6 +7,7 @@ import {
   getPolylineTransformAtSample,
   offsetPoint,
   rotatePointAroundCenter,
+  rotationMatrix,
   samplePathByCount,
   validatePathArrayParams,
   validatePolarArrayParams,
@@ -21,6 +22,7 @@ import {
   type RectangularArrayParams,
   type Vector2D
 } from "@cad-web/cad-geometry";
+import { moveHatch, rotateHatch } from "./hatchEntity";
 import type {
   AlignedDimensionDef,
   AngularDimensionDef,
@@ -101,6 +103,10 @@ export function cloneCadEntityWithOffset(
 
   if (entity.type === "block") {
     return { ...entity, id: newId, position: offsetPoint(entity.position, offset) };
+  }
+
+  if (entity.type === "hatch") {
+    return { ...moveHatch(entity, offset), id: newId };
   }
 
   if (entity.type === "spline") {
@@ -348,6 +354,10 @@ export function rotateCadEntityAroundCenter(
     };
   }
 
+  if (entity.type === "hatch") {
+    return { ...rotateHatch(entity, rotationMatrix(angleRadians, center), angleRadians), id: newId };
+  }
+
   if (entity.type === "spline") {
     const rotate = (point: Point2D) => rotatePointAroundCenter(point, center, angleRadians);
     return {
@@ -546,6 +556,10 @@ function referencePointForEntity(entity: CadEntity): Point2D {
 
   if (entity.type === "spline") {
     return entity.controlPoints[0] ?? { x: 0, y: 0 };
+  }
+
+  if (entity.type === "hatch") {
+    return entity.loops[0]?.points[0] ?? { x: 0, y: 0 };
   }
 
   if (entity.type === "polyline") {

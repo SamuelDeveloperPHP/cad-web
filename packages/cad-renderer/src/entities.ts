@@ -1,5 +1,5 @@
-import { resolveDimensionStyle, type CadDocument, type DimensionEntity, type TextEntity } from "@cad-web/cad-core";
-import { estimateTextLineWidth, textLayout, buildLinearDimensionGeometry, buildAlignedDimensionGeometry, buildRadiusDimensionGeometry, buildDiameterDimensionGeometry, buildAngularDimensionGeometry, type Point2D } from "@cad-web/cad-geometry";
+import { hatchFamilies, hatchFillLoopIndexes, hatchPatternFill, resolveDimensionStyle, type CadDocument, type DimensionEntity, type HatchEntity, type TextEntity } from "@cad-web/cad-core";
+import { estimateTextLineWidth, textLayout, buildLinearDimensionGeometry, buildAlignedDimensionGeometry, buildRadiusDimensionGeometry, buildDiameterDimensionGeometry, buildAngularDimensionGeometry, hatchBulgeArc, hatchLoopBulge, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
 import { worldToScreen } from "./viewport";
 import type { Viewport } from "./types";
 
@@ -295,5 +295,102 @@ export function renderTextEntity(context: CanvasRenderingContext2D, entity: Text
     context.restore();
   }
 
+  context.restore();
+}
+
+// Abaixo deste espaçamento em pixels as linhas do padrão viram um fundo uniforme (evita moiré e custo inútil).
+export const HATCH_MIN_SPACING_PX = 2.5;
+const HATCH_DENSE_FILL_ALPHA = 0.3;
+
+// Acrescenta o laço ao caminho atual, em pixels; os trechos com bulge viram arcos exatos do Canvas.
+function appendHatchLoop(context: CanvasRenderingContext2D, loop: HatchLoop, viewport: Viewport): void {
+  const count = loop.points.length;
+
+  if (count < 3) {
+    return;
+  }
+
+  const first = worldToScreen(loop.points[0]!, viewport);
+  context.moveTo(first.x, first.y);
+
+  for (let index = 0; index < count; index += 1) {
+    const from = loop.points[index]!;
+    const to = loop.points[(index + 1) % count]!;
+    const arc = hatchBulgeArc(from, to, hatchLoopBulge(loop, index));
+
+    if (arc !== null) {
+      const center = worldToScreen(arc.center, viewport);
+      context.arc(center.x, center.y, arc.radius * viewport.scale, arc.startAngle, arc.startAngle + arc.sweep, arc.sweep < 0);
+    } else if (index < count - 1) {
+      const point = worldToScreen(to, viewport);
+      context.lineTo(point.x, point.y);
+    }
+  }
+
+  context.closePath();
+}
+
+/**
+ * Desenha a hachura: preenchimento sólido (evenodd, com os laços do estilo de ilhas) ou as linhas do padrão já
+ * recortadas ao contorno. A cor é a do traço configurado no contexto. Padrões densos demais para a escala atual
+ * viram um fundo translúcido; padrões truncados (contorno enorme com espaçamento mínimo) também.
+ */
+export function renderHatchEntity(context: CanvasRenderingContext2D, entity: HatchEntity, viewport: Viewport): void {
+  context.save();
+  context.setLineDash([]);
+  context.fillStyle = context.strokeStyle;
+
+  const fillRegion = (alpha: number): void => {
+    context.globalAlpha *= alpha;
+    context.beginPath();
+
+    for (const index of hatchFillLoopIndexes(entity)) {
+      appendHatchLoop(context, entity.loops[index]!, viewport);
+    }
+
+    context.fill("evenodd");
+    context.globalAlpha /= alpha;
+  };
+
+  if (entity.fill === "solid") {
+    fillRegion(1);
+    context.restore();
+    return;
+  }
+
+  const families = hatchFamilies(entity);
+  const scale = entity.pattern?.scale ?? 1;
+  const spacing = Math.min(...families.map((family) => Math.abs(family.offset.y) * scale), Number.POSITIVE_INFINITY);
+
+  if (families.length === 0) {
+    // Padrão desconhecido e sem definição: só o contorno, para a hachura continuar visível e selecionável.
+    context.beginPath();
+    for (const loop of entity.loops) appendHatchLoop(context, loop, viewport);
+    context.stroke();
+    context.restore();
+    return;
+  }
+
+  const fill = hatchPatternFill(entity);
+
+  if (spacing * viewport.scale < HATCH_MIN_SPACING_PX || (fill.truncated && fill.segments.length === 0)) {
+    fillRegion(HATCH_DENSE_FILL_ALPHA);
+    context.restore();
+    return;
+  }
+
+  context.lineWidth = Math.min(context.lineWidth, 1);
+  // Os pontos do padrão (traço de comprimento zero) só aparecem com a ponta arredondada.
+  context.lineCap = "round";
+  context.beginPath();
+
+  for (const segment of fill.segments) {
+    const start = worldToScreen(segment.start, viewport);
+    const end = worldToScreen(segment.end, viewport);
+    context.moveTo(start.x, start.y);
+    context.lineTo(end.x, end.y);
+  }
+
+  context.stroke();
   context.restore();
 }

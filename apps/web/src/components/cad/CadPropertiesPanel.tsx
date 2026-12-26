@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
-import { blockReferenceScale, findBlockDefinition, referenceAttributes, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
-import { lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
+import { hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
+import { HATCH_PATTERNS, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
 import { workingLengthFormat } from "../../services/workingUnits";
 
 // Rótulos dos terminadores de cota exibidos no seletor de setas.
@@ -453,6 +453,64 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
                 <PropertyRow label={`Area (${len.unit}²)`}><PropertyInput value={len.formatArea(Math.PI * ellipse.radiusX * ellipse.radiusY)} readOnly /></PropertyRow>
               </>
             )}
+          </>
+        );
+      })()}
+
+      {entity.type === "hatch" && (() => {
+        const hatch = entity as HatchEntity;
+        // Trocar o preenchimento ou o padrão grava só o que muda; o contorno nunca é tocado.
+        const updatePattern = (patch: Partial<NonNullable<HatchEntity["pattern"]>>) => {
+          const current = hatch.pattern ?? { name: HATCH_PATTERNS[0]!.name, scale: 1, angle: 0 };
+          const { families: _families, ...rest } = current;
+          // Escolher outro padrão da biblioteca descarta famílias próprias (vindas de um DXF), que valiam só para o antigo.
+          const next = patch.name !== undefined && patch.name !== current.name ? { ...rest, ...patch } : { ...current, ...patch };
+          handleUpdateSingle(hatch.id, { pattern: next } as any);
+        };
+        const libraryNames = HATCH_PATTERNS.map(item => item.name);
+        const custom = hatch.pattern !== undefined && !libraryNames.includes(hatch.pattern.name);
+        return (
+          <>
+            <PropertyRow label="Fill">
+              <select
+                value={hatch.fill}
+                disabled={isLocked}
+                style={selectStyle(isLocked)}
+                onChange={e => {
+                  const fill = e.target.value as "solid" | "pattern";
+                  handleUpdateSingle(hatch.id, (fill === "solid" ? { fill } : { fill, pattern: hatch.pattern ?? { name: HATCH_PATTERNS[0]!.name, scale: 1, angle: 0 } }) as any);
+                }}
+              >
+                <option value="pattern">Pattern</option>
+                <option value="solid">Solid</option>
+              </select>
+            </PropertyRow>
+            {hatch.fill === "pattern" && hatch.pattern !== undefined && (
+              <>
+                <PropertyRow label="Pattern">
+                  <select value={hatch.pattern.name} disabled={isLocked} style={selectStyle(isLocked)} onChange={e => updatePattern({ name: e.target.value })}>
+                    {custom && <option value={hatch.pattern.name}>{hatch.pattern.name}</option>}
+                    {HATCH_PATTERNS.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+                  </select>
+                </PropertyRow>
+                <PropertyRow label="Scale"><PropertyInput value={String(hatch.pattern.scale)} readOnly={isLocked} type="number" onChange={val => { const scale = parseNumber(val, hatch.pattern!.scale); if (scale > 0) updatePattern({ scale }); }} /></PropertyRow>
+                <PropertyRow label="Angle (°)"><PropertyInput value={String(Number(hatch.pattern.angle.toFixed(4)))} readOnly={isLocked} type="number" onChange={val => updatePattern({ angle: parseNumber(val, hatch.pattern!.angle) })} /></PropertyRow>
+              </>
+            )}
+            <PropertyRow label="Islands">
+              <select
+                value={hatch.islands ?? "normal"}
+                disabled={isLocked}
+                style={selectStyle(isLocked)}
+                onChange={e => handleUpdateSingle(hatch.id, { islands: e.target.value === "normal" ? undefined : e.target.value } as any)}
+              >
+                <option value="normal">Normal</option>
+                <option value="outer">Outer</option>
+                <option value="ignore">Ignore</option>
+              </select>
+            </PropertyRow>
+            <PropertyRow label="Loops"><PropertyInput value={`${hatch.loops.length} (${hatchFillLoopIndexes(hatch).length} filled)`} readOnly /></PropertyRow>
+            <PropertyRow label={`Area (${len.unit}²)`}><PropertyInput value={len.formatArea(hatchArea(hatch))} readOnly /></PropertyRow>
           </>
         );
       })()}

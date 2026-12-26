@@ -1,4 +1,4 @@
-import { expandBlockReference, getDocumentSpatialIndex, resolveDimensionStyle, type CadDocument, type CadEntity, type DimensionEntity, type EntityId } from "@cad-web/cad-core";
+import { expandBlockReference, getDocumentSpatialIndex, resolveDimensionStyle, type CadDocument, type CadEntity, type DimensionEntity, type EntityId, type HatchEntity } from "@cad-web/cad-core";
 import {
   buildAlignedDimensionGeometry,
   buildAngularDimensionGeometry,
@@ -10,6 +10,8 @@ import {
   distancePointToEllipse,
   distancePointToSegment,
   distancePointToText,
+  flattenHatchLoop,
+  pointInHatch,
   nearestOnBezierChain,
   rotationMatrix,
   transformPoint,
@@ -44,7 +46,7 @@ export function findNearestEntityId(document: CadDocument, options: HitTestOptio
   }
 
   for (const entity of candidates) {
-    const candidateDistance = entityDistance(entity, options.worldPoint, document);
+    const candidateDistance = entityDistance(entity, options.worldPoint, document, options.toleranceWorld);
 
     if (candidateDistance <= options.toleranceWorld && candidateDistance < nearestDistance) {
       nearestId = entity.id;
@@ -59,7 +61,7 @@ export function findNearestEntityId(document: CadDocument, options: HitTestOptio
  * Distância do ponto à geometria da entidade (infinito quando o tipo não é selecionável pelo contorno).
  * Referências de bloco valem a menor distância entre as peças expandidas (em camadas visíveis).
  */
-export function entityDistance(entity: CadEntity, point: Point2D, document: CadDocument): number {
+export function entityDistance(entity: CadEntity, point: Point2D, document: CadDocument, toleranceWorld = 0): number {
   const options = { worldPoint: point };
   let candidateDistance = Number.POSITIVE_INFINITY;
 
@@ -68,7 +70,7 @@ export function entityDistance(entity: CadEntity, point: Point2D, document: CadD
 
     for (const child of expandBlockReference(document.blocks, entity, document)) {
       if (!hidden.has(child.layerId || "layer_0")) {
-        candidateDistance = Math.min(candidateDistance, entityDistance(child, point, document));
+        candidateDistance = Math.min(candidateDistance, entityDistance(child, point, document, toleranceWorld));
       }
     }
 
@@ -118,6 +120,8 @@ export function entityDistance(entity: CadEntity, point: Point2D, document: CadD
       candidateDistance = distancePointToDimension(options.worldPoint, entity, document);
     } else if (entity.type === "spline") {
       candidateDistance = entity.controlPoints.length >= 4 ? nearestOnBezierChain(entity.controlPoints, options.worldPoint).distance : Number.POSITIVE_INFINITY;
+    } else if (entity.type === "hatch") {
+      candidateDistance = distancePointToHatch(options.worldPoint, entity, toleranceWorld);
     } else if (entity.type === "text") {
       // O texto é apanhado clicando em qualquer ponto do seu bloco, não só no contorno.
       candidateDistance = distancePointToText(options.worldPoint, entity);
@@ -126,6 +130,28 @@ export function entityDistance(entity: CadEntity, point: Point2D, document: CadD
     }
 
   return candidateDistance;
+}
+
+/**
+ * A hachura é apanhada pelo contorno e por qualquer ponto da região preenchida. Dentro da região a distância é
+ * quase a tolerância, para que linhas e outras entidades que passam por baixo continuem vencendo o clique.
+ */
+function distancePointToHatch(point: Point2D, entity: HatchEntity, toleranceWorld: number): number {
+  let nearest = Number.POSITIVE_INFINITY;
+
+  for (const loop of entity.loops) {
+    const points = flattenHatchLoop(loop);
+
+    for (let index = 0; index < points.length; index += 1) {
+      nearest = Math.min(nearest, distancePointToSegment(point, points[index]!, points[(index + 1) % points.length]!));
+    }
+  }
+
+  if (pointInHatch(point, entity.loops, entity.islands ?? "normal")) {
+    nearest = Math.min(nearest, toleranceWorld * 0.99);
+  }
+
+  return nearest;
 }
 
 function distancePointToPolyline(point: Point2D, points: ReadonlyArray<Point2D>, closed: boolean): number {

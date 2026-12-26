@@ -1,4 +1,4 @@
-import { expandBlockReference, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type LineEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
+import { expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type LineEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
 import type { CadJsonExportOptions } from "./json";
 import { CAD_IO_APPLICATION, CAD_IO_SCHEMA_VERSION, validateCadDocument } from "./json";
 
@@ -155,6 +155,10 @@ function serializeEntityToSvg(entity: CadEntity, precision: number, document: an
     return serializeBlockReferenceToSvg(entity, precision, document);
   }
 
+  if (entity.type === "hatch") {
+    return serializeHatchToSvg(entity, precision);
+  }
+
   return "";
 }
 
@@ -223,6 +227,54 @@ function serializeSplineToSvg(entity: SplineEntity, precision: number): string {
   return `<path id="${escapeSvgAttribute(entity.id)}" data-layer-id="${escapeSvgAttribute(entity.layerId)}" data-entity-type="spline" d="${commands.join(" ")}" />`;
 }
 
+/**
+ * Contorno do laço em comandos SVG: os trechos com bulge viram arcos (A), com o mesmo sentido do documento
+ * (Y para baixo): bulge positivo gira no sentido dos ângulos crescentes, que no SVG é sweep-flag 1.
+ */
+function hatchLoopPath(loop: HatchLoop, precision: number): string {
+  const point = (p: Point2D) => `${formatNumber(p.x, precision)} ${formatNumber(p.y, precision)}`;
+  const count = loop.points.length;
+  const commands = [`M ${point(loop.points[0]!)}`];
+
+  for (let index = 0; index < count; index += 1) {
+    const to = loop.points[(index + 1) % count]!;
+    const arc = hatchBulgeArc(loop.points[index]!, to, hatchLoopBulge(loop, index));
+
+    if (arc !== null) {
+      commands.push(`A ${formatNumber(arc.radius, precision)} ${formatNumber(arc.radius, precision)} 0 ${Math.abs(arc.sweep) > Math.PI ? 1 : 0} ${arc.sweep > 0 ? 1 : 0} ${point(to)}`);
+    } else if (index < count - 1) {
+      commands.push(`L ${point(to)}`);
+    }
+  }
+
+  commands.push("Z");
+  return commands.join(" ");
+}
+
+/**
+ * A hachura vira um grupo: preenchimento sólido (evenodd com os laços do estilo de ilhas) ou o contorno mais um
+ * traçado com as linhas do padrão já recortadas. O JSON em data-cad-entity garante a ida e volta exata.
+ */
+function serializeHatchToSvg(entity: HatchEntity, precision: number): string {
+  const loopIndexes = hatchFillLoopIndexes(entity);
+  const fillColor = entity.color !== undefined ? escapeSvgAttribute(entity.color) : "currentColor";
+  const id = `id="${escapeSvgAttribute(entity.id)}" data-layer-id="${escapeSvgAttribute(entity.layerId)}" data-entity-type="hatch"`;
+
+  if (entity.fill === "solid") {
+    const d = loopIndexes.map((index) => hatchLoopPath(entity.loops[index]!, precision)).join(" ");
+    return `<path ${id} fill="${fillColor}" fill-rule="evenodd" stroke="none" d="${d}" />`;
+  }
+
+  const fill = hatchPatternFill(entity);
+  const outline = entity.loops.map((loop) => hatchLoopPath(loop, precision)).join(" ");
+  const lines = fill.segments
+    .map((segment) => `M ${formatNumber(segment.start.x, precision)} ${formatNumber(segment.start.y, precision)} L ${formatNumber(segment.end.x, precision)} ${formatNumber(segment.end.y, precision)}`)
+    .join(" ");
+
+  // O contorno da hachura em si não é desenhado (só as linhas do padrão), como no AutoCAD.
+  return `<g ${id}${fill.truncated ? ` data-truncated="true"` : ""}><path d="${outline}" fill="none" stroke="none" />${lines === "" ? "" : `<path d="${lines}" fill="none" />`}</g>`;
+}
+
 function serializePolylineToSvg(entity: PolylineEntity, precision: number): string {
   // O exportador escolhe <polygon> para closed=true e <polyline> para abertas, conforme convencao SVG.
   const pointsAttribute = entity.points
@@ -241,7 +293,7 @@ function serializePolylineToSvg(entity: PolylineEntity, precision: number): stri
   ].join(" ");
 }
 
-import { bezierChainBoundingBox, textBoundingBox, textLayout, arcBoundingBox, arcEndPoint, arcStartPoint, arcSweepAngle, ellipseArcBoundingBox, ellipsePointAtParam, normalizeEllipseSweep, buildAlignedDimensionGeometry, buildLinearDimensionGeometry, buildRadiusDimensionGeometry, buildDiameterDimensionGeometry, buildAngularDimensionGeometry } from "@cad-web/cad-geometry";
+import { hatchBulgeArc, hatchLoopBulge, type HatchLoop, type Point2D, bezierChainBoundingBox, textBoundingBox, textLayout, arcBoundingBox, arcEndPoint, arcStartPoint, arcSweepAngle, ellipseArcBoundingBox, ellipsePointAtParam, normalizeEllipseSweep, buildAlignedDimensionGeometry, buildLinearDimensionGeometry, buildRadiusDimensionGeometry, buildDiameterDimensionGeometry, buildAngularDimensionGeometry } from "@cad-web/cad-geometry";
 
 function serializeDimensionToSvg(entity: any, precision: number, document: any): string {
   const resolvedStyle = resolveDimensionStyle(document, entity);
@@ -548,6 +600,11 @@ function calculateEntityBounds(entity: CadEntity, document?: CadDocument): SvgBo
 
   if (entity.type === "spline") {
     return bezierChainBoundingBox(entity.controlPoints);
+  }
+
+  if (entity.type === "hatch") {
+    const box = hatchBoundingBox(entity);
+    return { minX: box.minX, minY: box.minY, maxX: box.maxX, maxY: box.maxY };
   }
 
   if (entity.type === "block") {

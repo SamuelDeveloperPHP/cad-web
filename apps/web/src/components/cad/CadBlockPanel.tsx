@@ -25,6 +25,7 @@ import { visualDegreesToWorldRadians, worldRadiansToVisualDegrees } from "@cad-w
 import type { AttributeDefinitionSettings, AttributeValuesRequest } from "@cad-web/cad-tools";
 import { ArrowDown, ArrowUp, Component, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { HatchSettingsDialog } from "./CadHatchDialog";
 import { downloadAttributesCsv } from "../../services/cadJsonExport";
 import { workingLengthFormat } from "../../services/workingUnits";
 import type { CadStore } from "../../state/useCadStore";
@@ -140,7 +141,7 @@ export function CadBlockPanel({ cad }: { cad: CadStore }) {
 }
 
 // Janela modal nativa: prende o foco, deixa o fundo inerte e o Esc cancela.
-function Modal({ title, onCancel, onSubmit, children, actions }: {
+export function Modal({ title, onCancel, onSubmit, children, actions }: {
   title: string;
   onCancel(): void;
   onSubmit(): void;
@@ -626,6 +627,24 @@ export function CadAttributeDialogs({ cad }: { cad: CadStore }) {
 
   if (dialog === null) {
     return null;
+  }
+
+  if (dialog.kind === "hatch") {
+    const { request } = dialog;
+
+    return (
+      <HatchSettingsDialog
+        initial={request.initial}
+        onCancel={() => {
+          cad.closeAttributeDialog();
+          request.onCancel();
+        }}
+        onConfirm={(settings) => {
+          cad.closeAttributeDialog();
+          request.onConfirm(settings);
+        }}
+      />
+    );
   }
 
   if (dialog.kind === "values") {

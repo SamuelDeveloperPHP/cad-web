@@ -29,6 +29,7 @@ import {
   InsertTool,
   ObjectSnapService,
   type AttributeDefinitionRequest,
+  type HatchSettingsRequest,
   type AttributeValuesRequest,
   type CadPreview,
   type ToolContext,
@@ -59,7 +60,7 @@ import {
 import { createWebToolRegistry } from "../tools/toolRegistry";
 import { downloadAttributesCsv } from "../services/cadJsonExport";
 
-export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular";
+export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular";
 
 // Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
 // definição ou dos atributos de uma inserção.
@@ -67,7 +68,8 @@ export type AttributeDialog =
   | Readonly<{ kind: "values"; request: AttributeValuesRequest }>
   | Readonly<{ kind: "define"; request: AttributeDefinitionRequest }>
   | Readonly<{ kind: "editDefinition"; entityId: string }>
-  | Readonly<{ kind: "editReference"; entityId: string }>;
+  | Readonly<{ kind: "editReference"; entityId: string }>
+  | Readonly<{ kind: "hatch"; request: HatchSettingsRequest }>;
 
 const ACTIVE_CAD_TOOLS: ReadonlySet<string> = new Set<ActiveCadTool>([
   "burst",
@@ -82,6 +84,7 @@ const ACTIVE_CAD_TOOLS: ReadonlySet<string> = new Set<ActiveCadTool>([
   "ellipseArc",
   "spline",
   "text",
+  "hatch",
   "block",
   "blockBase",
   "insert",
@@ -525,6 +528,9 @@ export function useCadStore(): CadStore {
       },
       requestAttributeDefinition: (request) => {
         window.setTimeout(() => setAttributeDialog({ kind: "define", request }), 0);
+      },
+      requestHatchSettings: (request) => {
+        window.setTimeout(() => setAttributeDialog({ kind: "hatch", request }), 0);
       },
       cancelCurrentTool: () => setPreview(null)
     }),

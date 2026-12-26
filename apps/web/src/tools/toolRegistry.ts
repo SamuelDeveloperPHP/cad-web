@@ -9,6 +9,7 @@ import {
   EllipseTool,
   EllipseArcTool,
   TextTool,
+  HatchTool,
   SplineTool,
   InsertTool,
   BlockTool,
@@ -48,6 +49,7 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new EllipseTool());
   registry.register(new EllipseArcTool());
   registry.register(new TextTool());
+  registry.register(new HatchTool());
   registry.register(new SplineTool());
   registry.register(new InsertTool());
   registry.register(new BlockTool());

@@ -14,6 +14,7 @@ import {
   Hand,
   Download,
   Grid3X3,
+  PaintBucket,
   RotateCcw,
   Route,
   Bomb,
@@ -158,6 +159,7 @@ const modifyExtraTools: ReadonlyArray<RibbonTool> = [
 ];
 
 const textTool: RibbonTool = { id: "text", label: "Text", icon: Type };
+const hatchTool: RibbonTool = { id: "hatch", label: "Hatch", icon: PaintBucket };
 
 const blockTools: ReadonlyArray<RibbonTool> = [
   { id: "block", label: "Block", icon: Box },
@@ -257,6 +259,7 @@ export function CadRibbon(props: CadRibbonProps) {
         {activeTab === "anotar" && (
           <RibbonGroup title="Anotar">
             <RibbonToolButton tool={textTool} activeTool={props.activeTool} onToolChange={props.onToolChange} />
+            <RibbonToolButton tool={hatchTool} activeTool={props.activeTool} onToolChange={props.onToolChange} />
             <RibbonToolMenu tools={dimensionTools} fallbackLabel="Cotas" fallbackIcon={Ruler} activeTool={props.activeTool} onToolChange={props.onToolChange} />
           </RibbonGroup>
         )}

@@ -20,6 +20,7 @@ import {
   type Matrix2D,
   type Point2D
 } from "@cad-web/cad-geometry";
+import { transformHatchByMatrix } from "./hatchEntity";
 import { resolveDimensionStyle } from "./index";
 import type {
   ArcEntity,
@@ -181,6 +182,8 @@ export function transformEntityByMatrix(entity: CadEntity, matrix: Matrix2D): Ca
       return transformEllipse(entity, matrix);
     case "text":
       return transformText(entity, matrix, linear);
+    case "hatch":
+      return transformHatchByMatrix(entity, matrix);
     case "dimension":
     case "block":
       return null;

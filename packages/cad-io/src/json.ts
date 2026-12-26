@@ -445,6 +445,11 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
     return;
   }
 
+  if (entity.type === "hatch") {
+    validateHatch(entity as unknown as Record<string, unknown>, path);
+    return;
+  }
+
   if (entity.type === "block") {
     assertString(entity.blockName, `${path}.blockName`);
     validatePoint(entity.position, `${path}.position`);
@@ -614,4 +619,88 @@ function assertPositiveNumber(value: unknown, path: string): asserts value is nu
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+// Hachura: laços fechados (≥ 3 vértices, bulges opcionais) e preenchimento sólido ou por padrão de linhas.
+function validateHatch(entity: Record<string, unknown>, path: string): void {
+  const loops = entity.loops;
+
+  if (!Array.isArray(loops) || loops.length === 0) {
+    throw new CadIoValidationError("Hatch loops must be a non-empty array", `${path}.loops`);
+  }
+
+  loops.forEach((loop: unknown, index: number) => {
+    const loopPath = `${path}.loops[${index}]`;
+
+    if (!isRecord(loop) || !Array.isArray((loop as { points?: unknown }).points)) {
+      throw new CadIoValidationError("Hatch loop must have a points array", loopPath);
+    }
+
+    const points = (loop as { points: unknown[] }).points;
+
+    const bulgeValues = (loop as { bulges?: unknown }).bulges;
+    // Um círculo inteiro é um laço de 2 vértices com bulge 1 em cada trecho.
+    const hasArc = Array.isArray(bulgeValues) && bulgeValues.some((value) => typeof value === "number" && value !== 0);
+
+    if (points.length < 3 && !(points.length === 2 && hasArc)) {
+      throw new CadIoValidationError("Hatch loop must have at least 3 points (or 2 with arcs)", `${loopPath}.points`);
+    }
+
+    points.forEach((point, pointIndex) => validatePoint(point, `${loopPath}.points[${pointIndex}]`));
+
+    const bulges = (loop as { bulges?: unknown }).bulges;
+
+    if (bulges !== undefined) {
+      if (!Array.isArray(bulges) || bulges.length !== points.length) {
+        throw new CadIoValidationError("Hatch bulges must have one value per point", `${loopPath}.bulges`);
+      }
+
+      bulges.forEach((bulge, bulgeIndex) => assertFiniteNumber(bulge, `${loopPath}.bulges[${bulgeIndex}]`));
+    }
+  });
+
+  if (entity.fill !== "solid" && entity.fill !== "pattern") {
+    throw new CadIoValidationError("Hatch fill must be 'solid' or 'pattern'", `${path}.fill`);
+  }
+
+  assertOneOf(entity.islands, ["normal", "outer", "ignore"], `${path}.islands`);
+
+  if (entity.fill === "pattern") {
+    const pattern = entity.pattern;
+
+    if (!isRecord(pattern)) {
+      throw new CadIoValidationError("Hatch pattern must be an object", `${path}.pattern`);
+    }
+
+    assertString((pattern as { name?: unknown }).name, `${path}.pattern.name`);
+    assertPositiveNumber((pattern as { scale?: unknown }).scale, `${path}.pattern.scale`);
+    assertFiniteNumber((pattern as { angle?: unknown }).angle, `${path}.pattern.angle`);
+
+    const families = (pattern as { families?: unknown }).families;
+
+    if (families !== undefined) {
+      if (!Array.isArray(families)) {
+        throw new CadIoValidationError("Hatch pattern families must be an array", `${path}.pattern.families`);
+      }
+
+      families.forEach((item: unknown, index: number) => {
+        const itemPath = `${path}.pattern.families[${index}]`;
+
+        if (!isRecord(item)) {
+          throw new CadIoValidationError("Hatch family must be an object", itemPath);
+        }
+
+        assertFiniteNumber((item as { angle?: unknown }).angle, `${itemPath}.angle`);
+        validatePoint((item as { origin?: unknown }).origin, `${itemPath}.origin`);
+        validatePoint((item as { offset?: unknown }).offset, `${itemPath}.offset`);
+        const dashes = (item as { dashes?: unknown }).dashes;
+
+        if (!Array.isArray(dashes)) {
+          throw new CadIoValidationError("Hatch family dashes must be an array", `${itemPath}.dashes`);
+        }
+
+        dashes.forEach((dash, dashIndex) => assertFiniteNumber(dash, `${itemPath}.dashes[${dashIndex}]`));
+      });
+    }
+  }
 }
