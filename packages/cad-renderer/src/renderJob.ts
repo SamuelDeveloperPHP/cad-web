@@ -1,4 +1,4 @@
-import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, type CadDocument, type CadEntity, type DimensionEntity, type TextEntity } from "@cad-web/cad-core";
+import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, type CadDocument, type CadEntity, type DimensionEntity, type PolylineEntity, type TextEntity } from "@cad-web/cad-core";
 import type { BoundingBox } from "@cad-web/cad-geometry";
 import { appendTextGreekingPath, LOD_TEXT_MIN_PX, renderDimensionEntity, renderTextEntity } from "./entities";
 import { rotationMatrix, transformPoint, ellipseArcPoints, type Point2D } from "@cad-web/cad-geometry";
@@ -45,7 +45,7 @@ type StrokeBucket = {
 };
 
 type SpecialItem = Readonly<{
-  entity: DimensionEntity | TextEntity;
+  entity: DimensionEntity | TextEntity | PolylineEntity;
   strokeStyle: string;
   lineWidth: number;
   dash: ReadonlyArray<number>;
@@ -270,7 +270,7 @@ export class DocumentRenderJob {
     const blockLayer = this.layerById.get(candidate.layerId || "layer_0");
     if (blockLayer && !blockLayer.visible) return;
 
-    const blockBounds = entityBoundingBox(candidate, this.document.blocks);
+    const blockBounds = entityBoundingBox(candidate, this.document.blocks, this.document);
     const blockExtent = Math.max((blockBounds.maxX - blockBounds.minX) * this.scale, (blockBounds.maxY - blockBounds.minY) * this.scale);
 
     // LOD: um bloco sub-pixel vira um ponto, sem expandir a geometria.
@@ -280,7 +280,7 @@ export class DocumentRenderJob {
     }
 
     // Cada entidade expandida só é desenhada se cruzar a janela de visualização (culling interno do bloco).
-    for (const child of expandBlockReference(this.document.blocks, candidate)) {
+    for (const child of expandBlockReference(this.document.blocks, candidate, this.document)) {
       const childBounds = entityBoundingBox(child);
 
       if (childBounds.minX <= this.viewBounds.maxX && childBounds.maxX >= this.viewBounds.minX && childBounds.minY <= this.viewBounds.maxY && childBounds.maxY >= this.viewBounds.minY) {
@@ -310,7 +310,7 @@ export class DocumentRenderJob {
       ? this.style.lineDash ?? NO_DASH
       : entity.lineType === "dashed" ? DASHED : entity.lineType === "dotted" ? DOTTED : NO_DASH;
 
-    if (entity.type === "dimension" || (entity.type === "text" && entity.height * this.scale >= LOD_TEXT_MIN_PX)) {
+    if (entity.type === "dimension" || (entity.type === "polyline" && entity.filled === true) || (entity.type === "text" && entity.height * this.scale >= LOD_TEXT_MIN_PX)) {
       this.specials.push({ entity, strokeStyle: color, lineWidth, dash });
       return;
     }
@@ -430,6 +430,12 @@ export class DocumentRenderJob {
 
       if (item.entity.type === "dimension") {
         renderDimensionEntity(context, this.document, item.entity, this.viewport);
+      } else if (item.entity.type === "polyline") {
+        context.fillStyle = item.strokeStyle;
+        context.beginPath();
+        this.appendShape(item.entity);
+        context.fill();
+        context.stroke();
       } else {
         renderTextEntity(context, item.entity, this.viewport);
       }

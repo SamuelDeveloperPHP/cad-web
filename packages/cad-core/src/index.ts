@@ -60,6 +60,8 @@ export type PolylineEntity = BaseEntity & Readonly<{
   // O campo points contem todos os vertices da polyline em ordem; closed determina se fecha do ultimo ao primeiro.
   points: ReadonlyArray<Point2D>;
   closed: boolean;
+  // Polígono preenchido (setas e pontos de cota que passam por dentro de um bloco).
+  filled?: boolean;
 }>;
 
 export type SplineEntity = BaseEntity & Readonly<{
@@ -88,7 +90,40 @@ export type TextEntity = BaseEntity & Readonly<{
   fontFamily?: string;
   bold?: boolean;
   italic?: boolean;
+  // Presente quando o texto é uma definição de atributo (ATTDEF); content é sempre igual ao identificador.
+  attribute?: AttributeDefinition;
 }>;
+
+// Definição de atributo de bloco, como o ATTDEF do AutoCAD: o texto mostra o identificador e cada inserção
+// do bloco guarda o próprio valor.
+export type AttributeDefinition = Readonly<{
+  tag: string;
+  prompt?: string;
+  defaultValue: string;
+  invisible?: boolean;
+  // Valor fixo, igual em todas as inserções; não é perguntado nem editado.
+  constant?: boolean;
+  // A inserção pede a confirmação do valor.
+  verify?: boolean;
+  // A inserção assume o valor padrão sem perguntar.
+  preset?: boolean;
+  multiline?: boolean;
+}>;
+
+// Valor de um atributo em uma inserção e os ajustes dela, em coordenadas da definição (acompanham a inserção).
+export type AttributeValue = Readonly<{
+  value?: string;
+  position?: Point2D;
+  height?: number;
+  rotation?: number;
+  horizontalAlign?: TextHorizontalAlign;
+  color?: string;
+  layerId?: string;
+  invisible?: boolean;
+}>;
+
+// ATTDISP: "normal" respeita a visibilidade de cada atributo, "on" mostra todos e "off" oculta todos.
+export type AttributeDisplayMode = "normal" | "on" | "off";
 
 export interface DimensionStyle {
   id: string;
@@ -163,6 +198,8 @@ export type BlockReferenceEntity = BaseEntity & Readonly<{
   rotation?: number;
   scaleX?: number;
   scaleY?: number;
+  // Valores e ajustes dos atributos desta inserção, pelo identificador.
+  attributes?: Readonly<Record<string, AttributeValue>>;
 }>;
 
 // Definição reutilizável: geometria nas coordenadas originais e o ponto base (origem da inserção).
@@ -198,7 +235,17 @@ export type CadDocument = Readonly<{
   activeDimensionStyleId: string;
   // Definições de bloco; ausente em documentos anteriores (nenhuma definição).
   blocks?: ReadonlyArray<BlockDefinition>;
+  // Exibição dos atributos nas inserções; ausente = "normal".
+  attributeDisplay?: AttributeDisplayMode;
 }>;
+
+export { diffDocuments, type DocumentDiff } from "./diff";
+export {
+  mergeDocuments,
+  type MergeResult,
+  type MergeConflict,
+  type MergeConflictKind,
+} from "./merge";
 
 export interface CadCommand {
   readonly id: string;
@@ -532,6 +579,8 @@ export class DeleteLayerCommand implements CadCommand {
   private deletedLayer: CadLayer | undefined;
   private previousActiveLayerId: string = "layer_0";
   private entitiesMovedToLayer0: ReadonlyArray<string> = [];
+  // Inserções cujos atributos estavam ajustados para a camada excluída (o undo devolve o ajuste).
+  private attributeOwners = new Map<string, CadEntity>();
 
   constructor(readonly layerId: string) {}
 
@@ -553,14 +602,18 @@ export class DeleteLayerCommand implements CadCommand {
     const entitiesToMove = document.entities.filter((e) => e.layerId === this.layerId);
     this.entitiesMovedToLayer0 = entitiesToMove.map((e) => e.id);
     const movedIds = new Set(this.entitiesMovedToLayer0);
+    this.attributeOwners = new Map();
 
     return {
       ...document,
       activeLayerId: newActiveLayerId,
       layers: document.layers.filter((l) => l.id !== this.layerId),
-      entities: document.entities.map((e) =>
-        movedIds.has(e.id) ? { ...e, layerId: "layer_0" } : e
-      )
+      entities: document.entities.map((e) => {
+        const moved = movedIds.has(e.id) ? { ...e, layerId: "layer_0" } : e;
+        const cleaned = e.type === "block" ? withoutAttributeLayer(moved as BlockReferenceEntity, this.layerId) : moved;
+        if (cleaned !== moved) this.attributeOwners.set(e.id, e);
+        return cleaned;
+      })
     };
   }
 
@@ -574,10 +627,28 @@ export class DeleteLayerCommand implements CadCommand {
       activeLayerId: this.previousActiveLayerId,
       layers: [...document.layers, this.deletedLayer].sort((a, b) => a.order - b.order),
       entities: document.entities.map((e) =>
-        movedIds.has(e.id) ? { ...e, layerId: this.layerId } : e
+        this.attributeOwners.get(e.id) ?? (movedIds.has(e.id) ? { ...e, layerId: this.layerId } : e)
       )
     };
   }
+}
+
+// Remove dos atributos da inserção o ajuste de camada igual a layerId (devolve a mesma referência quando não há).
+function withoutAttributeLayer(reference: BlockReferenceEntity, layerId: string): BlockReferenceEntity {
+  const attributes = Object.entries(reference.attributes ?? {});
+
+  if (!attributes.some(([, value]) => value.layerId === layerId)) {
+    return reference;
+  }
+
+  return {
+    ...reference,
+    attributes: Object.fromEntries(attributes.map(([tag, value]) => {
+      if (value.layerId !== layerId) return [tag, value];
+      const { layerId: _layerId, ...rest } = value;
+      return [tag, rest];
+    }))
+  };
 }
 
 export class ChangeLayerColorCommand implements CadCommand {

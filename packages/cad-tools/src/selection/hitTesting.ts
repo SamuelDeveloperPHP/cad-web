@@ -66,7 +66,7 @@ export function entityDistance(entity: CadEntity, point: Point2D, document: CadD
   if (entity.type === "block") {
     const hidden = new Set(document.layers.filter((layer) => !layer.visible).map((layer) => layer.id));
 
-    for (const child of expandBlockReference(document.blocks, entity)) {
+    for (const child of expandBlockReference(document.blocks, entity, document)) {
       if (!hidden.has(child.layerId || "layer_0")) {
         candidateDistance = Math.min(candidateDistance, entityDistance(child, point, document));
       }

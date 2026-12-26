@@ -1,4 +1,4 @@
-import type { TextEntity } from "@cad-web/cad-core";
+import { CreateEntityCommand, attributeDefinitions, type TextEntity } from "@cad-web/cad-core";
 import {
   addVector,
   distance,
@@ -9,7 +9,7 @@ import {
 } from "@cad-web/cad-geometry";
 import { createEntityCommand } from "../commands/CadCommandTypes";
 import type { CadTool } from "../contracts/CadTool";
-import type { ToolContext } from "../contracts/ToolContext";
+import type { AttributeDefinitionSettings, ToolContext } from "../contracts/ToolContext";
 import type { ToolKeyboardEvent, ToolPointerEvent } from "../contracts/ToolEvent";
 import type { CadPreview, ToolResult } from "../contracts/ToolResult";
 import { TOOL_RESULT_NONE } from "../contracts/ToolResult";
@@ -292,4 +292,143 @@ export { visualDegreesToWorldRadians, worldRadiansToVisualDegrees };
 
 function formatValue(value: number): string {
   return Number(value.toFixed(4)).toString();
+}
+
+/**
+ * Definição de atributo, como o ATTDEF do AutoCAD: a janela informa identificador, pergunta, valor padrão,
+ * modos e aparência; depois o clique (ou x,y) posiciona. Enter abre a próxima definição, e Enter sem clique
+ * posiciona logo abaixo da anterior. Os atributos passam a valer quando entram num bloco.
+ */
+export class AttributeDefinitionTool implements CadTool {
+  readonly id = "attdef";
+  readonly name = "Attribute Definition";
+  readonly aliases = ["att", "attdef", "atributo"];
+
+  private settings: AttributeDefinitionSettings | null = null;
+  private previous: Readonly<{ settings: AttributeDefinitionSettings; position: Point2D }> | null = null;
+
+  activate(context: ToolContext): void {
+    this.settings = null;
+    this.previous = null;
+    context.clearPreview();
+    this.request(context);
+  }
+
+  deactivate(context: ToolContext): void {
+    this.settings = null;
+    this.previous = null;
+    context.clearPreview();
+  }
+
+  onPointerDown(event: ToolPointerEvent, context: ToolContext): ToolResult {
+    if (event.button !== "primary" || this.settings === null) {
+      return TOOL_RESULT_NONE;
+    }
+
+    return this.place(resolveSnappedPoint(event, context), context);
+  }
+
+  onPointerMove(event: ToolPointerEvent, context: ToolContext): ToolResult {
+    if (this.settings === null) {
+      return TOOL_RESULT_NONE;
+    }
+
+    const preview: CadPreview = { type: "ghostEntities", entities: [this.entity(this.settings, resolveSnappedPoint(event, context), context, "attdef_preview")] };
+    context.setPreview(preview);
+    return { type: "preview", preview };
+  }
+
+  onPointerUp(_event: ToolPointerEvent, _context: ToolContext): ToolResult {
+    return TOOL_RESULT_NONE;
+  }
+
+  onKeyDown(event: ToolKeyboardEvent, context: ToolContext): ToolResult {
+    if (event.key === "Escape") {
+      this.deactivate(context);
+      context.showMessage("[Attdef] Finished");
+      return { type: "cancel" };
+    }
+
+    return event.key === "Enter" ? this.confirm(context) : TOOL_RESULT_NONE;
+  }
+
+  onCommandInput(input: string, context: ToolContext): ToolResult {
+    const parsed = parseDirectInput(input);
+
+    if (parsed.kind === "empty") {
+      return this.confirm(context);
+    }
+
+    if (parsed.kind === "absolute" && this.settings !== null) {
+      return this.place(userPointToWorld(parsed.point, context.unitScale), context);
+    }
+
+    const message = "[Attdef] Click, type x,y or press Enter.";
+    context.showMessage(message);
+    return { type: "error", message };
+  }
+
+  // Enter: com uma definição pendente, posiciona abaixo da anterior; sem ela, define o próximo atributo.
+  private confirm(context: ToolContext): ToolResult {
+    if (this.settings !== null && this.previous !== null) {
+      const { position, settings } = this.previous;
+      return this.place(addVector(position, textLineAdvance(settings.height, settings.rotation ?? 0)), context);
+    }
+
+    if (this.settings === null) {
+      this.request(context);
+    }
+
+    return TOOL_RESULT_NONE;
+  }
+
+  private request(context: ToolContext): void {
+    if (context.requestAttributeDefinition === undefined) {
+      context.showMessage("[Attdef] The attribute window is not available.");
+      return;
+    }
+
+    context.requestAttributeDefinition({
+      initial: this.previous?.settings ?? null,
+      usedTags: context.blockEdit ? attributeDefinitions(context.document.entities).map(({ attribute }) => attribute.tag) : [],
+      onConfirm: (settings) => {
+        this.settings = settings;
+        context.showMessage(this.previous === null
+          ? `[Attdef] ${settings.attribute.tag}: specify the insertion point (click or x,y).`
+          : `[Attdef] ${settings.attribute.tag}: click or x,y; Enter places it below the previous one.`);
+      },
+      onCancel: () => context.showMessage("[Attdef] Cancelled. Press Enter to define an attribute, or Esc to finish.")
+    });
+  }
+
+  private entity(settings: AttributeDefinitionSettings, position: Point2D, context: ToolContext, id: string): TextEntity {
+    const { attribute, height, rotation, horizontalAlign } = settings;
+
+    return {
+      id,
+      layerId: context.document.activeLayerId,
+      type: "text",
+      position,
+      content: attribute.tag,
+      height,
+      ...(rotation !== undefined && rotation !== 0 ? { rotation } : {}),
+      ...(horizontalAlign !== undefined && horizontalAlign !== "left" ? { horizontalAlign } : {}),
+      attribute
+    };
+  }
+
+  private place(position: Point2D, context: ToolContext): ToolResult {
+    const settings = this.settings!;
+    const suffix = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}_${Math.floor(Math.random() * 1_000_000)}`;
+    const entity = this.entity(settings, position, context, `attdef_${suffix}`);
+    const command = new CreateEntityCommand(entity);
+
+    context.executeCommand(command);
+    context.selectEntities([entity.id]);
+    context.clearPreview();
+    context.showMessage(`[Attdef] ${settings.attribute.tag} created. Press Enter to define another, or Esc to finish.`);
+    this.previous = { settings, position };
+    this.settings = null;
+    return { type: "command", command };
+  }
 }

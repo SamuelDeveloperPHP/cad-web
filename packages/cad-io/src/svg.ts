@@ -48,7 +48,8 @@ export function* createSvgExportChunks(
         activeLayerId: document.activeLayerId,
         dimensionStyles: document.dimensionStyles,
         activeDimensionStyleId: document.activeDimensionStyleId,
-        ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {})
+        ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {}),
+        ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {})
       }))}"`
     : "";
 
@@ -162,7 +163,7 @@ function serializeEntityToSvg(entity: CadEntity, precision: number, document: an
  * referência em data-cad-entity (e as definições em data-cad-document) permitem a ida e volta exata no CAD-WEB.
  */
 function serializeBlockReferenceToSvg(entity: BlockReferenceEntity, precision: number, document: CadDocument): string {
-  const children = expandBlockReference(document.blocks, entity)
+  const children = expandBlockReference(document.blocks, entity, document)
     .map((child) => decorateEntityElement(serializeEntityToSvg(child, precision, document), child, false, 0))
     .filter((markup) => markup !== "");
 
@@ -235,6 +236,7 @@ function serializePolylineToSvg(entity: PolylineEntity, precision: number): stri
     `data-layer-id="${escapeSvgAttribute(entity.layerId)}"`,
     `data-entity-type="polyline"`,
     `data-closed="${entity.closed ? "true" : "false"}"`,
+    ...(entity.filled === true ? [`fill="${entity.color !== undefined ? escapeSvgAttribute(entity.color) : "currentColor"}"`] : []),
     `points="${pointsAttribute}" />`
   ].join(" ");
 }
@@ -326,7 +328,7 @@ function serializeDimensionToSvg(entity: any, precision: number, document: any):
       if (arrowType === "open") {
         return `<polyline points="${formatNumber(pnt1.x, precision)},${formatNumber(pnt1.y, precision)} ${formatNumber(p1.x, precision)},${formatNumber(p1.y, precision)} ${formatNumber(pnt2.x, precision)},${formatNumber(pnt2.y, precision)}" fill="none" />`;
       }
-      return `<polygon points="${formatNumber(p1.x, precision)},${formatNumber(p1.y, precision)} ${formatNumber(pnt1.x, precision)},${formatNumber(pnt1.y, precision)} ${formatNumber(pnt2.x, precision)},${formatNumber(pnt2.y, precision)}" />`;
+      return `<polygon points="${formatNumber(p1.x, precision)},${formatNumber(p1.y, precision)} ${formatNumber(pnt1.x, precision)},${formatNumber(pnt1.y, precision)} ${formatNumber(pnt2.x, precision)},${formatNumber(pnt2.y, precision)}" fill="currentColor" />`;
     };
 
     if (entity.dimensionType === "radius") {
@@ -551,7 +553,7 @@ function calculateEntityBounds(entity: CadEntity, document?: CadDocument): SvgBo
   if (entity.type === "block") {
     let bounds: SvgBounds | null = null;
 
-    for (const child of expandBlockReference(document?.blocks, entity)) {
+    for (const child of expandBlockReference(document?.blocks, entity, document)) {
       bounds = mergeBounds(bounds, calculateEntityBounds(child, document));
     }
 

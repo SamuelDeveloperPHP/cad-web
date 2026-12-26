@@ -1,7 +1,14 @@
-import { CreateEntityCommand, findBlockDefinition, type BlockDefinition, type BlockReferenceEntity } from "@cad-web/cad-core";
+import {
+  CreateEntityCommand,
+  attributeDefinitions,
+  createAttributeValues,
+  findBlockDefinition,
+  type BlockDefinition,
+  type BlockReferenceEntity
+} from "@cad-web/cad-core";
 import { visualDegreesToWorldRadians, type Point2D } from "@cad-web/cad-geometry";
 import type { CadTool } from "../contracts/CadTool";
-import type { ToolContext } from "../contracts/ToolContext";
+import type { AttributeValueField, ToolContext } from "../contracts/ToolContext";
 import type { ToolKeyboardEvent, ToolPointerEvent } from "../contracts/ToolEvent";
 import type { CadPreview, ToolResult } from "../contracts/ToolResult";
 import { TOOL_RESULT_NONE } from "../contracts/ToolResult";
@@ -18,6 +25,7 @@ const OPTION_PATTERN = /^(s|sc|scale|sx|sy|r|rot|rotate)\s*=?\s*([-+]?\d*\.?\d+(
  * base dele acompanha o cursor; clique ou x,y posiciona e a inserção continua até o Esc. Escala e rotação
  * são opções digitadas a qualquer momento (`s=2`, `sx=`, `sy=`, `r=90`) e valem para as próximas inserções.
  * A referência entra na camada ativa; as entidades da camada 0 do bloco herdam essa camada.
+ * Blocos com atributos pedem os valores depois do ponto (exceto os constantes e predefinidos).
  */
 export class InsertTool implements CadTool {
   readonly id = "insert";
@@ -47,7 +55,7 @@ export class InsertTool implements CadTool {
     this.blockName = null;
     this.stage = "choose_block";
     context.clearPreview();
-    const blocks = context.document.blocks ?? [];
+    const blocks = insertableBlocks(context);
 
     if (blocks.length === 0) {
       context.showMessage("[Insert] No blocks in this drawing. Create one with BLOCK or import a DXF with blocks.");
@@ -107,14 +115,14 @@ export class InsertTool implements CadTool {
 
     if (this.stage === "choose_block") {
       if (text.length === 0) {
-        context.showMessage(`[Insert] Enter the block name: ${describeBlocks(context.document.blocks ?? [])}`);
+        context.showMessage(`[Insert] Enter the block name: ${describeBlocks(insertableBlocks(context))}`);
         return TOOL_RESULT_NONE;
       }
 
-      const block = (context.document.blocks ?? []).find((candidate) => candidate.name.toLowerCase() === text.toLowerCase());
+      const block = insertableBlocks(context).find((candidate) => candidate.name.toLowerCase() === text.toLowerCase());
 
       if (block === undefined) {
-        const message = `[Insert] Block "${text}" not found. ${describeBlocks(context.document.blocks ?? [])}`;
+        const message = `[Insert] Block "${text}" not found. ${describeBlocks(insertableBlocks(context))}`;
         context.showMessage(message);
         return { type: "error", message };
       }
@@ -176,7 +184,8 @@ export class InsertTool implements CadTool {
     return `[Insert] "${this.blockName}" scale ${format(this.scaleX)}${this.scaleX === this.scaleY ? "" : `×${format(this.scaleY)}`}, rotation ${format(this.rotationDegrees)}°. Click or type x,y; options: s=, sx=, sy=, r=. Esc to finish.`;
   }
 
-  private reference(point: Point2D, context: ToolContext, id: string): BlockReferenceEntity {
+  private reference(point: Point2D, context: ToolContext, id: string, values?: Readonly<Record<string, string>>): BlockReferenceEntity {
+    const attributes = createAttributeValues(findBlockDefinition(context.document.blocks, this.blockName!), values);
     const rotation = this.rotationDegrees === 0 ? 0 : visualDegreesToWorldRadians(this.rotationDegrees);
 
     return {
@@ -187,7 +196,8 @@ export class InsertTool implements CadTool {
       position: point,
       ...(rotation !== 0 ? { rotation } : {}),
       ...(this.scaleX !== 1 ? { scaleX: this.scaleX } : {}),
-      ...(this.scaleY !== 1 ? { scaleY: this.scaleY } : {})
+      ...(this.scaleY !== 1 ? { scaleY: this.scaleY } : {}),
+      ...(attributes !== undefined ? { attributes } : {})
     };
   }
 
@@ -202,14 +212,57 @@ export class InsertTool implements CadTool {
       return TOOL_RESULT_NONE;
     }
 
-    const reference = this.reference(point, context, `block_${sanitizeId(this.blockName)}_${uniqueSuffix()}`);
+    const id = `block_${sanitizeId(this.blockName)}_${uniqueSuffix()}`;
+    const fields = promptedFields(findBlockDefinition(context.document.blocks, this.blockName));
+
+    if (fields.length > 0 && context.requestAttributeValues !== undefined) {
+      // A referência é montada agora: escala e rotação valem as do momento do clique.
+      const pending = this.reference(point, context, id);
+      const definition = findBlockDefinition(context.document.blocks, this.blockName);
+
+      context.requestAttributeValues({
+        blockName: this.blockName,
+        fields,
+        onConfirm: (values) => {
+          const attributes = createAttributeValues(definition, values);
+          this.commit({ ...pending, ...(attributes !== undefined ? { attributes } : {}) }, context);
+        },
+        onCancel: () => context.showMessage("[Insert] Insert cancelled.")
+      });
+      return TOOL_RESULT_NONE;
+    }
+
+    return this.commit(this.reference(point, context, id), context);
+  }
+
+  private commit(reference: BlockReferenceEntity, context: ToolContext): ToolResult {
     const command = new CreateEntityCommand(reference);
 
     context.executeCommand(command);
     context.selectEntities([reference.id]);
-    context.showMessage(`[Insert] "${this.blockName}" inserted. Click for another, or press Esc to finish.`);
+    context.showMessage(`[Insert] "${reference.blockName}" inserted. Click for another, or press Esc to finish.`);
     return { type: "command", command };
   }
+}
+
+// Atributos perguntados na inserção: constantes têm valor fixo e predefinidos assumem o padrão.
+export function promptedFields(definition: BlockDefinition | undefined): ReadonlyArray<AttributeValueField> {
+  return attributeDefinitions(definition?.entities ?? [])
+    .filter(({ attribute }) => attribute.constant !== true && attribute.preset !== true)
+    .map(({ attribute }) => ({
+      tag: attribute.tag,
+      prompt: attribute.prompt ?? attribute.tag,
+      defaultValue: attribute.defaultValue,
+      ...(attribute.verify === true ? { verify: true } : {}),
+      ...(attribute.multiline === true ? { multiline: true } : {})
+    }));
+}
+
+// No editor de blocos ficam de fora o bloco em edição e os que o contêm, para não criar um ciclo.
+function insertableBlocks(context: ToolContext): ReadonlyArray<BlockDefinition> {
+  const forbidden = context.blockEdit?.forbiddenBlockNames;
+  const blocks = context.document.blocks ?? [];
+  return forbidden === undefined ? blocks : blocks.filter((block) => !forbidden.has(block.name));
 }
 
 function describeBlocks(blocks: ReadonlyArray<BlockDefinition>): string {

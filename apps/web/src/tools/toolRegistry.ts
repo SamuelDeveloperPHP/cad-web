@@ -12,6 +12,7 @@ import {
   SplineTool,
   InsertTool,
   BlockTool,
+  BlockBasePointTool,
   MoveTool,
   MirrorTool,
   RotateTool,
@@ -26,6 +27,7 @@ import {
   ArrayPolarTool,
   PathArrayTool,
   ExplodeTool,
+  AttributeDefinitionTool,
   EraseTool,
   DimLinearTool,
   DimAlignedTool,
@@ -49,6 +51,7 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new SplineTool());
   registry.register(new InsertTool());
   registry.register(new BlockTool());
+  registry.register(new BlockBasePointTool());
   registry.register(new MoveTool());
   registry.register(new MirrorTool());
   registry.register(new RotateTool());
@@ -63,6 +66,8 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new ArrayPolarTool());
   registry.register(new PathArrayTool());
   registry.register(new ExplodeTool());
+  registry.register(new ExplodeTool("burst"));
+  registry.register(new AttributeDefinitionTool());
   registry.register(new EraseTool());
   registry.register(new DimLinearTool());
   registry.register(new DimAlignedTool());

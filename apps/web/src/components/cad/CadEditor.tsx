@@ -2,7 +2,7 @@ import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityComman
 import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useRef, useState } from "react";
 import { useCadStore } from "../../state/useCadStore";
-import { downloadCadDocument, downloadSvgDocument, readCadDocumentFile, readDxfDocumentFile, readSvgDocumentFile } from "../../services/cadJsonExport";
+import { downloadAttributesCsv, downloadCadDocument, downloadSvgDocument, readCadDocumentFile, readDxfDocumentFile, readSvgDocumentFile } from "../../services/cadJsonExport";
 import { DEFAULT_DXF_EXPORT_CHOICES, describeDxfExport, downloadBlob, exportDxfDocument, loadDxfExportChoices, storeDxfExportChoices, type DxfExportChoices } from "../../services/dxfExportService";
 import { createToolKeyboardEvent } from "../../tools/toolEvents";
 import { CadDxfExportDialog } from "./CadDxfExportDialog";
@@ -13,6 +13,8 @@ import { CadRibbon } from "./CadRibbon";
 import { CadRightPanel } from "./CadRightPanel";
 import { CadStatusBar } from "./CadStatusBar";
 import { CadTopMenu } from "./CadTopMenu";
+import { CadCloudPanel } from "./CadCloudPanel";
+import { CadAttributeDialogs } from "./CadBlockPanel";
 
 type DisplayUnitInput = ConstructorParameters<typeof ChangeDisplayUnitCommand>[0];
 
@@ -36,9 +38,16 @@ export function CadEditor() {
   const [dxfExportChoices, setDxfExportChoices] = useState<DxfExportChoices | null>(null);
   const [dxfExporting, setDxfExporting] = useState(false);
   const cad = useCadStore();
+  // Controla a abertura do painel de desenhos na nuvem (backend).
+  const [cloudOpen, setCloudOpen] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // Com uma janela de atributos aberta, as teclas são dela.
+      if (cad.attributeDialog !== null) {
+        return;
+      }
+
       // Teclas digitadas em campos editáveis (linha de comando, textarea do conteúdo do texto, selects)
       // não viram atalhos: "l" ou Delete ali são texto, não Line nem Erase.
       const target = event.target;
@@ -72,15 +81,21 @@ export function CadEditor() {
   const activeDimStyleName = cad.document.dimensionStyles?.find((style) => style.id === activeDimStyleId)?.name || "Standard";
 
   const handleImportClick = () => {
-    fileInputRef.current?.click();
+    if (!cad.isBlockedByBlockEdit()) {
+      fileInputRef.current?.click();
+    }
   };
 
   const handleImportSvgClick = () => {
-    svgFileInputRef.current?.click();
+    if (!cad.isBlockedByBlockEdit()) {
+      svgFileInputRef.current?.click();
+    }
   };
 
   const handleImportDxfClick = () => {
-    dxfFileInputRef.current?.click();
+    if (!cad.isBlockedByBlockEdit()) {
+      dxfFileInputRef.current?.click();
+    }
   };
 
   const handleOpenDxfExport = () => {
@@ -122,7 +137,8 @@ export function CadEditor() {
     }));
   };
 
-  const confirmLargeExport = () => (
+  // Exportar e abrir esperam o fim da edição de bloco, para não gravar o conteúdo do bloco como desenho.
+  const confirmLargeExport = () => !cad.isBlockedByBlockEdit() && (
     cad.document.entities.length <= 50000 ||
     window.confirm("Atencao: exportar mais de 50.000 entidades pode causar travamento temporario no navegador. Deseja prosseguir?")
   );
@@ -133,7 +149,11 @@ export function CadEditor() {
         documentName="Desenho1"
         canUndo={cad.canUndo}
         canRedo={cad.canRedo}
-        onNew={cad.clearDocument}
+        onNew={() => {
+          if (!cad.isBlockedByBlockEdit()) {
+            cad.clearDocument();
+          }
+        }}
         onOpen={handleImportClick}
         onSave={() => {
           if (confirmLargeExport()) {
@@ -146,6 +166,11 @@ export function CadEditor() {
         onExportSvg={() => {
           if (confirmLargeExport()) {
             downloadSvgDocument(cad.document);
+          }
+        }}
+        onCloud={() => {
+          if (!cad.isBlockedByBlockEdit()) {
+            setCloudOpen(true);
           }
         }}
         onUndo={cad.undo}
@@ -168,6 +193,14 @@ export function CadEditor() {
             downloadSvgDocument(cad.document);
           }
         }}
+        onExportCsv={() => {
+          if (confirmLargeExport() && !downloadAttributesCsv(cad.document)) {
+            window.alert("Nenhuma inserção com atributos no desenho.");
+          }
+        }}
+        attributeDisplay={cad.document.attributeDisplay ?? "normal"}
+        onAttributeDisplayChange={(mode) => cad.runCommandLine(`attdisp ${mode}`)}
+        onEditAttributes={() => cad.runCommandLine("eattedit")}
         onImport={handleImportClick}
         onImportSvg={handleImportSvgClick}
         onImportDxf={handleImportDxfClick}
@@ -186,6 +219,10 @@ export function CadEditor() {
             cad.executeCommand(new ToggleLayerLockCommand(activeLayer.id, !activeLayer.locked));
           }
         }}
+        orthoMode={cad.orthoMode}
+        gridVisible={cad.gridVisible}
+        onToggleOrtho={cad.toggleOrtho}
+        onToggleGrid={cad.toggleGrid}
       />
 
       <div className="cad-editor">
@@ -197,6 +234,16 @@ export function CadEditor() {
             <button className="cad-viewport-chip" type="button" title="Estilo visual">Wireframe 2D</button>
           </div>
           <CadCanvas cad={cad} />
+          {cad.blockEdit !== null && (
+            <div className="cad-block-editor-bar" role="region" aria-label="Editor de bloco">
+              <span>
+                Editando bloco: <strong>{cad.blockEdit.names.join(" › ")}</strong>
+              </span>
+              <button type="button" onClick={() => cad.setActiveTool("blockBase")}>Ponto base</button>
+              <button type="button" className="primary" onClick={cad.saveBlockEditor}>Salvar bloco</button>
+              <button type="button" onClick={cad.cancelBlockEditor}>{cad.blockEdit.dirty ? "Cancelar" : "Fechar"}</button>
+            </div>
+          )}
         </div>
 
         <CadRightPanel cad={cad} />
@@ -234,6 +281,10 @@ export function CadEditor() {
         onZoomWindow={() => cad.setActiveTool(cad.activeTool === "zoomWindow" ? "select" : "zoomWindow")}
         onZoomPrevious={cad.zoomPrevious}
         zoomWindowActive={cad.activeTool === "zoomWindow"}
+        orthoMode={cad.orthoMode}
+        gridVisible={cad.gridVisible}
+        onToggleOrtho={cad.toggleOrtho}
+        onToggleGrid={cad.toggleGrid}
       />
 
       <input
@@ -283,7 +334,9 @@ export function CadEditor() {
 
           readDxfDocumentFile(file)
             .then(({ document, report }) => {
-              cad.importDocument(document, { zoomToFit: true });
+              if (!cad.importDocument(document, { zoomToFit: true })) {
+                return;
+              }
               const skipped = Object.entries(report.skipped).map(([type, count]) => `${count} × ${type}`);
               setDxfReport({
                 title: `DXF imported: ${file.name}`,
@@ -318,6 +371,10 @@ export function CadEditor() {
           {dxfReport.lines.map((line) => <p key={line}>{line}</p>)}
         </aside>
       )}
+
+      <CadAttributeDialogs cad={cad} />
+
+      <CadCloudPanel cad={cad} open={cloudOpen && cad.blockEdit === null} onClose={() => setCloudOpen(false)} />
     </section>
   );
 }

@@ -1,10 +1,14 @@
 import {
   CreateBlockCommand,
+  SetBlockBasePointCommand,
+  createAttributeValues,
+  duplicateAttributeTag,
   type BlockDefinition,
   type BlockReferenceEntity,
   type CadEntity
 } from "@cad-web/cad-core";
 import type { Point2D } from "@cad-web/cad-geometry";
+import { promptedFields } from "../draw/InsertTool";
 import type { CadTool } from "../contracts/CadTool";
 import type { ToolContext } from "../contracts/ToolContext";
 import type { ToolKeyboardEvent, ToolPointerEvent } from "../contracts/ToolEvent";
@@ -19,7 +23,7 @@ const MAX_BLOCK_NAME_LENGTH = 60;
 /**
  * Cria uma definição de bloco a partir da seleção, como o BLOCK do AutoCAD: ponto base (clique ou x,y) →
  * nome. As entidades selecionadas viram a definição e são substituídas por uma referência no mesmo lugar
- * (a aparência não muda), em uma única operação de histórico. Cotas ainda não entram em blocos.
+ * (a aparência não muda), em uma única operação de histórico. Cotas também entram no bloco.
  *
  * A referência fica na camada 0: as entidades da camada 0 dentro do bloco herdam a camada da referência;
  * as demais mantêm a própria.
@@ -47,7 +51,15 @@ export class BlockTool implements CadTool {
     this.sources = selectableSources(context);
 
     if (this.sources.length === 0) {
-      context.showMessage("[Block] Select objects first (dimensions cannot be part of a block yet), then run BLOCK.");
+      context.showMessage("[Block] Select objects first, then run BLOCK.");
+      return;
+    }
+
+    const repeated = duplicateAttributeTag(this.sources);
+
+    if (repeated !== null) {
+      this.sources = [];
+      context.showMessage(`[Block] Two attribute definitions use the tag "${repeated}". Rename one before creating the block.`);
       return;
     }
 
@@ -135,17 +147,31 @@ export class BlockTool implements CadTool {
       blockName: name,
       position: this.basePoint!
     };
-    const command = new CreateBlockCommand(definition, this.sources.map((entity) => entity.id), reference);
+    const count = this.sources.length;
+    const sourceIds = this.sources.map((entity) => entity.id);
+    const create = (values?: Readonly<Record<string, string>>): ToolResult => {
+      const attributes = createAttributeValues(definition, values);
+      const command = new CreateBlockCommand(definition, sourceIds, { ...reference, ...(attributes !== undefined ? { attributes } : {}) });
 
-    context.executeCommand(command);
-    context.selectEntities([reference.id]);
+      context.executeCommand(command);
+      context.selectEntities([reference.id]);
+      context.showMessage(`[Block] Block "${name}" created with ${count} object${count === 1 ? "" : "s"}. Use INSERT to place it.`);
+      return { type: "command", command };
+    };
+
     context.clearPreview();
-    context.showMessage(`[Block] Block "${name}" created with ${this.sources.length} object${this.sources.length === 1 ? "" : "s"}. Use INSERT to place it.`);
     this.sources = [];
     this.basePoint = null;
     this.stage = "base_point";
+    const fields = promptedFields(definition);
 
-    return { type: "command", command };
+    if (fields.length > 0 && context.requestAttributeValues !== undefined) {
+      // Fechar a janela mantém os valores padrão: o bloco em si já foi pedido.
+      context.requestAttributeValues({ blockName: name, fields, onConfirm: (values) => create(values), onCancel: () => create() });
+      return TOOL_RESULT_NONE;
+    }
+
+    return create();
   }
 
   private fail(context: ToolContext, message: string): ToolResult {
@@ -154,12 +180,74 @@ export class BlockTool implements CadTool {
   }
 }
 
-// Seleção utilizável: entidades existentes em camadas visíveis e desbloqueadas; cotas ficam de fora.
+// Seleção utilizável: entidades existentes em camadas visíveis e desbloqueadas.
 function selectableSources(context: ToolContext): ReadonlyArray<CadEntity> {
   const selected = new Set(context.selection.entityIds);
   const usableLayers = new Set(context.document.layers.filter((layer) => layer.visible !== false && layer.locked !== true).map((layer) => layer.id));
 
-  return context.document.entities.filter((entity) => selected.has(entity.id) && entity.type !== "dimension" && usableLayers.has(entity.layerId || "layer_0"));
+  return context.document.entities.filter((entity) => selected.has(entity.id) && usableLayers.has(entity.layerId || "layer_0"));
+}
+
+/**
+ * Muda o ponto base do bloco aberto no editor de blocos (BASE): clique no desenho ou x,y. É uma operação de
+ * histórico do editor; as inserções passam a usar o novo ponto quando o bloco é salvo.
+ */
+export class BlockBasePointTool implements CadTool {
+  readonly id = "blockBase";
+  readonly name = "Base Point";
+  // O registro procura em minúsculas, por isso o próprio id também é um apelido.
+  readonly aliases = ["blockbase", "base", "basepoint", "pontobase"];
+
+  activate(context: ToolContext): void {
+    context.clearPreview();
+    context.showMessage(context.blockEdit ? "[Base] Specify the new base point (click or x,y)." : "[Base] Open a block for editing first (double-click it).");
+  }
+
+  deactivate(context: ToolContext): void {
+    context.clearPreview();
+  }
+
+  onPointerDown(event: ToolPointerEvent, context: ToolContext): ToolResult {
+    if (event.button !== "primary" || !context.blockEdit) {
+      return TOOL_RESULT_NONE;
+    }
+
+    return this.apply(resolveSnappedPoint(event, context), context);
+  }
+
+  onPointerMove(_event: ToolPointerEvent, _context: ToolContext): ToolResult {
+    return TOOL_RESULT_NONE;
+  }
+
+  onPointerUp(_event: ToolPointerEvent, _context: ToolContext): ToolResult {
+    return TOOL_RESULT_NONE;
+  }
+
+  onKeyDown(event: ToolKeyboardEvent, context: ToolContext): ToolResult {
+    if (event.key === "Escape") {
+      context.showMessage("[Base] Cancelled");
+      return { type: "cancel" };
+    }
+
+    return TOOL_RESULT_NONE;
+  }
+
+  onCommandInput(input: string, context: ToolContext): ToolResult {
+    const parsed = parseDirectInput(input);
+
+    if (parsed.kind !== "absolute" || !context.blockEdit) {
+      return TOOL_RESULT_NONE;
+    }
+
+    return this.apply(userPointToWorld(parsed.point, context.unitScale), context);
+  }
+
+  private apply(point: Point2D, context: ToolContext): ToolResult {
+    const command = new SetBlockBasePointCommand(context.blockEdit!.name, point);
+    context.executeCommand(command);
+    context.showMessage("[Base] Base point updated.");
+    return { type: "command", command };
+  }
 }
 
 function sanitizeId(text: string): string {
