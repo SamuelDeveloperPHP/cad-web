@@ -4,10 +4,13 @@ import {
   isSheetFormat,
   isTemplateDiscipline,
   SHEET_FIELDS,
+  SHEET_FOLD_LIMITS,
+  normalizeSheetFold,
   MAX_SHEET_REVISION_ROWS,
   templateProblems,
   type DocumentTemplate,
   type TemplateDimensionStyle,
+  type SheetFold,
   type TemplateSheet,
   type TemplateLayer
 } from "@cad-web/cad-core";
@@ -156,6 +159,29 @@ function parseSheet(value: unknown, path: string): TemplateSheet {
   const orientation = oneOf(value.orientation, ["landscape", "portrait"] as const, `${path}.orientation`);
   const rows = value.revisionRows === undefined ? 0 : nonNegative(value.revisionRows, `${path}.revisionRows`, MAX_SHEET_REVISION_ROWS);
   let fields: Record<string, string> | undefined;
+  let fold: SheetFold | undefined;
+
+  if (value.fold !== undefined) {
+    if (!isRecord(value.fold)) {
+      throw new CadIoValidationError("Sheet fold must be an object", `${path}.fold`);
+    }
+
+    const measure = (key: "vertical" | "horizontal" | "corner", min: number, max: number): number => {
+      const number = value.fold && (value.fold as Record<string, unknown>)[key];
+
+      if (typeof number !== "number" || !Number.isInteger(number) || number < min || number > max) {
+        throw new CadIoValidationError(`Fold ${key} must be an integer from ${min} to ${max} mm`, `${path}.fold.${key}`);
+      }
+
+      return number;
+    };
+
+    fold = normalizeSheetFold(value.format, {
+      vertical: measure("vertical", SHEET_FOLD_LIMITS.min, SHEET_FOLD_LIMITS.max),
+      horizontal: measure("horizontal", SHEET_FOLD_LIMITS.min, SHEET_FOLD_LIMITS.max),
+      corner: measure("corner", 0, SHEET_FOLD_LIMITS.cornerMax)
+    });
+  }
 
   if (value.fields !== undefined) {
     if (!isRecord(value.fields)) {
@@ -174,7 +200,7 @@ function parseSheet(value: unknown, path: string): TemplateSheet {
     }
   }
 
-  return { format: value.format, orientation, ...(rows > 0 ? { revisionRows: Math.floor(rows) } : {}), ...(fields !== undefined ? { fields } : {}) };
+  return { format: value.format, orientation, ...(rows > 0 ? { revisionRows: Math.floor(rows) } : {}), ...(fold !== undefined ? { fold } : {}), ...(fields !== undefined ? { fields } : {}) };
 }
 
 /** Valida um template qualquer (objeto vindo de JSON). Lança `CadIoValidationError` com o caminho do problema. */

@@ -87,4 +87,19 @@ describe("arquivo de template", () => {
     expect(reference?.type === "block" && reference.attributes?.TITULO?.value).toBe("Quadro de cargas");
     expect(reference?.type === "block" && reference.attributes?.PROJETO?.value).toBe("Galpão");
   });
+
+  it("lê e recusa as medidas de dobra da folha", () => {
+    const base = { id: "x", name: "N", units: "mm", layers: [], dimensionStyles: [] };
+    const sheet = { format: "A1", orientation: "landscape" };
+    const ok = parseDocumentTemplateObject({ ...base, sheet: { ...sheet, fold: { vertical: 190, horizontal: 297, corner: 0 } } });
+
+    expect(ok.sheet?.fold).toEqual({ vertical: 190, horizontal: 297, corner: 0 });
+    // A4 não se dobra: a medida é aceita e descartada.
+    expect(parseDocumentTemplateObject({ ...base, sheet: { format: "A4", orientation: "portrait", fold: { vertical: 185, horizontal: 297, corner: 0 } } }).sheet?.fold).toBeUndefined();
+    expect(() => parseDocumentTemplateObject({ ...base, sheet: { ...sheet, fold: { vertical: 10, horizontal: 297, corner: 0 } } })).toThrow(CadIoValidationError);
+    expect(() => parseDocumentTemplateObject({ ...base, sheet: { ...sheet, fold: { vertical: 185.5, horizontal: 297, corner: 0 } } })).toThrow(CadIoValidationError);
+    expect(() => parseDocumentTemplateObject({ ...base, sheet: { ...sheet, fold: { vertical: 185, horizontal: 297, corner: 500 } } })).toThrow(CadIoValidationError);
+    expect(() => parseDocumentTemplateObject({ ...base, sheet: { ...sheet, fold: { vertical: 185, horizontal: 297 } } })).toThrow(CadIoValidationError);
+    expect(() => parseDocumentTemplateObject({ ...base, sheet: { ...sheet, fold: "sim" } })).toThrow(CadIoValidationError);
+  });
 });

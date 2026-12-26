@@ -7,7 +7,7 @@ import {
   type DimensionStyle
 } from "./index";
 import { isLineType, type LineType } from "./lineTypes";
-import { addSheetToDocument, findSheetReference, isSheetFormat, type SheetFields, type TemplateSheet } from "./sheet";
+import { addSheetToDocument, findSheetReference, isSheetFormat, type SheetFields, type SheetNumbering, type TemplateSheet } from "./sheet";
 
 /**
  * Templates de documento: camadas (cor, tipo e espessura de linha), estilos de cota e unidades padronizados por
@@ -170,6 +170,8 @@ export type ApplyTemplateOptions = Readonly<{
   sheetId?: string;
   // Valores da legenda que valem mais que os do template (projeto, título, data...).
   sheetFields?: SheetFields;
+  // Numeração das folhas do desenho depois de inserir a da template (padrão: numera; false desliga).
+  sheetNumbering?: SheetNumbering | false;
 }>;
 
 export type ApplyTemplateReport = Readonly<{
@@ -302,7 +304,9 @@ export function applyTemplateToDocument(document: CadDocument, template: Documen
         format: sheet.format,
         orientation: sheet.orientation,
         ...(sheet.revisionRows !== undefined ? { revisionRows: sheet.revisionRows } : {}),
+        ...(sheet.fold !== undefined ? { fold: sheet.fold } : {}),
         plotScale: factor,
+        ...(options.sheetNumbering !== undefined ? { numbering: options.sheetNumbering } : {}),
         fields: { DISCIPLINA: templateDisciplineLabel(template.discipline), ESCALA: plotScaleLabel(factor), ...sheet.fields, ...options.sheetFields }
       }).document;
 
@@ -406,6 +410,7 @@ export function extractTemplateFromDocument(document: CadDocument, options: Extr
             format: found.options.format,
             orientation: found.options.orientation,
             ...(found.options.revisionRows !== undefined ? { revisionRows: found.options.revisionRows } : {}),
+            ...(found.options.fold !== undefined ? { fold: found.options.fold } : {}),
             ...(Object.keys(fixedFields).length > 0 ? { fields: fixedFields } : {})
           }
         }

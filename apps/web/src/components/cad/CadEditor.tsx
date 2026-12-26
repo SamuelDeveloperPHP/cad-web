@@ -17,6 +17,7 @@ import { CadCloudPanel } from "./CadCloudPanel";
 import { initialAccessLink } from "../../services/accessLink";
 import { CadAttributeDialogs } from "./CadBlockPanel";
 import { CadSheetDialog } from "./CadSheetDialog";
+import { CadSheetListDialog } from "./CadSheetListDialog";
 import { CadTemplateDialog, type TemplateDialogMode } from "./CadTemplateDialog";
 
 type DisplayUnitInput = ConstructorParameters<typeof ChangeDisplayUnitCommand>[0];
@@ -43,6 +44,7 @@ export function CadEditor() {
   // Janela de templates por disciplina (novo desenho, aplicar ao desenho e salvar como template).
   const [templateDialog, setTemplateDialog] = useState<TemplateDialogMode | null>(null);
   const [sheetDialog, setSheetDialog] = useState(false);
+  const [sheetList, setSheetList] = useState(false);
   // Depois de inserir uma folha, o desenho é enquadrado quando o documento novo chegar.
   const zoomAfterSheet = useRef(false);
   const cad = useCadStore();
@@ -177,6 +179,7 @@ export function CadEditor() {
             setTemplateDialog("new");
           }
         }}
+        onSheetList={() => setSheetList(true)}
         onSheet={() => {
           if (!cad.isBlockedByBlockEdit()) {
             setSheetDialog(true);
@@ -406,6 +409,8 @@ export function CadEditor() {
       )}
 
       <CadAttributeDialogs cad={cad} />
+
+      {sheetList && <CadSheetListDialog cad={cad} onClose={() => setSheetList(false)} />}
 
       {sheetDialog && (
         <CadSheetDialog
