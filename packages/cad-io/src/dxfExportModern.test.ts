@@ -1,3 +1,4 @@
+import { buildDimensionExport } from "./dxfDimension";
 import {
   createEmptyDocument,
   expandBlockReference,
@@ -513,21 +514,27 @@ describe("cotas", () => {
     expect(pairs.some(([code, value]) => code === 2 && value === "Standard") && pairs.some(([code, value]) => code === 0 && value === "DIMSTYLE")).toBe(true);
   });
 
-  it("modo nativo: reimporta com a mesma geometria e o mesmo texto", () => {
+  it("modo nativo: reimporta como cotas editáveis com a mesma geometria e o mesmo texto", () => {
+    const original = documentWith(dimensions());
     const { document } = roundTrip(dimensions());
 
     expect(document.entities).toHaveLength(6);
-    expect(document.entities.every((entity) => entity.type === "block")).toBe(true);
-    const expanded = (document.entities as BlockReferenceEntity[]).flatMap((reference) => expandBlockReference(document.blocks, reference));
-    const texts = expanded.filter((entity) => entity.type === "text").map((entity) => (entity as Extract<CadEntity, { type: "text" }>).content);
+    expect(document.entities.every((entity) => entity.type === "dimension")).toBe(true);
+    expect(document.blocks ?? []).toHaveLength(0);
+    const texts = document.entities.map((entity) => buildDimensionExport(document, entity as Extract<CadEntity, { type: "dimension" }>)!.text.content);
 
     expect(texts).toContain("100.00 mm");
     expect(texts).toContain("80.00 mm");
     expect(texts).toContain("90.00°");
-    expect(expanded.filter((entity) => entity.type === "line").length).toBeGreaterThan(12);
     // A linha da cota horizontal fica a 20 mm do lado de fora (Y do mundo −20).
-    const dimLine = expanded.find((entity) => entity.type === "line" && Math.abs((entity as Extract<CadEntity, { type: "line" }>).start.y + 20) < 1e-6 && Math.abs((entity as Extract<CadEntity, { type: "line" }>).end.x - 100) < 1e-6);
+    const horizontal = buildDimensionExport(document, document.entities[0] as Extract<CadEntity, { type: "dimension" }>)!;
+    const dimLine = horizontal.primitives.find((primitive) => primitive.kind === "line" && Math.abs(primitive.a.y + 20) < 1e-6 && Math.abs(primitive.b.x - 100) < 1e-6);
     expect(dimLine).toBeDefined();
+    document.entities.forEach((entity, index) => {
+      const before = buildDimensionExport(original, original.entities[index] as Extract<CadEntity, { type: "dimension" }>)!;
+      const after = buildDimensionExport(document, entity as Extract<CadEntity, { type: "dimension" }>)!;
+      expect(after.primitives).toHaveLength(before.primitives.length);
+    });
   });
 
   it("modo exploded: nenhuma DIMENSION, só linhas, setas e texto soltos", () => {
@@ -548,8 +555,11 @@ describe("cotas", () => {
 
     expect(pairsOf(text).some(([code, value]) => code === 0 && value === "SOLID")).toBe(true);
     const imported = parseDxfDocument(text);
-    const expanded = expandBlockReference(imported.blocks, imported.entities[0] as BlockReferenceEntity);
-    expect(expanded.some((entity) => entity.type === "text" && entity.content === "VÃO 1")).toBe(true);
+    const back = imported.entities[0] as Extract<CadEntity, { type: "dimension" }>;
+    expect(back.type).toBe("dimension");
+    expect(back.textOverride).toBe("VÃO 1");
+    // As setas cheias vêm do estilo da cota (DIMTSZ = 0).
+    expect(buildDimensionExport(imported, back)!.arrowType).toBe("arrow");
   });
 });
 

@@ -16,9 +16,13 @@ import {
   type CadDocument,
   type CadEntity,
   type CadLayer,
+  type DimensionEntity,
+  type DimensionStyle,
   type TextEntity
 } from "@cad-web/cad-core";
 import { fitPointsToBezierChain, flattenHatchLoop, hatchLoopsFromPaths, textLayout, visualDegreesToWorldRadians, type HatchBoundaryPath, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
+import { dimStyleId, readDimStyle, readDimensionDefinition, readDimensionOverrides } from "./dxfDimensionImport";
+import { buildDimensionExport } from "./dxfDimension";
 import { lineweightToThickness } from "./dxfLineweight";
 import { importHatchPattern, parseDxfHatch, type DxfHatchLoop } from "./dxfHatch";
 import { aciToHex, trueColorToHex } from "./dxfColors";
@@ -288,6 +292,9 @@ class DxfConverter {
   readonly layers: CadLayer[] = [];
   private readonly layerIds = new Map<string, string>();
   private readonly layerLineTypes = new Map<string, CadEntity["lineType"]>();
+  // Estilos de cota (tabela DIMSTYLE) e o id de cada nome em maiúsculas.
+  readonly dimensionStyles: DimensionStyle[] = [];
+  private readonly dimStyleByName = new Map<string, string>();
   // Estilos de texto (tabela STYLE) pelo nome em maiúsculas: fonte, negrito, itálico, largura e inclinação.
   private readonly textStyles = new Map<string, TextStyleInfo>();
   // Espessura de linha da camada (grupo 370 do LAYER), herdada pelas entidades sem espessura própria.
@@ -319,6 +326,25 @@ class DxfConverter {
   }
 
   // ---- camadas ----
+
+  readDimStyleTable(records: ReadonlyArray<DxfRecord>): void {
+    for (const record of records) {
+      if (record.type !== "DIMSTYLE") {
+        continue;
+      }
+
+      const style = readDimStyle(record, this.scale);
+      const key = (style?.name ?? "").toUpperCase();
+
+      if (style === undefined || style === null || this.dimStyleByName.has(key)) {
+        continue;
+      }
+
+      const id = dimStyleId(style.name);
+      this.dimStyleByName.set(key, id);
+      this.dimensionStyles.push({ id, ...style });
+    }
+  }
 
   readStyleTable(records: ReadonlyArray<DxfRecord>): void {
     for (const record of records) {
@@ -960,12 +986,35 @@ class DxfConverter {
 
   // A cota vira uma referência ao bloco anônimo (*D1...) que o AutoCAD grava com a geometria já posicionada.
   private dimension(record: DxfRecord): CadEntity[] {
+    // Cota nativa: pontos de definição + estilo, editável no CAD-WEB. O que ele não representa fica com o desenho do
+    // bloco anônimo (*D1...) que o AutoCAD grava com a geometria já posicionada.
+    const native = readDimensionDefinition(record, (x, y) => this.point(x, y));
+
+    if (native !== null) {
+      const styleId = this.dimStyleByName.get(decodeDxfName(record.str(3) ?? "").trim().toUpperCase());
+      const overrides = readDimensionOverrides(record, this.scale);
+      const text = stripDimensionText(record.str(1) ?? "");
+
+      return [{
+        ...this.base(record, "dimension"),
+        type: "dimension",
+        dimensionType: native.dimensionType,
+        ...(styleId !== undefined && styleId !== "dimstyle_standard" ? { dimensionStyleId: styleId } : {}),
+        definition: native.definition,
+        ...(Object.keys(overrides).length > 0 ? { styleOverride: overrides } : {}),
+        // Provisório: o texto fixo só vale se for diferente do valor medido (comparado ao fim da importação).
+        ...(text !== "" && text !== "<>" ? { textOverride: text } : {})
+      } as CadEntity];
+    }
+
     const name = decodeDxfName(record.str(2) ?? "").trim();
 
     if (name === "") {
       this.skip("DIMENSION (without geometry block)");
       return [];
     }
+
+    this.skip("DIMENSION (imported as drawing, not editable)");
 
     return [{ ...this.base(record, "dimension"), type: "block", blockName: name, position: { x: 0, y: 0 } }];
   }
@@ -1104,6 +1153,71 @@ function readTextStyle(record: DxfRecord): TextStyleInfo {
     ...(width > 0 && width !== 1 ? { widthFactor: width } : {}),
     ...(oblique !== 0 && Math.abs(oblique) < 90 ? { oblique } : {})
   };
+}
+
+// Texto da cota: códigos %% e formatação em linha reduzidos a texto simples; "<>" é o valor medido.
+function stripDimensionText(raw: string): string {
+  const decoded = decodeDxfText(raw);
+  return (decoded.includes("\\") ? parseMtext(decoded).content : decoded).trim();
+}
+
+// O estilo "Standard" do arquivo atualiza o padrão do documento; os demais entram como estilos novos.
+function mergeDimensionStyles(defaults: ReadonlyArray<DimensionStyle>, imported: ReadonlyArray<DimensionStyle>): DimensionStyle[] {
+  const result = [...defaults];
+
+  for (const style of imported) {
+    const index = result.findIndex((candidate) => candidate.id === style.id);
+
+    if (index === -1) {
+      result.push(style);
+    } else {
+      const { id, name, isDefault, ...values } = style as DimensionStyle & { isDefault?: boolean };
+      void id; void name; void isDefault;
+      result[index] = { ...result[index]!, ...values };
+    }
+  }
+
+  return result;
+}
+
+// Texto fixo da cota: "<>" e o texto igual ao medido voltam a ser o valor calculado; "<>" no meio é substituído.
+function normalizeDimensionText(document: CadDocument, entity: DimensionEntity): DimensionEntity {
+  if (entity.textOverride === undefined) {
+    return entity;
+  }
+
+  const { textOverride, ...rest } = entity;
+  let measured: string | null = null;
+
+  try {
+    measured = buildDimensionExport(document, rest as DimensionEntity)?.text.content ?? null;
+  } catch {
+    measured = null;
+  }
+
+  if (measured === null) {
+    return entity;
+  }
+
+  const text = textOverride.replace(/<>/g, measured).trim();
+  return text === "" || text === measured.trim() ? (rest as DimensionEntity) : { ...rest, textOverride: text } as DimensionEntity;
+}
+
+// Os blocos anônimos de cota (*D1...) deixam de ser necessários quando a cota virou entidade editável.
+function dropUnusedAnonymousBlocks(blocks: ReadonlyArray<BlockDefinition>, entities: ReadonlyArray<CadEntity>): BlockDefinition[] {
+  const used = new Set<string>();
+  const visit = (list: ReadonlyArray<CadEntity>): void => {
+    for (const entity of list) {
+      if (entity.type === "block") {
+        used.add(entity.blockName);
+      }
+    }
+  };
+
+  visit(entities);
+  blocks.forEach((block) => visit(block.entities));
+
+  return blocks.filter((block) => !/^\*d\d*$/i.test(block.name) || used.has(block.name));
 }
 
 function pairPoints(xs: ReadonlyArray<number>, ys: ReadonlyArray<number>): Point2D[] {
@@ -1347,6 +1461,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   if (tables !== undefined) {
     const records = splitRecords(groups, tables.start, tables.end);
     converter.readStyleTable(records);
+    converter.readDimStyleTable(records);
     converter.readLayerTable(records);
   }
 
@@ -1433,14 +1548,25 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     converter.skip("INSERT (block not defined)", missingReferences);
   }
 
-  const document: CadDocument = {
-    ...createEmptyDocument(options.documentId ?? "dxf_import"),
+  const base = createEmptyDocument(options.documentId ?? "dxf_import");
+  const dimensionStyles = mergeDimensionStyles(base.dimensionStyles, converter.dimensionStyles);
+  const styled: CadDocument = {
+    ...base,
     ...(unit?.display !== undefined ? { displayUnit: unit.display } : {}),
+    dimensionStyles
+  };
+  // O texto fixo de cada cota só fica se diferir do valor medido; senão a cota continua recalculando.
+  const finalDimensions = (list: ReadonlyArray<CadEntity>) => list.map((entity) => (entity.type === "dimension" ? normalizeDimensionText(styled, entity) : entity));
+  const finalEntities = finalDimensions(cleanedEntities);
+  const finalBlocks = dropUnusedAnonymousBlocks(cleanedBlocks.map((block) => ({ ...block, entities: finalDimensions(block.entities) })), finalEntities);
+
+  const document: CadDocument = {
+    ...styled,
     ...(attributeMode === 0 ? { attributeDisplay: "off" as const } : attributeMode === 2 ? { attributeDisplay: "on" as const } : {}),
     layers: converter.layers,
     activeLayerId: "layer_0",
-    ...(cleanedBlocks.length > 0 ? { blocks: cleanedBlocks } : {}),
-    entities: cleanedEntities
+    ...(finalBlocks.length > 0 ? { blocks: finalBlocks } : {}),
+    entities: finalEntities
   };
 
   validateCadDocument(document);
@@ -1448,8 +1574,8 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   return {
     document,
     report: {
-      entities: cleanedEntities.length,
-      blocks: cleanedBlocks.length,
+      entities: finalEntities.length,
+      blocks: finalBlocks.length,
       layers: converter.layers.length,
       skipped: converter.skippedReport,
       warnings: converter.warningList,

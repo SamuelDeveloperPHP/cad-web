@@ -14,10 +14,10 @@ Item 5.3 do roadmap: abrir desenhos e **bibliotecas de blocos** da empresa vindo
 | `SPLINE` | NURBS (grau ≥ 2, racional ou não) amostrada e ajustada a uma **spline** (cadeia de Béziers); grau 1 vira polyline; só pontos de ajuste viram spline por ajuste; nós inválidos caem para polyline pelos pontos de controle (com aviso) |
 | `TEXT`, `MTEXT` | texto: altura, rotação, alinhamento (esq./centro/dir., base/baixo/meio/topo), `%%d` `%%p` `%%c`, `\U+XXXX`; formatação do MTEXT (`\P`, fontes, cores, empilhados `\S`) reduzida a texto simples |
 | `BLOCK` / `INSERT` | **blocos** (MVP 3.25): ponto base, aninhamento, escala X/Y, rotação, matriz de linhas × colunas e extrusão (0,0,−1). Blocos de layout (`*Model_Space`, `*Paper_Space`) são ignorados; referências a blocos inexistentes são descartadas. |
-| `DIMENSION` | referência ao bloco anônimo (`*D1`...) com a geometria já posicionada (a cota não é paramétrica) |
+| `DIMENSION` | cota editável (pontos de definição + estilo) — ver o MVP 3.29; o que o CAD-WEB não representa (ordenada, linear girada) segue como referência ao bloco anônimo (`*D1`...) |
 | `SOLID`, `TRACE` | contorno fechado (a polyline não tem preenchimento) |
 | `LEADER` | polyline pelos vértices (sem seta) |
-| `HATCH` | **só o contorno** (caminhos de polyline e arestas de linha, arco e arco de elipse); o padrão de preenchimento não é desenhado (aviso) |
+| `HATCH` | entidade `hatch` com padrão, ilhas e sólido (ver o MVP 3.29); padrão não reconhecido → só o contorno, com aviso |
 | `LAYER` | camadas: nome, cor ACI ou true color, desligada/congelada = oculta, bloqueada, tipo de linha |
 | Tipos de linha | `CONTINUOUS` = sólido; `DASH*`, `HIDDEN`, `CENTER`, `PHANTOM`, `DIVIDE`, `BORDER` = tracejado; `DOT` = pontilhado; o tipo da camada vale para as entidades "por camada" |
 | Cores | ACI 1–255 (tabela do AutoCAD) e cor verdadeira (420); preto e ACI 7 viram branco (fundo escuro); "por camada"/"por bloco" não definem cor própria |

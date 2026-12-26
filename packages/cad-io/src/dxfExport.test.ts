@@ -1,5 +1,6 @@
 import { createEmptyDocument, expandBlockReference, type ArcEntity, type CadDocument, type CadEntity, type DimensionEntity, type Point2D } from "@cad-web/cad-core";
 import { describe, expect, it } from "vitest";
+import { buildDimensionExport } from "./dxfDimension";
 import { decodeDxfBytes, encodeDxfBytes, parseDxfDocument, serializeCadDocumentToDxf, serializeCadDocumentToSvg } from "./index";
 
 const EMPTY_DXF = "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
@@ -175,29 +176,50 @@ describe("serializeCadDocumentToDxf (cotas)", () => {
     expect(dimensions.every((r) => r.get(1) === undefined)).toBe(true);
   });
 
-  it("desenha no bloco o texto, as marcas e o arco angular no lado certo", () => {
-    const document = parseDxfDocument(serializeCadDocumentToDxf(baseDocument([linear, angular])));
-    const references = document.entities.filter((e) => e.type === "block");
-    expect(references.length).toBe(2);
-    const [first, second] = references.map((e) => (e.type === "block" ? expandBlockReference(document.blocks ?? [], e) : []));
+  it("reimporta cada cota como cota editável, com os mesmos pontos e o mesmo desenho", () => {
+    const original = baseDocument([linear, vertical, aligned, radius, diameter, angular]);
+    const imported = parseDxfDocument(serializeCadDocumentToDxf(original));
 
-    // Duas extensoes, a linha de cota interrompida no texto (dois trechos) e duas marcas.
-    expect(first!.filter((e) => e.type === "line").length).toBe(6);
-    const text = first!.find((e) => e.type === "text");
-    expect(text?.type === "text" && text.content).toBe("100.00 mm");
-    if (text?.type === "text") {
-      near(text.position, 50, -20);
-      // Ida e volta mantem o tamanho original.
-      expect(text.height).toBeCloseTo(12, 6);
-    }
+    expect(imported.entities.every((entity) => entity.type === "dimension")).toBe(true);
+    expect(imported.entities).toHaveLength(6);
+    // Os blocos anônimos (*Dn) deixam de existir: a cota é redesenhada pelo kernel.
+    expect(imported.blocks ?? []).toHaveLength(0);
 
-    const arc = second!.find((e) => e.type === "arc");
-    expect(arc).toBeDefined();
-    if (arc?.type === "arc") {
-      // O meio do arco importado continua no quadrante do ponto de cota (x e y positivos no mundo).
-      const middle = arcPoints(arc, 2)[1]!;
-      near(middle, 20, 20, 4);
-    }
+    imported.entities.forEach((entity, index) => {
+      const source = original.entities[index] as DimensionEntity;
+      const back = entity as DimensionEntity;
+      expect(back.dimensionType).toBe(source.dimensionType);
+
+      // O ponto da linha de cota volta como o início dela (qualquer ponto da linha vale): o desenho é que precisa coincidir.
+      for (const [key, value] of Object.entries(source.definition).filter(([name]) => name !== "dimensionLinePoint")) {
+        const found = (back.definition as Record<string, unknown>)[key];
+
+        if (typeof value === "object" && value !== null) {
+          near(found as Point2D, (value as Point2D).x, (value as Point2D).y, 5);
+        } else if (typeof value === "number") {
+          expect(found as number).toBeCloseTo(value, 5);
+        }
+      }
+
+      const before = buildDimensionExport(original, source)!;
+      const after = buildDimensionExport(imported, back)!;
+      expect(after.text.content).toBe(before.text.content);
+      expect(JSON.stringify(after.primitives, (_, v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 + 0 : v))).toBe(
+        JSON.stringify(before.primitives, (_, v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 + 0 : v))
+      );
+      near(after.textPosition, before.textPosition.x, before.textPosition.y, 4);
+    });
+  });
+
+  it("guarda o texto digitado e o estilo da cota, e usa o valor medido quando o texto é o calculado", () => {
+    const override = dimension("aligned", aligned.definition, { textOverride: "Vão <> livre" });
+    const imported = parseDxfDocument(serializeCadDocumentToDxf(baseDocument([override, linear])));
+    const [first, second] = imported.entities as DimensionEntity[];
+
+    expect(first!.textOverride).toBe("Vão 50.00 mm livre");
+    expect(second!.textOverride).toBeUndefined();
+    // O estilo "Standard" do arquivo mantém o tamanho do texto da tela (12), apesar do DIMTXT ser a altura das maiúsculas.
+    expect(imported.dimensionStyles.find((style) => style.id === "dimstyle_standard")?.textHeight).toBeCloseTo(12, 5);
   });
 
   it("usa os codigos %%c e %%d, mantem os acentos e grava o estilo", () => {

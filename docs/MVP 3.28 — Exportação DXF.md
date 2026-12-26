@@ -30,7 +30,7 @@ Estrutura completa do R2000+: `HEADER` ($ACADVER, $INSUNITS, $EXTMIN/$EXTMAX, $H
 - A unidade de saída é a **unidade de trabalho** (`displayUnit`) por padrão ($INSUNITS e coordenadas divididas pela unidade); pode ser fixada em µm, mm, cm, m, km ou polegadas. A importação do mesmo arquivo devolve os mesmos mm.
 - Dois exportadores convivem: o **clássico R12** (`dxfExport.ts`, `serializeCadDocumentToDxf`: POLYLINE, sem handles, sempre em mm, elipse e spline achatadas) e o **moderno** deste MVP (`dxfExportModern.ts`). O diálogo escolhe entre R12, R2000 e R2018; unidade e modo das cotas só valem para R2000/R2018.
 - Versões: **R2018** (padrão, UTF-8) e **R2000** (máxima compatibilidade; só ASCII — textos usam `\U+XXXX` e nomes de camada/bloco perdem o acento). A importação passou a decodificar `\U+XXXX` também em nomes.
-- Fora do arquivo, por não existirem no DXF ou serem propriedade de tela: espessura de linha (`lineThickness`) e opacidade de camada; o relatório avisa.
+- Fora do arquivo, por não existirem no DXF ou serem propriedade de tela: opacidade de camada. A espessura de linha (`lineThickness`) passou a sair no grupo 370 (ver o MVP 3.29).
 
 ## Arquivos
 
@@ -57,5 +57,5 @@ npm run dev   # Exportar DXF… no menu do topo (ícone de download) ou "Exp DXF
 ## Próximos passos
 
 1. Abrir os arquivos de amostra no AutoCAD/BricsCAD e comparar cotas, textos e blocos.
-2. Hachuras (HATCH) e espessura de linha (lineweight 370) quando o desenho passar a ter esses atributos.
+2. ~~Hachuras (HATCH) e espessura de linha (lineweight 370)~~ — entregues no MVP 3.29.
 3. Biblioteca de blocos por disciplina.
