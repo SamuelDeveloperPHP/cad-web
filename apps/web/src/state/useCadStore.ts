@@ -963,7 +963,9 @@ export function useCadStore(): CadStore {
     setSelectedEntityIds([]);
     setPreview(null);
     setSnapResult(null);
-    setViewport(viewportCenteredOnOrigin(screenSize, DEFAULT_VIEWPORT_SCALE));
+    // Um desenho novo que já traz conteúdo (ex.: a folha do template) abre enquadrado; vazio, centrado na origem.
+    const bounds = documentBoundingBox(nextDocument);
+    setViewport(bounds === null ? viewportCenteredOnOrigin(screenSize, DEFAULT_VIEWPORT_SCALE) : zoomExtents({ bounds, screenSize, paddingPixels: 48 }));
     return true;
   }, [applyCommand, isBlockedByBlockEdit, screenSize]);
 

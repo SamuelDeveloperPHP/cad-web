@@ -1,4 +1,4 @@
-import { ChevronDown, Cloud, FileDown, FilePlus2, FileUp, FolderOpen, LayoutTemplate, Redo2, Save, Undo2 } from "lucide-react";
+import { ChevronDown, Cloud, FileDown, FilePlus2, FileUp, FolderOpen, Frame, LayoutTemplate, Redo2, Save, Undo2 } from "lucide-react";
 
 type CadTopMenuProps = Readonly<{
   documentName: string;
@@ -6,6 +6,7 @@ type CadTopMenuProps = Readonly<{
   canRedo: boolean;
   onNew(): void;
   onTemplates(): void;
+  onSheet(): void;
   onOpen(): void;
   onSave(): void;
   onImportSvg(): void;
@@ -53,6 +54,9 @@ export function CadTopMenu(props: CadTopMenuProps) {
         </button>
         <button className="cad-qat-btn" type="button" onClick={props.onTemplates} title="Templates: aplicar ao desenho ou salvar o desenho como template">
           <LayoutTemplate size={17} />
+        </button>
+        <button className="cad-qat-btn" type="button" onClick={props.onSheet} title="Inserir folha: moldura, margens e legenda (A0 a A4)">
+          <Frame size={17} />
         </button>
         <button className="cad-qat-btn" type="button" onClick={props.onOpen} title="Abrir (importar JSON)">
           <FolderOpen size={17} />

@@ -1789,3 +1789,7 @@ button {
 .cad-template-manage .cad-cloud-input {
   width: auto;
 }
+
+/* Folha de desenho: campos da legenda em grade e caixa de seleção do diálogo. */
+.cad-sheet-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 12px; margin-top: 8px; }
+.cad-template-check { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 8px 0; }

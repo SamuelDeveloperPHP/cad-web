@@ -16,6 +16,7 @@ import { CadTopMenu } from "./CadTopMenu";
 import { CadCloudPanel } from "./CadCloudPanel";
 import { initialAccessLink } from "../../services/accessLink";
 import { CadAttributeDialogs } from "./CadBlockPanel";
+import { CadSheetDialog } from "./CadSheetDialog";
 import { CadTemplateDialog, type TemplateDialogMode } from "./CadTemplateDialog";
 
 type DisplayUnitInput = ConstructorParameters<typeof ChangeDisplayUnitCommand>[0];
@@ -41,10 +42,22 @@ export function CadEditor() {
   const [dxfExporting, setDxfExporting] = useState(false);
   // Janela de templates por disciplina (novo desenho, aplicar ao desenho e salvar como template).
   const [templateDialog, setTemplateDialog] = useState<TemplateDialogMode | null>(null);
+  const [sheetDialog, setSheetDialog] = useState(false);
+  // Depois de inserir uma folha, o desenho é enquadrado quando o documento novo chegar.
+  const zoomAfterSheet = useRef(false);
   const cad = useCadStore();
   // Controla a abertura do painel de desenhos na nuvem (backend).
   // Abre o painel Nuvem direto quando a página veio de um link de convite ou de redefinição de senha.
   const [cloudOpen, setCloudOpen] = useState(initialAccessLink !== null);
+
+  useEffect(() => {
+    if (zoomAfterSheet.current) {
+      zoomAfterSheet.current = false;
+      cad.zoomToExtents();
+    }
+    // Só reage a um documento novo: o enquadramento usa o documento deste mesmo render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cad.document]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -162,6 +175,11 @@ export function CadEditor() {
         onNew={() => {
           if (!cad.isBlockedByBlockEdit()) {
             setTemplateDialog("new");
+          }
+        }}
+        onSheet={() => {
+          if (!cad.isBlockedByBlockEdit()) {
+            setSheetDialog(true);
           }
         }}
         onTemplates={() => {
@@ -388,6 +406,16 @@ export function CadEditor() {
       )}
 
       <CadAttributeDialogs cad={cad} />
+
+      {sheetDialog && (
+        <CadSheetDialog
+          cad={cad}
+          onClose={(inserted) => {
+            zoomAfterSheet.current = inserted;
+            setSheetDialog(false);
+          }}
+        />
+      )}
 
       {templateDialog !== null && (
         <CadTemplateDialog

@@ -18,6 +18,7 @@ import {
   type TemplateDiscipline
 } from "@cad-web/cad-core";
 import { useMemo, useRef, useState } from "react";
+import { SheetFieldsEditor, todayLabel } from "./CadSheetFields";
 import type { LibraryVisibility } from "../../services/apiClient";
 import { deleteCloudTemplate, publishTemplate, renameCloudTemplate, setCloudTemplateVisibility, useCloudTemplates, type CloudTemplate } from "../../services/cloudTemplateStore";
 import { downloadBlob } from "../../services/dxfExportService";
@@ -81,6 +82,13 @@ function TemplatePreview({ template, scale }: { template: DocumentTemplate; scal
         </tbody>
       </table>
 
+      {template.sheet !== undefined && (
+        <div className="cad-template-hint" aria-label="Folha do template">
+          Folha {template.sheet.format} {template.sheet.orientation === "landscape" ? "paisagem" : "retrato"} com moldura e legenda
+          {template.sheet.revisionRows !== undefined ? ` e tabela de ${template.sheet.revisionRows} revisões` : ""}.
+        </div>
+      )}
+
       {template.dimensionStyles.length > 0 && (
         <table className="cad-template-table" aria-label="Estilos de cota do template">
           <thead>
@@ -106,7 +114,7 @@ function TemplatePreview({ template, scale }: { template: DocumentTemplate; scal
   );
 }
 
-function ScaleSelect({ value, onChange, label }: { value: number; onChange(value: number): void; label: string }) {
+export function ScaleSelect({ value, onChange, label }: { value: number; onChange(value: number): void; label: string }) {
   const known = PLOT_SCALES.some((scale) => scale.value === value);
 
   return (
@@ -136,6 +144,9 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
   const [existing, setExisting] = useState<"update" | "keep">("update");
   const [applyUnits, setApplyUnits] = useState(false);
   const [activate, setActivate] = useState(true);
+  const [withSheet, setWithSheet] = useState(true);
+  const [sheetFields, setSheetFields] = useState<Record<string, string>>(() => ({ DATA: todayLabel(), FOLHA: "1/1" }));
+  const [saveSheet, setSaveSheet] = useState(true);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [applied, setApplied] = useState<ApplyTemplateReport | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -182,7 +193,7 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
     }
 
     const id = cad.document.id;
-    const next = template === null ? createEmptyDocument(id) : createDocumentFromTemplate(template, { id, plotScale: scale });
+    const next = template === null ? createEmptyDocument(id) : createDocumentFromTemplate(template, { id, plotScale: scale, insertSheet: withSheet, sheetFields });
 
     if (cad.replaceDocument(next)) {
       onClose();
@@ -194,7 +205,16 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
       return;
     }
 
-    const command = new ApplyDocumentTemplateCommand(template, { plotScale: scale, existing, applyUnits, activateLayer: activate, activateDimensionStyle: activate });
+    const command = new ApplyDocumentTemplateCommand(template, {
+      plotScale: scale,
+      existing,
+      applyUnits,
+      activateLayer: activate,
+      activateDimensionStyle: activate,
+      insertSheet: withSheet,
+      sheetId: `sheet_${crypto.randomUUID()}`,
+      sheetFields
+    });
 
     cad.executeCommand(command);
     setApplied(command.report);
@@ -219,7 +239,8 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
       description: saveDescription.trim(),
       discipline: saveDiscipline,
       standards: saveStandards.split(/[;\n]/).map((standard) => standard.trim()).filter((standard) => standard !== ""),
-      plotScale: saveScale
+      plotScale: saveScale,
+      includeSheet: saveSheet
     });
 
     if (saveTarget === "user") {
@@ -334,8 +355,8 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
   const grouped = (["blank", "builtin", "user", "cloud"] as const).map((source) => ({ source, items: visibleEntries.filter((entry) => entry.source === source) }));
   const canManage = selected.source === "user" || (selected.source === "cloud" && selected.cloud?.canEdit === true);
   const savePreview = useMemo(
-    () => (mode === "save" ? extractTemplateFromDocument(cad.document, { id: "preview", name: saveName.trim() || "Novo template", plotScale: saveScale }) : null),
-    [mode, cad.document, saveName, saveScale]
+    () => (mode === "save" ? extractTemplateFromDocument(cad.document, { id: "preview", name: saveName.trim() || "Novo template", plotScale: saveScale, includeSheet: saveSheet }) : null),
+    [mode, cad.document, saveName, saveScale, saveSheet]
   );
 
   const actions = (
@@ -453,6 +474,17 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
                   </div>
                 </div>
 
+                {template.sheet !== undefined && (
+                  <fieldset className="cad-template-options">
+                    <legend>Moldura e legenda</legend>
+                    <label>
+                      <input type="checkbox" aria-label="Inserir moldura e legenda" checked={withSheet} onChange={(event) => setWithSheet(event.target.checked)} />
+                      {" "}Inserir a folha {template.sheet.format} do template (na escala {plotScaleLabel(scale)})
+                    </label>
+                    {withSheet && <SheetFieldsEditor fields={sheetFields} onChange={setSheetFields} />}
+                  </fieldset>
+                )}
+
                 {mode === "apply" && (
                   <fieldset className="cad-template-options">
                     <legend>Ao aplicar</legend>
@@ -460,7 +492,7 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
                     <label><input type="radio" name="existing" checked={existing === "keep"} onChange={() => setExisting("keep")} /> Manter como estão os que já existem</label>
                     <label><input type="checkbox" checked={activate} onChange={(event) => setActivate(event.target.checked)} /> Tornar ativos a camada e o estilo de cota do template</label>
                     <label><input type="checkbox" checked={applyUnits} onChange={(event) => setApplyUnits(event.target.checked)} /> Adotar a unidade do template ({template.displayUnit ?? template.units})</label>
-                    <span className="cad-template-hint">As entidades do desenho não mudam. Um desfazer devolve camadas, estilos e unidades.</span>
+                    <span className="cad-template-hint">As entidades do desenho não mudam (a folha, se marcada, é inserida). Um desfazer devolve camadas, estilos e unidades.</span>
                   </fieldset>
                 )}
 
@@ -537,6 +569,10 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
             <label className="cad-modal-field">
               <span>Normas (separadas por ponto e vírgula)</span>
               <input className="cad-cloud-input" aria-label="Normas do template" value={saveStandards} onChange={(event) => setSaveStandards(event.target.value)} placeholder="ABNT NBR 8403; ABNT NBR 10126" />
+            </label>
+            <label className="cad-template-check">
+              <input type="checkbox" aria-label="Levar a folha do desenho" checked={saveSheet} onChange={(event) => setSaveSheet(event.target.checked)} />
+              {" "}Levar a folha do desenho (formato, orientação, revisões e os campos de empresa e disciplina), se houver
             </label>
             <div className="cad-modal-grid">
               <label className="cad-modal-field">
