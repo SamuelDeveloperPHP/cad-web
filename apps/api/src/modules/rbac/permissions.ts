@@ -45,6 +45,8 @@ const TENANT_PERMISSION_ROLES = {
   'project:create': ['admin', 'member'],
   'user:read': ['admin', 'member', 'guest'],
   'user:manage': ['admin'],
+  'library:read': ['admin', 'member'],
+  'library:create': ['admin', 'member'],
 } as const satisfies Record<string, readonly TenantRole[]>;
 
 export type TenantPermission = keyof typeof TENANT_PERMISSION_ROLES;
@@ -114,4 +116,32 @@ export function resolveProjectRole(input: ProjectAccessInput): ProjectRole | nul
     return isProjectRole(input.defaultRole) ? input.defaultRole : null;
   }
   return null;
+}
+
+/** Visibilidade de uma biblioteca de blocos compartilhada. */
+export const LIBRARY_VISIBILITY = ['tenant', 'private'] as const;
+export type LibraryVisibility = (typeof LIBRARY_VISIBILITY)[number];
+
+/** Acesso a uma biblioteca: nenhum, leitura ou escrita (editar, republicar, apagar). */
+export type LibraryAccess = 'none' | 'read' | 'write';
+
+/**
+ * Acesso de um usuario a uma biblioteca da empresa:
+ *  - quem nao tem `library:read` (convidado) nao acessa nada;
+ *  - o admin escreve em todas; o criador escreve na dele;
+ *  - biblioteca "tenant" e lida por todos os demais; "private" so pelo criador e pelos admins.
+ */
+export function libraryAccessFor(input: {
+  tenantRole: string;
+  userId: string;
+  createdBy: string | null;
+  visibility: string;
+}): LibraryAccess {
+  if (!tenantRoleCan(input.tenantRole, 'library:read')) {
+    return 'none';
+  }
+  if (input.tenantRole === 'admin' || (input.createdBy !== null && input.createdBy === input.userId)) {
+    return 'write';
+  }
+  return input.visibility === 'tenant' ? 'read' : 'none';
 }

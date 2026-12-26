@@ -1,5 +1,6 @@
 import {
   index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -230,6 +231,37 @@ export const mergeRequestReviews = pgTable(
   ],
 );
 
+/**
+ * Bibliotecas de blocos compartilhadas da empresa. O arquivo da biblioteca (JSON
+ * `cad-web.block-library`) e guardado como JSON opaco em `data`; so os campos de
+ * listagem (nome, disciplina, descricao, quantidade de blocos) sao copiados dele.
+ */
+export const blockLibraries = pgTable(
+  'block_libraries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    discipline: text('discipline').notNull(),
+    description: text('description'),
+    // tenant: todos os usuarios da empresa (exceto convidados); private: so o criador e os admins.
+    visibility: text('visibility').notNull().default('tenant'),
+    // Sobe a cada gravacao; o cliente envia o que leu para detectar edicao concorrente.
+    revision: integer('revision').notNull().default(1),
+    blockCount: integer('block_count').notNull().default(0),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [index('block_libraries_tenant_idx').on(table.tenantId)],
+);
+
 /** Tipos inferidos para uso nas camadas de servico e apresentacao. */
 export type Tenant = typeof tenants.$inferSelect;
 export type User = typeof users.$inferSelect;
@@ -239,4 +271,5 @@ export type Drawing = typeof drawings.$inferSelect;
 export type Branch = typeof branches.$inferSelect;
 export type Commit = typeof commits.$inferSelect;
 export type MergeRequest = typeof mergeRequests.$inferSelect;
+export type BlockLibraryRow = typeof blockLibraries.$inferSelect;
 export type MergeRequestReview = typeof mergeRequestReviews.$inferSelect;

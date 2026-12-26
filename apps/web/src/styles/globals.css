@@ -1624,3 +1624,23 @@ button {
   gap: 3px;
   font-size: 12px;
 }
+
+/* Biblioteca na nuvem: barra com a biblioteca escolhida e quem a criou. */
+.cad-library-cloudbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cad-library-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  opacity: 0.75;
+}

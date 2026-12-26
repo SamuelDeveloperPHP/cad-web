@@ -4,6 +4,7 @@ import {
   projectPermissionsOf,
   projectRoleCan,
   resolveProjectRole,
+  libraryAccessFor,
   tenantRoleCan,
 } from './permissions.js';
 
@@ -66,5 +67,25 @@ describe('papel efetivo no projeto', () => {
   it('valores desconhecidos nunca concedem poder', () => {
     expect(resolveProjectRole({ ...base, tenantRole: 'member', memberRole: 'god' })).toBeNull();
     expect(resolveProjectRole({ ...base, tenantRole: 'member', defaultRole: 'god' })).toBeNull();
+  });
+});
+
+describe('acesso a bibliotecas de blocos', () => {
+  const lib = (visibility: string, createdBy: string | null = 'dono') => ({ visibility, createdBy });
+
+  it('convidado nunca acessa; admin escreve em tudo', () => {
+    expect(libraryAccessFor({ tenantRole: 'guest', userId: 'dono', ...lib('tenant') })).toBe('none');
+    expect(libraryAccessFor({ tenantRole: 'admin', userId: 'x', ...lib('private') })).toBe('write');
+  });
+
+  it('criador escreve; os outros leem so as da empresa', () => {
+    expect(libraryAccessFor({ tenantRole: 'member', userId: 'dono', ...lib('private') })).toBe('write');
+    expect(libraryAccessFor({ tenantRole: 'member', userId: 'outro', ...lib('tenant') })).toBe('read');
+    expect(libraryAccessFor({ tenantRole: 'member', userId: 'outro', ...lib('private') })).toBe('none');
+  });
+
+  it('sem criador (usuario removido) so o admin escreve', () => {
+    expect(libraryAccessFor({ tenantRole: 'member', userId: 'x', ...lib('tenant', null) })).toBe('read');
+    expect(libraryAccessFor({ tenantRole: 'admin', userId: 'x', ...lib('tenant', null) })).toBe('write');
   });
 });

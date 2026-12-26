@@ -355,3 +355,43 @@ export function addImportedLibrary(
 export function blockLibraryFileName(library: BlockLibrary): string {
   return `${slug(library.name)}.cadlib.json`;
 }
+
+export type SaveBlockDetails = Readonly<{ title: string; description: string; category: string; tags: ReadonlyArray<string> }>;
+
+/**
+ * Guarda um bloco do desenho (com os aninhados) numa biblioteca: guardar de novo o mesmo bloco atualiza a entrada
+ * anterior; um bloco novo ganha um id derivado do título, sem repetir os da biblioteca. O resultado é validado.
+ */
+export function saveBlockIntoLibrary(
+  base: BlockLibrary,
+  document: CadDocument,
+  blockName: string,
+  details: SaveBlockDetails
+): { library: BlockLibrary; block: LibraryBlock } | { error: string } {
+  const sameBlock = base.blocks.find((block) => block.definition.name === blockName);
+  const taken = new Set(base.blocks.map((block) => block.id));
+  const wanted = slug(details.title || blockName);
+  let id = sameBlock?.id ?? wanted;
+  let suffix = 2;
+
+  while (sameBlock === undefined && taken.has(id)) {
+    id = `${wanted}-${suffix}`;
+    suffix += 1;
+  }
+
+  const block = libraryBlockFromDocument(document, blockName, { id, ...details });
+
+  if (block === null) {
+    return { error: `O bloco "${blockName}" não existe no desenho.` };
+  }
+
+  const library = withLibraryBlock(base, block);
+
+  try {
+    validateBlockLibrary(library);
+  } catch (error) {
+    return { error: error instanceof BlockLibraryError ? error.message : "Bloco inválido para a biblioteca." };
+  }
+
+  return { library, block };
+}

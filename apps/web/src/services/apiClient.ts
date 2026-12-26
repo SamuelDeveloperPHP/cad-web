@@ -7,6 +7,15 @@ const API_BASE = RAW_BASE.replace(/\/+$/, "");
 
 const TOKEN_KEY = "cad-web:auth-token";
 
+// Quem precisa reagir a login e logout (ex.: bibliotecas da nuvem) se inscreve aqui.
+const tokenListeners = new Set<() => void>();
+
+/** Avisa quando o token muda (login, logout ou sessao revogada); devolve a funcao que cancela. */
+export function onTokenChange(listener: () => void): () => void {
+  tokenListeners.add(listener);
+  return () => tokenListeners.delete(listener);
+}
+
 /** Le o token de acesso guardado (ou null). */
 export function getToken(): string | null {
   try {
@@ -27,6 +36,7 @@ export function setToken(token: string | null): void {
   } catch {
     // A persistencia do token e melhor esforco.
   }
+  tokenListeners.forEach((listener) => listener());
 }
 
 export type TenantRole = "admin" | "member" | "guest";
@@ -38,6 +48,29 @@ export interface ApiUser {
   email: string;
   role: string;
   tenantId: string;
+}
+
+export type LibraryVisibility = "tenant" | "private";
+
+/** Biblioteca de blocos compartilhada (listagem, sem o arquivo). */
+export interface ApiLibraryMeta {
+  id: string;
+  name: string;
+  discipline: string;
+  description: string | null;
+  visibility: LibraryVisibility;
+  revision: number;
+  blockCount: number;
+  createdBy: string | null;
+  createdByEmail: string | null;
+  canEdit: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Biblioteca completa: `data` e o arquivo `cad-web.block-library` (validado no cliente pelo cad-library). */
+export interface ApiLibrary extends ApiLibraryMeta {
+  data: unknown;
 }
 
 export interface ApiMember {
@@ -281,6 +314,33 @@ export const api = {
   },
   deleteUser(id: string): Promise<void> {
     return apiFetch<void>(`/api/v1/users/${id}`, { method: "DELETE", auth: true });
+  },
+  listLibraries(): Promise<{ libraries: ApiLibraryMeta[] }> {
+    return apiFetch<{ libraries: ApiLibraryMeta[] }>("/api/v1/libraries", { auth: true });
+  },
+  getLibrary(id: string): Promise<{ library: ApiLibrary }> {
+    return apiFetch<{ library: ApiLibrary }>(`/api/v1/libraries/${id}`, { auth: true });
+  },
+  createLibrary(library: unknown, visibility: LibraryVisibility): Promise<{ library: ApiLibraryMeta }> {
+    return apiFetch<{ library: ApiLibraryMeta }>("/api/v1/libraries", {
+      method: "POST",
+      body: { library, visibility },
+      auth: true,
+    });
+  },
+  updateLibrary(
+    id: string,
+    baseRevision: number,
+    patch: { library?: unknown; visibility?: LibraryVisibility },
+  ): Promise<{ library: ApiLibraryMeta }> {
+    return apiFetch<{ library: ApiLibraryMeta }>(`/api/v1/libraries/${id}`, {
+      method: "PUT",
+      body: { baseRevision, ...patch },
+      auth: true,
+    });
+  },
+  deleteLibrary(id: string): Promise<void> {
+    return apiFetch<void>(`/api/v1/libraries/${id}`, { method: "DELETE", auth: true });
   },
   changePassword(currentPassword: string, newPassword: string): Promise<void> {
     return apiFetch<void>("/api/v1/me/password", {

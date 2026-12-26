@@ -4,6 +4,7 @@ import {
   BLOCK_LIBRARY_FORMAT,
   BUILT_IN_LIBRARIES,
   addImportedLibrary,
+  saveBlockIntoLibrary,
   blockLibraryFileName,
   BlockLibraryError,
   LIBRARY_DISCIPLINES,
@@ -266,5 +267,43 @@ describe("bibliotecas do usuário", () => {
 
   it("gera um nome de arquivo seguro", () => {
     expect(blockLibraryFileName({ ...imported, name: "Símbolos — Hidráulica / 2025" })).toBe("simbolos-hidraulica-2025.cadlib.json");
+  });
+});
+
+describe("guardar um bloco do desenho na biblioteca", () => {
+  const drawing = { ...createEmptyDocument("d"), blocks: [symbol("VALV").line(0, 0, 10, 0).build()] };
+  const details = { title: "Válvula de teste", description: "", category: "Válvulas", tags: ["valvula"] };
+  const empty = createBlockLibrary({ id: "minha", name: "Minha", discipline: "hidraulica" });
+
+  it("cria a entrada com id derivado do título e evita repetir ids", () => {
+    const first = saveBlockIntoLibrary(empty, drawing, "VALV", details);
+    expect("error" in first).toBe(false);
+
+    if ("error" in first) return;
+
+    expect(first.block).toMatchObject({ id: "valvula-de-teste", title: "Válvula de teste", category: "Válvulas" });
+
+    // Outro bloco do desenho com o mesmo título ganha um id novo.
+    const other = { ...drawing, blocks: [...drawing.blocks!, symbol("OUTRA").line(0, 0, 5, 5).build()] };
+    const second = saveBlockIntoLibrary(first.library, other, "OUTRA", details);
+
+    expect("error" in second ? second.error : second.block.id).toBe("valvula-de-teste-2");
+  });
+
+  it("guardar o mesmo bloco de novo atualiza a entrada em vez de duplicar", () => {
+    const first = saveBlockIntoLibrary(empty, drawing, "VALV", details);
+
+    if ("error" in first) throw new Error(first.error);
+
+    const again = saveBlockIntoLibrary(first.library, drawing, "VALV", { ...details, title: "Novo título" });
+
+    if ("error" in again) throw new Error(again.error);
+
+    expect(again.library.blocks).toHaveLength(1);
+    expect(again.library.blocks[0]).toMatchObject({ id: "valvula-de-teste", title: "Novo título" });
+  });
+
+  it("recusa um bloco que não existe no desenho", () => {
+    expect(saveBlockIntoLibrary(empty, drawing, "NADA", details)).toMatchObject({ error: expect.stringContaining("NADA") });
   });
 });

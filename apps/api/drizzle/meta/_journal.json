@@ -36,6 +36,13 @@
       "when": 1798309719972,
       "tag": "0004_rbac",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798311713226,
+      "tag": "0005_block_libraries",
+      "breakpoints": true
     }
   ]
 }

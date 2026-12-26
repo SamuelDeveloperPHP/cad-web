@@ -4,9 +4,9 @@ import {
   addImportedLibrary,
   blockLibraryFileName,
   createBlockLibrary,
-  libraryBlockFromDocument,
   parseBlockLibrary,
   serializeBlockLibrary,
+  saveBlockIntoLibrary,
   slug,
   validateBlockLibrary,
   withLibraryBlock,
@@ -129,47 +129,23 @@ export type SaveBlockDetails = Readonly<{
 /** Guarda um bloco do desenho (com os aninhados) numa biblioteca do usuário; devolve a biblioteca ou o erro em texto. */
 export function saveBlockToUserLibrary(document: CadDocument, blockName: string, details: SaveBlockDetails): { library: BlockLibrary; block: LibraryBlock } | { error: string } {
   const existing = snapshot.userLibraries.find((library) => library.id === details.libraryId);
-  const libraryId = existing?.id ?? (details.libraryId === null ? uniqueUserId(details.newLibraryName ?? "Meus blocos") : details.libraryId);
-  const baseLibrary = existing ?? createBlockLibrary({ id: libraryId, name: (details.newLibraryName ?? "Meus blocos").trim() || "Meus blocos", discipline: details.discipline });
-  const taken = new Set(baseLibrary.blocks.map((block) => block.id));
-  const wanted = slug(details.title || blockName);
-  let id = wanted;
-  let suffix = 2;
+  const baseLibrary =
+    existing ??
+    createBlockLibrary({
+      id: uniqueUserId(details.newLibraryName ?? "Meus blocos"),
+      name: (details.newLibraryName ?? "Meus blocos").trim() || "Meus blocos",
+      discipline: details.discipline
+    });
+  const result = saveBlockIntoLibrary(baseLibrary, document, blockName, details);
 
-  // O mesmo bloco guardado de novo na mesma biblioteca atualiza a entrada anterior (mesmo nome de bloco).
-  const sameBlock = baseLibrary.blocks.find((block) => block.definition.name === blockName);
-
-  if (sameBlock !== undefined) {
-    id = sameBlock.id;
-  } else {
-    while (taken.has(id)) {
-      id = `${wanted}-${suffix}`;
-      suffix += 1;
-    }
+  if ("error" in result) {
+    return result;
   }
 
-  const block = libraryBlockFromDocument(document, blockName, {
-    id,
-    title: details.title,
-    description: details.description,
-    category: details.category,
-    tags: details.tags
-  });
-
-  if (block === null) {
-    return { error: `O bloco "${blockName}" não existe no desenho.` };
-  }
-
-  const library = withLibraryBlock(baseLibrary, block);
-
-  try {
-    validateBlockLibrary(library);
-  } catch (error) {
-    return { error: error instanceof BlockLibraryError ? error.message : "Bloco inválido para a biblioteca." };
-  }
+  const { library } = result;
 
   update((libraries) => (libraries.some((candidate) => candidate.id === library.id) ? libraries.map((candidate) => (candidate.id === library.id ? library : candidate)) : [...libraries, library]));
-  return { library, block };
+  return result;
 }
 
 function uniqueUserId(name: string): string {
@@ -231,6 +207,19 @@ export async function importBlockLibraryFile(file: File, confirmReplace: (librar
 
   update(() => result.libraries);
   return { library: result.library, replaced: result.replaced };
+}
+
+/** Acrescenta uma biblioteca (ex.: copiada da nuvem) às do usuário; id repetido vira uma cópia com id novo. */
+export function adoptLibrary(library: BlockLibrary): BlockLibrary {
+  const result = addImportedLibrary(snapshot.userLibraries, library, builtInLibraryIds(), "copy");
+
+  update(() => result.libraries);
+  return result.library;
+}
+
+/** Biblioteca do usuário pelo id (para publicar na nuvem). */
+export function findUserLibrary(libraryId: string): BlockLibrary | undefined {
+  return snapshot.userLibraries.find((library) => library.id === libraryId);
 }
 
 export function downloadBlockLibrary(library: BlockLibrary): void {
