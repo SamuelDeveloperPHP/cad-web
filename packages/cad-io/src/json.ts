@@ -488,9 +488,25 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
       assertString(entity.fontFamily, `${path}.fontFamily`);
     }
 
-    for (const flag of ["bold", "italic"] as const) {
+    for (const flag of ["bold", "italic", "underline"] as const) {
       if (entity[flag] !== undefined && typeof entity[flag] !== "boolean") {
         throw new CadIoValidationError(`Text ${flag} must be a boolean`, `${path}.${flag}`);
+      }
+    }
+
+    if (entity.widthFactor !== undefined) {
+      assertFiniteNumber(entity.widthFactor, `${path}.widthFactor`);
+
+      if (!(entity.widthFactor > 0)) {
+        throw new CadIoValidationError("Text widthFactor must be greater than zero", `${path}.widthFactor`);
+      }
+    }
+
+    if (entity.oblique !== undefined) {
+      assertFiniteNumber(entity.oblique, `${path}.oblique`);
+
+      if (Math.abs(entity.oblique) >= 90) {
+        throw new CadIoValidationError("Text oblique must be between -90 and 90 degrees", `${path}.oblique`);
       }
     }
 

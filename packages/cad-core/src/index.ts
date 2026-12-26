@@ -91,6 +91,10 @@ export type TextEntity = BaseEntity & Readonly<{
   fontFamily?: string;
   bold?: boolean;
   italic?: boolean;
+  underline?: boolean;
+  // Fator de largura dos caracteres (1 = normal) e inclinação em graus (positivo = para a direita, como no AutoCAD).
+  widthFactor?: number;
+  oblique?: number;
   // Presente quando o texto é uma definição de atributo (ATTDEF); content é sempre igual ao identificador.
   attribute?: AttributeDefinition;
 }>;

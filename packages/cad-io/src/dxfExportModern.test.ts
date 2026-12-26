@@ -7,6 +7,7 @@ import {
 } from "@cad-web/cad-core";
 import { evaluateBezierChain, nearestOnBezierChain } from "@cad-web/cad-geometry";
 import { describe, expect, it } from "vitest";
+import { lineweightToThickness, thicknessToLineweight } from "./dxfLineweight";
 import { createDxfExport, parseDxfDocument, parseDxfDocumentWithReport, serializeCadDocumentToDxfModern } from "./index";
 
 const near = (value: number, expected: number, digits = 6) => expect(value).toBeCloseTo(expected, digits);
@@ -580,11 +581,28 @@ describe("robustez e relatório", () => {
     expect(Object.keys(exported.report().skipped).some((reason) => reason.startsWith("dimension"))).toBe(true);
   });
 
-  it("avisa que a espessura de linha não é gravada", () => {
-    const exporter = createDxfExport(documentWith([line("a", 0, 0, 1, 1, { lineThickness: 3 })]));
-    Array.from(exporter.chunks);
+  it("grava a espessura de linha como lineweight (370) e a lê de volta", () => {
+    const { text, document } = roundTrip([
+      line("a", 0, 0, 1, 1, { lineThickness: 2 }),
+      line("b", 0, 0, 2, 2, { lineThickness: 1.4 }),
+      line("c", 0, 0, 3, 3)
+    ]);
+    const weights = pairsOf(text).filter(([code]) => code === 370).map(([, value]) => value.trim());
 
-    expect(exporter.report().warnings.some((warning) => warning.includes("thickness"))).toBe(true);
+    // As entidades 2 → 0,50 mm e 1,4 → 0,35 mm; a camada "0" mantém o padrão (-3).
+    expect(weights).toContain("50");
+    expect(weights).toContain("35");
+    expect((document.entities[0] as CadEntity).lineThickness).toBe(2);
+    expect((document.entities[1] as CadEntity).lineThickness).toBe(1.4);
+    expect((document.entities[2] as CadEntity).lineThickness).toBeUndefined();
+  });
+
+  it("espessura fora da tabela padrão vai para o valor do AutoCAD mais próximo", () => {
+    expect(thicknessToLineweight(3)).toBe(70);
+    expect(thicknessToLineweight(0.2)).toBe(5);
+    expect(lineweightToThickness(25)).toBeNull();
+    expect(lineweightToThickness(0)).toBe(0.5);
+    expect(lineweightToThickness(-1)).toBeNull();
   });
 
   it("documento vazio gera um DXF válido", () => {

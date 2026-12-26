@@ -22,6 +22,9 @@ export type TextGeometry = Readonly<{
   rotation?: number | undefined;
   horizontalAlign?: TextHorizontalAlign | undefined;
   verticalAlign?: TextVerticalAlign | undefined;
+  // Fator de largura dos caracteres (1 = normal) e inclinação das letras em graus (positivo = para a direita, como no AutoCAD).
+  widthFactor?: number | undefined;
+  oblique?: number | undefined;
 }>;
 
 export type TextLineLayout = Readonly<{
@@ -88,15 +91,23 @@ export function textLayout(text: TextGeometry): TextLayout {
   const spacing = TEXT_LINE_SPACING_RATIO * height;
   const blockHeight = (lineCount - 1) * spacing + (TEXT_ASCENT_RATIO + TEXT_DESCENT_RATIO) * height;
   // Uma linha vazia ainda ocupa a largura de um caractere, para o texto continuar selecionável.
-  const width = Math.max(
+  const widthFactor = text.widthFactor !== undefined && text.widthFactor > 0 ? text.widthFactor : 1;
+  const textWidth = widthFactor * Math.max(
     TEXT_CHAR_WIDTH_RATIO * height,
     ...lines.map((line) => estimateTextLineWidth(line, height))
   );
 
   const firstBaseline = firstBaselineOffset(text.verticalAlign ?? "baseline", lineCount, spacing, height, blockHeight);
-  const [minX, maxX] = horizontalExtent(text.horizontalAlign ?? "left", width);
+  const [baseMinX, baseMaxX] = horizontalExtent(text.horizontalAlign ?? "left", textWidth);
   const maxY = firstBaseline + TEXT_ASCENT_RATIO * height;
   const minY = maxY - blockHeight;
+  // Letras inclinadas deslocam o topo e a base para lados opostos: o envoltório cresce para cobri-los.
+  const slant = text.oblique !== undefined && Number.isFinite(text.oblique) ? Math.tan((Math.max(-85, Math.min(85, text.oblique)) * Math.PI) / 180) : 0;
+  const shiftA = slant * minY;
+  const shiftB = slant * maxY;
+  const minX = baseMinX + Math.min(shiftA, shiftB, 0);
+  const maxX = baseMaxX + Math.max(shiftA, shiftB, 0);
+  const width = maxX - minX;
   const { direction, up } = textAxes(text.rotation ?? 0);
 
   const toWorld = (x: number, y: number): Point2D => ({

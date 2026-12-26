@@ -111,3 +111,23 @@ describe("text geometry", () => {
     expect(distancePointToText({ x: 3, y: -4 }, text)).toBeCloseTo(4);
   });
 });
+
+describe("largura e inclinação no layout do texto", () => {
+  const base = { position: { x: 0, y: 0 }, content: "ABCD", height: 10 };
+
+  it("o fator de largura escala a largura estimada", () => {
+    const normal = textLayout(base);
+    const narrow = textLayout({ ...base, widthFactor: 0.5 });
+
+    expect(narrow.width).toBeCloseTo(normal.width / 2, 9);
+  });
+
+  it("a inclinação alarga o envoltório para o lado do deslocamento do topo", () => {
+    const normal = textLayout(base);
+    const slanted = textLayout({ ...base, oblique: 45 });
+
+    // O topo (ascendente 8) anda 8 para a direita e a base (descendente 2) anda 2 para a esquerda.
+    expect(slanted.width).toBeCloseTo(normal.width + 8 + 2, 9);
+    expect(slanted.corners[0].x).toBeCloseTo(-2, 9);
+  });
+});

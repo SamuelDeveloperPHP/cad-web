@@ -30,24 +30,85 @@ export function decodeDxfText(text: string): string {
   return decodeEscapes(text);
 }
 
+/** Formatação do texto inteiro reconhecida num MTEXT (o que vale para a maior parte dos caracteres visíveis). */
+export type MtextFormat = Readonly<{
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  fontFamily?: string;
+  widthFactor?: number;
+  oblique?: number;
+}>;
+
+export type ParsedMtext = Readonly<{
+  content: string;
+  format: MtextFormat;
+  // Há trechos com formatação diferente do restante (negrito só numa palavra, por exemplo): o texto guarda só a
+  // formatação predominante.
+  mixed: boolean;
+}>;
+
+type RunState = { bold?: boolean; italic?: boolean; underline?: boolean; family?: string; width?: number; oblique?: number };
+
+// Quantos caracteres visíveis cada valor de cada propriedade cobre.
+type Tally = Map<string, Map<string, number>>;
+
+function tally(counts: Tally, key: string, value: string): void {
+  const values = counts.get(key) ?? new Map<string, number>();
+  values.set(value, (values.get(value) ?? 0) + 1);
+  counts.set(key, values);
+}
+
 /**
- * Reduz o conteúdo de um MTEXT a texto simples. Quebras (\P) viram \n; empilhados (\S a/b;) viram "a/b";
- * comandos de fonte, cor, altura, largura, inclinação e rastreamento são descartados; chaves só agrupam.
+ * Interpreta o conteúdo de um MTEXT: texto simples (quebras \P viram \n; empilhados \S a/b; viram "a/b") e a
+ * formatação em linha (fonte com negrito e itálico, sublinhado, largura e inclinação). O CAD-WEB guarda a formatação
+ * por texto, não por trecho: vale a predominante, e `mixed` avisa quando havia trechos diferentes. Altura, cor,
+ * rastreamento e alinhamento em linha são descartados; chaves delimitam o alcance dos comandos.
  */
-export function stripMtextFormatting(source: string): string {
+export function parseMtext(source: string): ParsedMtext {
   let result = "";
   let index = 0;
+  let state: RunState = {};
+  const stack: RunState[] = [];
+  const counts: Tally = new Map();
+  let visible = 0;
+
+  const emit = (text: string): void => {
+    result += text;
+
+    for (const char of text) {
+      if (char === "\n" || char === " ") {
+        continue;
+      }
+
+      visible += 1;
+      tally(counts, "bold", String(state.bold === true));
+      tally(counts, "italic", String(state.italic === true));
+      tally(counts, "underline", String(state.underline === true));
+      tally(counts, "family", state.family ?? "");
+      tally(counts, "width", String(state.width ?? ""));
+      tally(counts, "oblique", String(state.oblique ?? ""));
+    }
+  };
 
   while (index < source.length) {
     const char = source[index]!;
 
-    if (char === "{" || char === "}") {
+    if (char === "{") {
+      stack.push(state);
+      state = { ...state };
+      index += 1;
+      continue;
+    }
+
+    if (char === "}") {
+      state = stack.pop() ?? state;
       index += 1;
       continue;
     }
 
     if (char !== "\\") {
-      result += char;
+      emit(char);
       index += 1;
       continue;
     }
@@ -60,7 +121,7 @@ export function stripMtextFormatting(source: string): string {
 
     // Escapes literais.
     if (code === "\\" || code === "{" || code === "}") {
-      result += code;
+      emit(code);
       index += 2;
       continue;
     }
@@ -77,8 +138,14 @@ export function stripMtextFormatting(source: string): string {
       continue;
     }
 
-    // Alternadores sem argumento (sublinhado, sobrelinha, tachado).
-    if ("LlOoKk".includes(code)) {
+    // Sublinhado liga (\L) e desliga (\l); sobrelinha e tachado não têm equivalente.
+    if (code === "L" || code === "l") {
+      state = { ...state, underline: code === "L" };
+      index += 2;
+      continue;
+    }
+
+    if ("OoKk".includes(code)) {
       index += 2;
       continue;
     }
@@ -87,7 +154,7 @@ export function stripMtextFormatting(source: string): string {
       const hex = source.slice(index + 3, index + 7);
 
       if (/^[0-9A-Fa-f]{4}$/.test(hex)) {
-        result += String.fromCodePoint(parseInt(hex, 16));
+        emit(String.fromCodePoint(parseInt(hex, 16)));
         index += 7;
         continue;
       }
@@ -95,8 +162,8 @@ export function stripMtextFormatting(source: string): string {
 
     if (code === "S") {
       const end = source.indexOf(";", index);
-      const stack = source.slice(index + 2, end === -1 ? source.length : end);
-      result += stack.replace(/[\^#]/g, "/");
+      const stackText = source.slice(index + 2, end === -1 ? source.length : end);
+      emit(stackText.replace(/[\^#]/g, "/"));
       index = end === -1 ? source.length : end + 1;
       continue;
     }
@@ -104,14 +171,76 @@ export function stripMtextFormatting(source: string): string {
     // Comandos com argumento até o ponto e vírgula: fonte, cor, altura, largura, inclinação, rastreamento, alinhamento.
     if ("fFCcHhWwQqTtAa".includes(code)) {
       const end = source.indexOf(";", index);
+      const argument = source.slice(index + 2, end === -1 ? source.length : end);
       index = end === -1 ? source.length : end + 1;
+
+      if (code === "f" || code === "F") {
+        const [family = "", ...flags] = argument.split("|");
+        const bold = flags.find((flag) => /^b[01]$/.test(flag));
+        const italic = flags.find((flag) => /^i[01]$/.test(flag));
+        state = {
+          ...state,
+          ...(family.trim() !== "" ? { family: family.trim() } : {}),
+          ...(bold !== undefined ? { bold: bold === "b1" } : {}),
+          ...(italic !== undefined ? { italic: italic === "i1" } : {})
+        };
+      } else if (code === "W" || code === "w") {
+        const width = Number(argument);
+        state = { ...state, ...(Number.isFinite(width) && width > 0 ? { width } : {}) };
+      } else if (code === "Q" || code === "q") {
+        const oblique = Number(argument);
+        state = { ...state, ...(Number.isFinite(oblique) && Math.abs(oblique) < 90 ? { oblique } : {}) };
+      }
+
       continue;
     }
 
     // Escape desconhecido: mantém o caractere seguinte.
-    result += code;
+    emit(code);
     index += 2;
   }
 
-  return decodeEscapes(result);
+  // Valor predominante de cada propriedade (mais da metade dos caracteres visíveis) e se algum trecho diverge.
+  const dominant = (key: string): { value: string; share: number } => {
+    const values = counts.get(key) ?? new Map<string, number>();
+    let best = { value: "", share: 0 };
+
+    for (const [value, count] of values) {
+      if (count > best.share) {
+        best = { value, share: count };
+      }
+    }
+
+    return best;
+  };
+  const bold = dominant("bold");
+  const italic = dominant("italic");
+  const underline = dominant("underline");
+  const family = dominant("family");
+  const width = dominant("width");
+  const oblique = dominant("oblique");
+  const mixed = visible > 0 && [bold, italic, underline, family, width, oblique].some((entry) => entry.share < visible);
+  const widthFactor = Number(width.value);
+  const obliqueDegrees = Number(oblique.value);
+
+  return {
+    content: decodeEscapes(result),
+    mixed,
+    format: {
+      ...(bold.value === "true" ? { bold: true } : {}),
+      ...(italic.value === "true" ? { italic: true } : {}),
+      ...(underline.value === "true" ? { underline: true } : {}),
+      ...(family.value !== "" ? { fontFamily: family.value } : {}),
+      ...(width.value !== "" && Number.isFinite(widthFactor) && widthFactor !== 1 ? { widthFactor } : {}),
+      ...(oblique.value !== "" && Number.isFinite(obliqueDegrees) && obliqueDegrees !== 0 ? { oblique: obliqueDegrees } : {})
+    }
+  };
+}
+
+/**
+ * Reduz o conteúdo de um MTEXT a texto simples. Quebras (\P) viram \n; empilhados (\S a/b;) viram "a/b";
+ * comandos de fonte, cor, altura, largura, inclinação e rastreamento são descartados; chaves só agrupam.
+ */
+export function stripMtextFormatting(source: string): string {
+  return parseMtext(source).content;
 }

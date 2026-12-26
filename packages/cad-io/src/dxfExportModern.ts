@@ -27,6 +27,7 @@ import {
   type Point2D
 } from "@cad-web/cad-geometry";
 import { aciToHex } from "./dxfColors";
+import { thicknessToLineweight } from "./dxfLineweight";
 import { buildDimensionExport as buildDimensionExportUnsafe, type DimensionExport, type DimensionPrimitive } from "./dxfDimension";
 
 // Uma cota com definição malformada (campos ausentes) vira null em vez de derrubar a exportação inteira.
@@ -135,7 +136,7 @@ const H = {
 const FIRST_DYNAMIC_HANDLE = 0x100;
 
 // Cor de um elemento: hex do documento, "ByBlock" (cota dentro do bloco anônimo) ou ByLayer (indefinido).
-type Look = Readonly<{ color?: string | "byblock"; lineType?: "solid" | "dashed" | "dotted" }>;
+type Look = Readonly<{ color?: string | "byblock"; lineType?: "solid" | "dashed" | "dotted"; lineweight?: number }>;
 
 type TextStyleKey = string;
 
@@ -331,7 +332,6 @@ class DxfExporter {
   private readonly warnings: string[] = [];
   private exportedEntities = 0;
   private warnedColor = false;
-  private warnedFeatures = new Set<string>();
 
   constructor(private readonly document: CadDocument, options: DxfExportOptions) {
     this.modern = (options.version ?? "R2018") === "R2018";
@@ -656,12 +656,17 @@ class DxfExporter {
     }
 
     this.colorGroups(look?.color);
+
+    if (look?.lineweight !== undefined) {
+      this.g(370, look.lineweight);
+    }
   }
 
   private lookOf(entity: CadEntity): Look {
     return {
       ...(entity.color !== undefined ? { color: entity.color } : {}),
-      ...(entity.lineType !== undefined ? { lineType: entity.lineType } : {})
+      ...(entity.lineType !== undefined ? { lineType: entity.lineType } : {}),
+      ...(entity.lineThickness !== undefined && entity.lineThickness > 0 && Number.isFinite(entity.lineThickness) ? { lineweight: thicknessToLineweight(entity.lineThickness) } : {})
     };
   }
 
@@ -1147,11 +1152,6 @@ class DxfExporter {
       return false;
     };
 
-    if (entity.lineThickness !== undefined && entity.lineThickness > 0 && !this.warnedFeatures.has("thickness")) {
-      this.warnedFeatures.add("thickness");
-      this.warn("Line thickness is a screen property in CAD-WEB and is not written to the DXF.");
-    }
-
     switch (entity.type) {
       case "line": {
         if (!finitePoint(entity.start) || !finitePoint(entity.end)) {
@@ -1502,7 +1502,8 @@ class DxfExporter {
       const h = horizontal === "center" ? 1 : horizontal === "right" ? 2 : 0;
       const v = vertical === "bottom" ? 1 : vertical === "middle" ? 2 : vertical === "top" ? 3 : 0;
       // %% inicia códigos especiais no TEXT (%%d, %%p, %%c): o % literal vira %%%.
-      const content = this.encode(lines[0]!.replace(/[\r\n\t]+/g, " ").replace(/%/g, "%%%"));
+      // %%u liga o sublinhado até o fim do texto.
+      const content = this.encode(`${entity.underline === true ? "%%u" : ""}${lines[0]!.replace(/[\r\n\t]+/g, " ").replace(/%/g, "%%%")}`);
 
       this.begin("TEXT", owner, layer, look);
       this.g(100, "AcDbText");
@@ -1510,6 +1511,7 @@ class DxfExporter {
       this.gn(40, entity.height / this.p.scale);
       this.g(1, content);
       this.gn(50, degrees);
+      this.textShape(entity);
       this.nm(7, style);
       this.g(72, h);
 
@@ -1525,7 +1527,10 @@ class DxfExporter {
     const column = horizontal === "center" ? 1 : horizontal === "right" ? 2 : 0;
     // O texto de várias linhas ancora a primeira linha em cima ou o bloco no meio/embaixo (linha de base = embaixo).
     const row = vertical === "top" ? 0 : vertical === "middle" ? 1 : 2;
-    const raw = lines.map((line) => line.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}")).join("\\P");
+    const escaped = lines.map((line) => line.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}")).join("\\P");
+    // Largura (\W), inclinação (\Q) e sublinhado (\L ... \l) valem para o texto todo, num grupo de chaves.
+    const formats = `${entity.widthFactor !== undefined && entity.widthFactor > 0 && entity.widthFactor !== 1 ? `\\W${fmt(entity.widthFactor)};` : ""}${entity.oblique !== undefined && entity.oblique !== 0 && Math.abs(entity.oblique) < 90 ? `\\Q${fmt(entity.oblique)};` : ""}`;
+    const raw = formats === "" && entity.underline !== true ? escaped : `{${formats}${entity.underline === true ? "\\L" : ""}${escaped}${entity.underline === true ? "\\l" : ""}}`;
     const encoded = this.encode(raw);
     const radians = (degrees * Math.PI) / 180;
 
@@ -1564,6 +1569,17 @@ class DxfExporter {
   }
 
   // Campos de texto comuns a ATTDEF e ATTRIB, no mesmo alinhamento dos TEXT (vertical no grupo 74).
+  // Fator de largura (41) e inclinação (51) do TEXT, ATTDEF e ATTRIB; omitidos quando são o padrão.
+  private textShape(text: TextEntity): void {
+    if (text.widthFactor !== undefined && text.widthFactor > 0 && Number.isFinite(text.widthFactor) && text.widthFactor !== 1) {
+      this.gn(41, text.widthFactor);
+    }
+
+    if (text.oblique !== undefined && Number.isFinite(text.oblique) && text.oblique !== 0 && Math.abs(text.oblique) < 90) {
+      this.gn(51, text.oblique);
+    }
+  }
+
   private attributeText(
     type: "ATTDEF" | "ATTRIB",
     text: TextEntity,
@@ -1588,6 +1604,7 @@ class DxfExporter {
     this.gn(40, text.height / this.p.scale);
     this.g(1, this.encode(value.replace(/[\r\n\t]+/g, " ").replace(/%/g, "%%%")));
     this.gn(50, worldRadiansToVisualDegrees(text.rotation ?? 0));
+    this.textShape(text);
     this.nm(7, style);
     this.g(72, h);
 

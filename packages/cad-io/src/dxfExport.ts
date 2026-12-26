@@ -576,9 +576,16 @@ function writeText(writer: DxfWriter, entity: TextEntity, layerNameById: Map<str
     startEntity(writer, "TEXT", entity, layerNameById);
     writePoint(writer, 10, line.origin);
     writer.tag(40, entity.height * DXF_TEXT_CAP_RATIO);
-    writer.tag(1, encodeDxfText(line.content));
+    writer.tag(1, encodeDxfText(`${entity.underline === true ? "%%u" : ""}${line.content}`));
     if (rotation !== 0) {
       writer.tag(50, rotation);
+    }
+    // O R12 também guarda o fator de largura (41) e a inclinação (51) no TEXT.
+    if (entity.widthFactor !== undefined && entity.widthFactor > 0 && entity.widthFactor !== 1) {
+      writer.tag(41, entity.widthFactor);
+    }
+    if (entity.oblique !== undefined && entity.oblique !== 0 && Math.abs(entity.oblique) < 90) {
+      writer.tag(51, entity.oblique);
     }
     writer.tag(7, style.name);
     if (horizontal !== 0) {

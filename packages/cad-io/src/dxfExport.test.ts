@@ -318,3 +318,11 @@ describe("hachura no DXF R12", () => {
     expect(back.entities.filter((entity) => entity.type === "line").length).toBeGreaterThan(5);
   });
 });
+
+describe("fidelidade do texto no DXF R12", () => {
+  it("largura, inclinação e sublinhado voltam", () => {
+    const doc = roundTrip([{ id: "t", layerId: "layer_0", type: "text", position: { x: 0, y: 0 }, content: "Olá", height: 4, widthFactor: 0.7, oblique: 10, underline: true } as CadEntity]);
+
+    expect(doc.entities[0]).toMatchObject({ widthFactor: 0.7, oblique: 10, underline: true, content: "Olá" });
+  });
+});

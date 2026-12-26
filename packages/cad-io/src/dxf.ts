@@ -19,10 +19,11 @@ import {
   type TextEntity
 } from "@cad-web/cad-core";
 import { fitPointsToBezierChain, flattenHatchLoop, hatchLoopsFromPaths, textLayout, visualDegreesToWorldRadians, type HatchBoundaryPath, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
+import { lineweightToThickness } from "./dxfLineweight";
 import { importHatchPattern, parseDxfHatch, type DxfHatchLoop } from "./dxfHatch";
 import { aciToHex, trueColorToHex } from "./dxfColors";
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
-import { decodeDxfName, decodeDxfText, stripMtextFormatting, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } from "./dxfText";
+import { decodeDxfName, decodeDxfText, parseMtext, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } from "./dxfText";
 import { validateCadDocument } from "./json";
 
 /**
@@ -287,6 +288,10 @@ class DxfConverter {
   readonly layers: CadLayer[] = [];
   private readonly layerIds = new Map<string, string>();
   private readonly layerLineTypes = new Map<string, CadEntity["lineType"]>();
+  // Estilos de texto (tabela STYLE) pelo nome em maiúsculas: fonte, negrito, itálico, largura e inclinação.
+  private readonly textStyles = new Map<string, TextStyleInfo>();
+  // Espessura de linha da camada (grupo 370 do LAYER), herdada pelas entidades sem espessura própria.
+  private readonly layerThickness = new Map<string, number>();
   private readonly skipped = new Map<string, number>();
   private readonly warnings: string[] = [];
   private counter = 0;
@@ -315,6 +320,42 @@ class DxfConverter {
 
   // ---- camadas ----
 
+  readStyleTable(records: ReadonlyArray<DxfRecord>): void {
+    for (const record of records) {
+      if (record.type !== "STYLE") {
+        continue;
+      }
+
+      const name = decodeDxfName(record.str(2) ?? "").trim().toUpperCase();
+
+      if (name !== "" && !this.textStyles.has(name)) {
+        this.textStyles.set(name, readTextStyle(record));
+      }
+    }
+  }
+
+  // Fonte, negrito, itálico, largura e inclinação do texto: o que o estilo (grupo 7) define, a largura (41) e a
+  // inclinação (51) da própria entidade, o sublinhado (%%u) e a formatação em linha do MTEXT (`inline`, que prevalece).
+  private textLook(record: DxfRecord, inline: Partial<TextEntity> = {}): Partial<TextEntity> {
+    const style = this.textStyles.get((record.str(7) ?? "").trim().toUpperCase());
+    // No TEXT o 41 é o fator de largura da entidade; no MTEXT é a largura da caixa de texto (não é fator).
+    const ownWidth = record.type === "MTEXT" ? Number.NaN : record.num(41, Number.NaN);
+    const widthFactor = ownWidth > 0 ? ownWidth : style?.widthFactor;
+    const ownOblique = record.type === "MTEXT" ? Number.NaN : record.num(51, Number.NaN);
+    const oblique = Number.isFinite(ownOblique) ? ownOblique : style?.oblique;
+    const underline = /%%u/i.test(record.str(1) ?? "");
+
+    return {
+      ...(style?.fontFamily !== undefined ? { fontFamily: style.fontFamily } : {}),
+      ...(style?.bold === true ? { bold: true } : {}),
+      ...(style?.italic === true ? { italic: true } : {}),
+      ...(widthFactor !== undefined && widthFactor > 0 && widthFactor !== 1 ? { widthFactor } : {}),
+      ...(oblique !== undefined && oblique !== 0 && Math.abs(oblique) < 90 ? { oblique } : {}),
+      ...(underline ? { underline: true } : {}),
+      ...inline
+    };
+  }
+
   readLayerTable(records: ReadonlyArray<DxfRecord>): void {
     for (const record of records) {
       if (record.type !== "LAYER") {
@@ -336,6 +377,12 @@ class DxfConverter {
 
       if (lineType !== null && lineType !== undefined) {
         this.layerLineTypes.set(id, lineType);
+      }
+
+      const thickness = lineweightToThickness(record.num(370, -3));
+
+      if (thickness !== null) {
+        this.layerThickness.set(id, thickness);
       }
 
       // Desligada (cor negativa) e congelada (bit 1) ficam invisíveis; bit 4 = bloqueada.
@@ -406,17 +453,21 @@ class DxfConverter {
     return `dxf_${prefix}_${handle !== undefined && handle !== "" ? handle : this.counter}_${this.counter}`;
   }
 
-  private base(record: DxfRecord, prefix: string): Readonly<{ id: string; layerId: string; color?: string; lineType?: "solid" | "dashed" | "dotted" }> {
+  private base(record: DxfRecord, prefix: string): Readonly<{ id: string; layerId: string; color?: string; lineThickness?: number; lineType?: "solid" | "dashed" | "dotted" }> {
     const layerId = this.layerOf(record);
     const trueColor = record.str(420) !== undefined ? trueColorToHex(record.num(420, -1)) : null;
     const index = record.num(62, 256);
     const color = trueColor ?? (index > 0 && index < 256 ? aciToHex(index) : null);
     const ownLineType = mapLineType(record.str(6));
     const lineType = ownLineType ?? this.layerLineTypes.get(layerId) ?? null;
+    // 370: -1 = da camada, -2 = do bloco, -3 = padrão; só o valor próprio (≥ 0) vale. Sem ele, vale o da camada.
+    const ownWeight = record.num(370, -1);
+    const thickness = ownWeight >= 0 ? lineweightToThickness(ownWeight) : ownWeight === -3 ? null : this.layerThickness.get(layerId) ?? null;
 
     return {
       id: this.nextId(prefix, record),
       layerId,
+      ...(thickness !== null ? { lineThickness: thickness } : {}),
       ...(color !== null ? { color } : {}),
       ...(lineType !== null && lineType !== "solid" ? { lineType } : {})
     };
@@ -721,7 +772,7 @@ class DxfConverter {
       return [];
     }
 
-    return [{ ...this.base(record, "text"), type: "text", content, ...this.textPlacement(record, flip, 73) }];
+    return [{ ...this.base(record, "text"), type: "text", content, ...this.textPlacement(record, flip, 73), ...this.textLook(record) }];
   }
 
   // Posição, altura, rotação e alinhamentos de TEXT (vertical no grupo 73) e de ATTDEF/ATTRIB (grupo 74).
@@ -760,6 +811,7 @@ class DxfConverter {
       type: "text",
       content: tag,
       ...this.textPlacement(record, flip, 74),
+      ...this.textLook(record),
       attribute: {
         tag,
         defaultValue: decodeDxfText(record.str(1) ?? ""),
@@ -785,7 +837,7 @@ class DxfConverter {
     return {
       tag,
       flags: record.num(70, 0),
-      text: { id, layerId, ...(color !== undefined ? { color } : {}), type: "text", content: decodeDxfText(record.str(1) ?? ""), ...this.textPlacement(record, flip, 74) }
+      text: { id, layerId, ...(color !== undefined ? { color } : {}), type: "text", content: decodeDxfText(record.str(1) ?? ""), ...this.textPlacement(record, flip, 74), ...this.textLook(record) }
     };
   }
 
@@ -800,7 +852,13 @@ class DxfConverter {
     }
 
     raw += record.str(1) ?? "";
-    const content = stripMtextFormatting(raw).replace(/\n+$/g, "");
+    const parsed = parseMtext(raw);
+    const content = parsed.content.replace(/\n+$/g, "");
+
+    if (parsed.mixed && content.trim() !== "") {
+      this.warn("MTEXT with mixed formatting keeps only its predominant formatting (the text is stored with one style).");
+    }
+
     const height = record.num(40, 0);
 
     if (content.trim() === "" || !(height > EPSILON)) {
@@ -822,7 +880,8 @@ class DxfConverter {
       height: this.length(height),
       ...(rotation !== 0 ? { rotation } : {}),
       horizontalAlign: column === 1 ? "center" : column === 2 ? "right" : "left",
-      verticalAlign: row === 0 ? "top" : row === 1 ? "middle" : "bottom"
+      verticalAlign: row === 0 ? "top" : row === 1 ? "middle" : "bottom",
+      ...this.textLook(record, parsed.format)
     }];
   }
 
@@ -1009,6 +1068,42 @@ class DxfConverter {
 
     return [...hatchLoopsFromPaths(paths).loops];
   }
+}
+
+type TextStyleInfo = Readonly<{ fontFamily?: string; bold?: boolean; italic?: boolean; widthFactor?: number; oblique?: number }>;
+
+// Fontes de arquivo comuns → família; o que não está aqui usa o nome do arquivo com a primeira letra maiúscula.
+const FONT_FILE_FAMILIES: Readonly<Record<string, string>> = {
+  arial: "Arial", arialbd: "Arial", ariali: "Arial", arialbi: "Arial",
+  times: "Times New Roman", timesbd: "Times New Roman", timesi: "Times New Roman", timesbi: "Times New Roman",
+  cour: "Courier New", courbd: "Courier New", couri: "Courier New",
+  calibri: "Calibri", verdana: "Verdana", tahoma: "Tahoma", segoeui: "Segoe UI", georgia: "Georgia", consola: "Consolas"
+};
+
+const BOLD_FONT_FILES: ReadonlySet<string> = new Set(["arialbd", "arialbi", "timesbd", "timesbi", "courbd"]);
+const ITALIC_FONT_FILES: ReadonlySet<string> = new Set(["ariali", "arialbi", "timesi", "timesbi", "couri"]);
+
+// Fonte, negrito e itálico do STYLE: os dados estendidos do AutoCAD (família TrueType e bits de estilo) ou o arquivo da fonte.
+function readTextStyle(record: DxfRecord): TextStyleInfo {
+  const flags = record.num(1071, 0);
+  const xdataFamily = (record.str(1000) ?? "").trim();
+  const file = (record.str(3) ?? "").trim().toLowerCase();
+  const stem = file.replace(/\.[a-z0-9]+$/, "").replace(/^.*[\\/]/, "");
+  const isTrueType = file.endsWith(".ttf") || file.endsWith(".ttc") || file.endsWith(".otf");
+  const family = xdataFamily !== "" ? xdataFamily : isTrueType ? FONT_FILE_FAMILIES[stem] ?? (stem === "" ? "" : stem.charAt(0).toUpperCase() + stem.slice(1)) : "";
+  const bold = (flags & 0x2000000) !== 0 || (xdataFamily === "" && BOLD_FONT_FILES.has(stem));
+  const italic = (flags & 0x1000000) !== 0 || (xdataFamily === "" && ITALIC_FONT_FILES.has(stem));
+  const width = record.num(41, 1);
+  const oblique = record.num(50, 0);
+
+  return {
+    // A fonte padrão do app não é gravada: o texto segue o padrão.
+    ...(family !== "" && family !== "Arial" ? { fontFamily: family } : {}),
+    ...(bold ? { bold: true } : {}),
+    ...(italic ? { italic: true } : {}),
+    ...(width > 0 && width !== 1 ? { widthFactor: width } : {}),
+    ...(oblique !== 0 && Math.abs(oblique) < 90 ? { oblique } : {})
+  };
 }
 
 function pairPoints(xs: ReadonlyArray<number>, ys: ReadonlyArray<number>): Point2D[] {
@@ -1250,7 +1345,9 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   const tables = sections.get("TABLES");
 
   if (tables !== undefined) {
-    converter.readLayerTable(splitRecords(groups, tables.start, tables.end));
+    const records = splitRecords(groups, tables.start, tables.end);
+    converter.readStyleTable(records);
+    converter.readLayerTable(records);
   }
 
   // Blocos

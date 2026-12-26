@@ -232,3 +232,37 @@ describe("hachura no renderer", () => {
     expect(strokes).toHaveLength(0);
   });
 });
+
+describe("texto com largura, inclinação e sublinhado", () => {
+  const text = (extra: Partial<CadEntity>): CadEntity => ({
+    id: "t1", layerId: "layer_0", type: "text", position: { x: 20, y: 40 }, content: "Hello", height: 20, ...extra
+  }) as CadEntity;
+
+  it("sem os campos não aplica transformação nem sublinha", () => {
+    const { context, calls } = createRecordingContext();
+    renderDocument2D(context, documentWith([text({})]), viewport);
+
+    expect(calls).toContain("fillText");
+    expect(calls).not.toContain("transform");
+    expect(calls).not.toContain("measureText");
+  });
+
+  it("largura e inclinação viram uma transformação; o sublinhado traça uma linha", () => {
+    const { context, calls } = createRecordingContext();
+    const recorded: unknown[][] = [];
+    const wrapped = new Proxy(context, {
+      get(target, key, receiver) {
+        if (key === "transform") return (...args: unknown[]) => { recorded.push(args); };
+        if (key === "measureText") return () => ({ width: 50 });
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    renderDocument2D(wrapped, documentWith([text({ widthFactor: 0.8, oblique: 15, underline: true })]), viewport);
+
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]![0]).toBeCloseTo(0.8, 9);
+    expect(recorded[0]![2]).toBeCloseTo(-Math.tan((15 * Math.PI) / 180), 9);
+    expect(calls).toContain("stroke");
+  });
+});
+

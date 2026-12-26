@@ -181,3 +181,24 @@ describe("HATCH do DXF", () => {
     expect(report.skipped["HATCH (without boundary)"]).toBe(1);
   });
 });
+
+describe("espessura de linha (370) na importação", () => {
+  const withLayer = (layerWeight: number, entityPairs: ReadonlyArray<Pair>) => parseDxfDocumentWithReport(
+    [
+      "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n  0\nLAYER\n  2\nPESADA\n 70\n0\n 62\n7\n  6\nContinuous\n370\n" + layerWeight + "\n  0\nENDTAB\n  0\nENDSEC\n",
+      "  0\nSECTION\n  2\nENTITIES\n",
+      ...entityPairs.map(([code, value]) => `${String(code).padStart(3, " ")}\n${value}\n`),
+      "  0\nENDSEC\n  0\nEOF\n"
+    ].join("")
+  ).document;
+
+  it("usa a espessura própria, herda a da camada e ignora padrão/da camada", () => {
+    const document = withLayer(70, [
+      [0, "LINE"], [8, "PESADA"], [10, 0], [20, 0], [11, 1], [21, 0],
+      [0, "LINE"], [8, "PESADA"], [370, 35], [10, 0], [20, 0], [11, 2], [21, 0],
+      [0, "LINE"], [8, "PESADA"], [370, -3], [10, 0], [20, 0], [11, 3], [21, 0]
+    ]);
+
+    expect(document.entities.map((entity) => entity.lineThickness)).toEqual([2.8, 1.4, undefined]);
+  });
+});

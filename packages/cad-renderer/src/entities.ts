@@ -237,7 +237,7 @@ export function appendTextGreekingPath(context: CanvasRenderingContext2D, entity
   const align = entity.horizontalAlign ?? "left";
 
   for (const line of layout.lines) {
-    const width = estimateTextLineWidth(line.content, entity.height);
+    const width = estimateTextLineWidth(line.content, entity.height) * (entity.widthFactor !== undefined && entity.widthFactor > 0 ? entity.widthFactor : 1);
     if (width <= 0) continue;
     const startOffset = align === "center" ? -width / 2 : align === "right" ? -width : 0;
     // A linha média fica a ~0,35 da altura acima da linha de base.
@@ -284,6 +284,9 @@ export function renderTextEntity(context: CanvasRenderingContext2D, entity: Text
   context.textAlign = align;
   context.textBaseline = "alphabetic";
 
+  const widthFactor = entity.widthFactor !== undefined && entity.widthFactor > 0 ? entity.widthFactor : 1;
+  const slant = entity.oblique !== undefined && Number.isFinite(entity.oblique) ? Math.tan((Math.max(-85, Math.min(85, entity.oblique)) * Math.PI) / 180) : 0;
+
   for (const line of layout.lines) {
     if (line.content === "") continue;
     const origin = worldToScreen(line.origin, viewport);
@@ -291,7 +294,22 @@ export function renderTextEntity(context: CanvasRenderingContext2D, entity: Text
     context.translate(origin.x, origin.y);
     // O mundo não é espelhado na tela (Y para baixo em ambos), então a rotação é aplicada sem inverter o sinal.
     if (rotation !== 0) context.rotate(rotation);
+    // Largura (escala em X) e inclinação (cisalhamento: o topo anda para a direita com ângulo positivo).
+    if (widthFactor !== 1 || slant !== 0) context.transform(widthFactor, 0, -slant, 1, 0, 0);
     context.fillText(line.content, 0, 0);
+
+    if (entity.underline === true) {
+      // Sublinhado como no AutoCAD: um traço logo abaixo da linha de base, com a largura medida da fonte e o alinhamento.
+      const measured = context.measureText(line.content).width;
+      const start = align === "center" ? -measured / 2 : align === "right" ? -measured : 0;
+      const offset = Math.max(1, fontSizeScreen * 0.1);
+      context.lineWidth = Math.max(1, fontSizeScreen * 0.05);
+      context.beginPath();
+      context.moveTo(start, offset);
+      context.lineTo(start + measured, offset);
+      context.stroke();
+    }
+
     context.restore();
   }
 

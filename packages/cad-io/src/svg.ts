@@ -183,6 +183,8 @@ function serializeTextToSvg(entity: TextEntity, precision: number): string {
   const layout = textLayout(entity);
   const anchor = entity.horizontalAlign === "center" ? "middle" : entity.horizontalAlign === "right" ? "end" : "start";
   const rotationDeg = ((entity.rotation ?? 0) * 180) / Math.PI;
+  const widthFactor = entity.widthFactor !== undefined && entity.widthFactor > 0 ? entity.widthFactor : 1;
+  const oblique = entity.oblique !== undefined && Number.isFinite(entity.oblique) ? entity.oblique : 0;
   const fontFamily = entity.fontFamily !== undefined && entity.fontFamily.trim() !== "" ? entity.fontFamily : "Arial, sans-serif";
   const fill = entity.color !== undefined ? escapeSvgAttribute(entity.color) : "currentColor";
   const styleAttributes = [
@@ -190,6 +192,7 @@ function serializeTextToSvg(entity: TextEntity, precision: number): string {
     `font-family="${escapeSvgAttribute(fontFamily)}"`,
     entity.bold === true ? `font-weight="bold"` : "",
     entity.italic === true ? `font-style="italic"` : "",
+    entity.underline === true ? `text-decoration="underline"` : "",
     `text-anchor="${anchor}"`
   ].filter((attribute) => attribute !== "").join(" ");
 
@@ -198,7 +201,15 @@ function serializeTextToSvg(entity: TextEntity, precision: number): string {
     .map((line) => {
       const x = formatNumber(line.origin.x, precision);
       const y = formatNumber(line.origin.y, precision);
-      const transform = Math.abs(rotationDeg) > 1e-9 ? ` transform="rotate(${formatNumber(rotationDeg, precision)} ${x} ${y})"` : "";
+      // Largura e inclinação agem em torno da origem da linha; o SVG tem Y para baixo, então a inclinação à direita é skewX negativo.
+      const operations = [
+        Math.abs(rotationDeg) > 1e-9 ? `rotate(${formatNumber(rotationDeg, precision)} ${x} ${y})` : "",
+        widthFactor !== 1 || oblique !== 0 ? `translate(${x} ${y})` : "",
+        widthFactor !== 1 ? `scale(${formatNumber(widthFactor, 6)} 1)` : "",
+        oblique !== 0 ? `skewX(${formatNumber(-oblique, 6)})` : "",
+        widthFactor !== 1 || oblique !== 0 ? `translate(${formatNumber(-line.origin.x, precision)} ${formatNumber(-line.origin.y, precision)})` : ""
+      ].filter((operation) => operation !== "");
+      const transform = operations.length > 0 ? ` transform="${operations.join(" ")}"` : "";
       return `<text x="${x}" y="${y}"${transform} xml:space="preserve">${escapeSvgAttribute(line.content)}</text>`;
     });
 

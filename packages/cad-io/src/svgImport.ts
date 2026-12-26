@@ -1057,7 +1057,8 @@ function readTextStyleFields(style: ReadonlyMap<string, string>): Partial<TextEn
     // A fonte padrão da exportação não é gravada de volta, para o texto seguir o padrão do app.
     ...(fontFamily !== undefined && fontFamily !== "" && fontFamily !== "Arial, sans-serif" ? { fontFamily: fontFamily.replace(/^["']|["']$/g, "") } : {}),
     ...(bold ? { bold: true } : {}),
-    ...(fontStyle === "italic" || fontStyle === "oblique" ? { italic: true } : {})
+    ...(fontStyle === "italic" || fontStyle === "oblique" ? { italic: true } : {}),
+    ...(style.get("text-decoration")?.toLowerCase().includes("underline") === true ? { underline: true } : {})
   };
 }
 
