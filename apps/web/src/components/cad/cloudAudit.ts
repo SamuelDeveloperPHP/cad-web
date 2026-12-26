@@ -1,0 +1,110 @@
+import type { ApiAuditEvent } from "../../services/apiClient";
+import { projectRoleLabel, tenantRoleLabel } from "./cloudRoles";
+
+// Rótulos em português das ações da auditoria (a API usa `assunto.acao`).
+export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
+  "auth.register": "Empresa criada",
+  "auth.login": "Login",
+  "auth.login_failed": "Tentativa de login com senha errada",
+  "account.password_changed": "Senha própria alterada",
+  "user.created": "Usuário cadastrado",
+  "user.role_changed": "Papel do usuário alterado",
+  "user.password_reset": "Senha do usuário redefinida",
+  "user.deleted": "Usuário removido",
+  "project.created": "Projeto criado",
+  "project.updated": "Projeto alterado",
+  "project.deleted": "Projeto excluído",
+  "project.member_set": "Membro incluído ou alterado",
+  "project.member_removed": "Membro removido",
+  "drawing.created": "Desenho criado",
+  "drawing.saved": "Desenho salvo",
+  "drawing.deleted": "Desenho excluído",
+  "drawing.checkout": "Desenho restaurado de um commit",
+  "branch.created": "Branch criada",
+  "commit.created": "Commit criado",
+  "mr.created": "Merge request aberto",
+  "mr.reviewed": "Merge request revisado",
+  "mr.merged": "Merge request mesclado",
+  "library.created": "Biblioteca publicada",
+  "library.updated": "Biblioteca atualizada",
+  "library.deleted": "Biblioteca excluída",
+};
+
+export const AUDIT_SUBJECTS: ReadonlyArray<Readonly<{ id: string; label: string }>> = [
+  { id: "", label: "Tudo" },
+  { id: "auth", label: "Login e cadastro" },
+  { id: "user", label: "Usuários" },
+  { id: "project", label: "Projetos e membros" },
+  { id: "drawing", label: "Desenhos" },
+  { id: "branch", label: "Branches" },
+  { id: "commit", label: "Commits" },
+  { id: "mr", label: "Merge requests" },
+  { id: "library", label: "Bibliotecas" },
+];
+
+export function auditActionLabel(action: string): string {
+  return AUDIT_ACTION_LABELS[action] ?? action;
+}
+
+const FIELD_LABELS: Readonly<Record<string, string>> = { name: "nome", access: "visibilidade", defaultRole: "papel padrão" };
+const ACCESS_LABELS: Readonly<Record<string, string>> = { tenant: "toda a empresa", restricted: "restrito", private: "privada" };
+
+function show(field: string, value: unknown): string {
+  if (field === "access" || field === "visibility") return ACCESS_LABELS[String(value)] ?? String(value);
+  if (field === "defaultRole") return projectRoleLabel(String(value));
+  return String(value ?? "—");
+}
+
+/** Resumo em uma linha do que mudou, a partir dos detalhes do evento. */
+export function auditDetailText(event: ApiAuditEvent): string {
+  const d = event.details;
+  const str = (key: string) => (typeof d[key] === "string" ? (d[key] as string) : null);
+  const parts: string[] = [];
+  switch (event.action) {
+    case "user.role_changed":
+      parts.push(`${tenantRoleLabel(str("from") ?? "—")} → ${tenantRoleLabel(str("to") ?? "—")}`);
+      break;
+    case "user.created":
+    case "user.deleted":
+      if (str("role")) parts.push(tenantRoleLabel(str("role")!));
+      break;
+    case "project.created":
+      if (str("access")) parts.push(show("access", d.access));
+      break;
+    case "project.updated": {
+      const changes = (d.changes ?? {}) as Record<string, { from: unknown; to: unknown }>;
+      for (const [field, change] of Object.entries(changes)) {
+        parts.push(`${FIELD_LABELS[field] ?? field}: ${show(field, change.from)} → ${show(field, change.to)}`);
+      }
+      break;
+    }
+    case "project.member_set":
+      parts.push(`${str("project") ?? ""}: ${d.from ? projectRoleLabel(String(d.from)) : "novo"} → ${projectRoleLabel(String(d.to))}`);
+      break;
+    case "mr.reviewed":
+      parts.push(d.decision === "approved" ? "aprovado" : "rejeitado");
+      break;
+    case "mr.merged":
+    case "mr.created":
+      parts.push(`${str("source") ?? ""} → ${str("target") ?? ""}`);
+      break;
+    case "commit.created":
+      parts.push(`${str("drawing") ?? ""} · ${str("branch") ?? ""}`);
+      break;
+    case "library.created":
+    case "library.updated":
+      parts.push(`${d.blocks ?? 0} bloco(s)`);
+      if (d.visibility && typeof d.visibility === "object") {
+        const v = d.visibility as { from: unknown; to: unknown };
+        parts.push(`visibilidade: ${show("visibility", v.from)} → ${show("visibility", v.to)}`);
+      }
+      break;
+    case "drawing.checkout":
+      if (str("message")) parts.push(`commit "${str("message")}"`);
+      break;
+    default:
+      if (str("project")) parts.push(`projeto ${str("project")}`);
+      if (str("drawing")) parts.push(`desenho ${str("drawing")}`);
+  }
+  return parts.filter((part) => part !== "").join(" · ");
+}

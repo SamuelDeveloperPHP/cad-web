@@ -7,10 +7,12 @@ import {
   createUser,
   deleteUserGuarded,
   findUserByEmail,
+  findUserInTenant,
   listUsersInTenant,
   publicUser,
   updateUserGuarded,
 } from '../../repositories/users.repo.js';
+import { recordAudit } from '../audit/audit.service.js';
 import { currentUser, requireTenantPermission } from '../rbac/access.js';
 import { conflict, notFound } from '../../errors.js';
 
@@ -48,6 +50,15 @@ export function userRoutes({ db }: AppDeps): Router {
       passwordHash: await hashPassword(parsed.data.password),
       role: parsed.data.role,
     });
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'user.created',
+      entityType: 'user',
+      entityId: user.id,
+      entityLabel: user.email,
+      details: { role: user.role },
+    });
     res.status(201).json({ user: publicUser(user) });
   });
 
@@ -65,11 +76,27 @@ export function userRoutes({ db }: AppDeps): Router {
     if (parsed.data.password !== undefined) {
       patch.passwordHash = await hashPassword(parsed.data.password);
     }
+    // Papel anterior, para constar no registro da mudanca.
+    const before = await findUserInTenant(db, auth.tenantId, req.params.userId);
     const result = await updateUserGuarded(db, auth.tenantId, req.params.userId, patch);
     if (!result.ok) {
       throw result.reason === 'not_found'
         ? notFound('Usuario nao encontrado')
         : conflict('A empresa precisa ter ao menos um administrador');
+    }
+    const actor = { id: auth.id, email: auth.email };
+    const target = { entityType: 'user', entityId: result.value.id, entityLabel: result.value.email };
+    if (patch.role !== undefined && before?.role !== patch.role) {
+      await recordAudit(db, req, {
+        tenantId: auth.tenantId,
+        actor,
+        action: 'user.role_changed',
+        ...target,
+        details: { from: before?.role ?? null, to: patch.role },
+      });
+    }
+    if (patch.passwordHash !== undefined) {
+      await recordAudit(db, req, { tenantId: auth.tenantId, actor, action: 'user.password_reset', ...target });
     }
     res.json({ user: publicUser(result.value) });
   });
@@ -78,12 +105,21 @@ export function userRoutes({ db }: AppDeps): Router {
   router.delete('/:userId', async (req: Request<{ userId: string }>, res: Response) => {
     const auth = currentUser(req);
     requireTenantPermission(auth, 'user:manage');
+    const removedUser = await findUserInTenant(db, auth.tenantId, req.params.userId);
     const result = await deleteUserGuarded(db, auth.tenantId, req.params.userId);
     if (!result.ok) {
       throw result.reason === 'not_found'
         ? notFound('Usuario nao encontrado')
         : conflict('A empresa precisa ter ao menos um administrador');
     }
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'user.deleted',
+      entityType: 'user',
+      entityId: req.params.userId,
+      ...(removedUser ? { entityLabel: removedUser.email, details: { role: removedUser.role } } : {}),
+    });
     res.status(204).send();
   });
 

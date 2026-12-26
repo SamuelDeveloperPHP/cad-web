@@ -15,6 +15,7 @@ import {
   type UpdateProjectPatch,
 } from '../../repositories/projects.repo.js';
 import {
+  findMemberRole,
   listProjectMembers,
   removeProjectMember,
   upsertProjectMember,
@@ -26,6 +27,13 @@ import {
   currentUser,
   requireTenantPermission,
 } from '../rbac/access.js';
+import { recordAudit } from '../audit/audit.service.js';
+import {
+  filterFromQuery,
+  parseAuditQuery,
+  respondAuditCsv,
+  respondAuditPage,
+} from '../audit/audit.routes.js';
 import { projectPermissionsOf } from '../rbac/permissions.js';
 import { notFound } from '../../errors.js';
 
@@ -34,7 +42,8 @@ import { notFound } from '../../errors.js';
  * ser montada sob um router ja autenticado. Toda acao e isolada por tenant e
  * exige a permissao RBAC correspondente (ver modules/rbac/permissions.ts).
  */
-export function projectRoutes({ db }: AppDeps): Router {
+export function projectRoutes(deps: AppDeps): Router {
+  const { db } = deps;
   const router = express.Router();
   router.use(express.json({ limit: '256kb' }));
 
@@ -52,6 +61,16 @@ export function projectRoutes({ db }: AppDeps): Router {
       creatorId: auth.id,
       ...(parsed.data.access ? { access: parsed.data.access } : {}),
       ...(parsed.data.defaultRole ? { defaultRole: parsed.data.defaultRole } : {}),
+    });
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'project.created',
+      entityType: 'project',
+      entityId: project.id,
+      entityLabel: project.name,
+      projectId: project.id,
+      details: { access: project.access, defaultRole: project.defaultRole },
     });
     const role = 'owner' as const;
     res.status(201).json({ project: { ...project, role, permissions: projectPermissionsOf(role) } });
@@ -99,6 +118,25 @@ export function projectRoutes({ db }: AppDeps): Router {
     if (!project) {
       throw notFound('Projeto nao encontrado');
     }
+    // So os campos que realmente mudaram entram no registro, com o valor anterior.
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+    for (const key of ['name', 'access', 'defaultRole'] as const) {
+      if (patch[key] !== undefined && patch[key] !== grant.project[key]) {
+        changes[key] = { from: grant.project[key], to: patch[key] };
+      }
+    }
+    if (Object.keys(changes).length > 0) {
+      await recordAudit(db, req, {
+        tenantId: auth.tenantId,
+        actor: { id: auth.id, email: auth.email },
+        action: 'project.updated',
+        entityType: 'project',
+        entityId: project.id,
+        entityLabel: project.name,
+        projectId: project.id,
+        details: { changes },
+      });
+    }
     res.json({ project: { ...project, role: grant.role, permissions: grant.permissions } });
   });
 
@@ -110,7 +148,33 @@ export function projectRoutes({ db }: AppDeps): Router {
     if (!removed) {
       throw notFound('Projeto nao encontrado');
     }
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'project.deleted',
+      entityType: 'project',
+      entityId: grant.project.id,
+      entityLabel: grant.project.name,
+      projectId: grant.project.id,
+    });
     res.status(204).send();
+  });
+
+  // Auditoria do projeto (dono do projeto ou admin da empresa); somente leitura.
+  router.get('/:projectId/audit', async (req: Request<{ projectId: string }>, res: Response) => {
+    const auth = currentUser(req);
+    const { project } = await authorizeProject(db, auth, req.params.projectId, 'audit:read');
+    const query = parseAuditQuery(req, res);
+    if (!query) return;
+    await respondAuditPage(deps, auth.tenantId, query, filterFromQuery(query, project.id), res);
+  });
+
+  router.get('/:projectId/audit/export.csv', async (req: Request<{ projectId: string }>, res: Response) => {
+    const auth = currentUser(req);
+    const { project } = await authorizeProject(db, auth, req.params.projectId, 'audit:read');
+    const query = parseAuditQuery(req, res);
+    if (!query) return;
+    await respondAuditCsv(deps, auth.tenantId, filterFromQuery(query, project.id), 'auditoria-projeto.csv', res);
   });
 
   // Membros explicitos do projeto, mais a visibilidade e o papel implicito.
@@ -136,6 +200,7 @@ export function projectRoutes({ db }: AppDeps): Router {
       if (!target) {
         throw notFound('Usuario nao encontrado');
       }
+      const previousRole = await findMemberRole(db, auth.tenantId, project.id, target.id);
       const member = await upsertProjectMember(
         db,
         auth.tenantId,
@@ -143,6 +208,16 @@ export function projectRoutes({ db }: AppDeps): Router {
         target.id,
         parsed.data.role,
       );
+      await recordAudit(db, req, {
+        tenantId: auth.tenantId,
+        actor: { id: auth.id, email: auth.email },
+        action: 'project.member_set',
+        entityType: 'user',
+        entityId: target.id,
+        entityLabel: target.email,
+        projectId: project.id,
+        details: { project: project.name, from: previousRole ?? null, to: member.role },
+      });
       res.json({
         member: {
           userId: target.id,
@@ -165,6 +240,17 @@ export function projectRoutes({ db }: AppDeps): Router {
       if (!removed) {
         throw notFound('Membro nao encontrado');
       }
+      const removedUser = await findUserInTenant(db, auth.tenantId, req.params.userId);
+      await recordAudit(db, req, {
+        tenantId: auth.tenantId,
+        actor: { id: auth.id, email: auth.email },
+        action: 'project.member_removed',
+        entityType: 'user',
+        entityId: req.params.userId,
+        ...(removedUser ? { entityLabel: removedUser.email } : {}),
+        projectId: project.id,
+        details: { project: project.name },
+      });
       res.status(204).send();
     },
   );
@@ -184,6 +270,16 @@ export function projectRoutes({ db }: AppDeps): Router {
         projectId: project.id,
         name: parsed.data.name,
         document: parsed.data.document ?? {},
+      });
+      await recordAudit(db, req, {
+        tenantId: auth.tenantId,
+        actor: { id: auth.id, email: auth.email },
+        action: 'drawing.created',
+        entityType: 'drawing',
+        entityId: drawing.id,
+        entityLabel: drawing.name,
+        projectId: project.id,
+        details: { project: project.name },
       });
       res.status(201).json({ drawing });
     },

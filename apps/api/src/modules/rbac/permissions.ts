@@ -36,6 +36,7 @@ const PROJECT_PERMISSION_MIN_ROLE = {
   'project:update': 'owner',
   'project:delete': 'owner',
   'member:manage': 'owner',
+  'audit:read': 'owner',
 } as const satisfies Record<string, ProjectRole>;
 
 export type ProjectPermission = keyof typeof PROJECT_PERMISSION_MIN_ROLE;
@@ -45,6 +46,7 @@ const TENANT_PERMISSION_ROLES = {
   'project:create': ['admin', 'member'],
   'user:read': ['admin', 'member', 'guest'],
   'user:manage': ['admin'],
+  'audit:read': ['admin'],
   'library:read': ['admin', 'member'],
   'library:create': ['admin', 'member'],
 } as const satisfies Record<string, readonly TenantRole[]>;

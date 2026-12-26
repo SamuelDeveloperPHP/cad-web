@@ -73,6 +73,34 @@ export interface ApiLibrary extends ApiLibraryMeta {
   data: unknown;
 }
 
+/** Evento da trilha de auditoria (somente leitura). */
+export interface ApiAuditEvent {
+  id: string;
+  createdAt: string;
+  actorId: string | null;
+  actorEmail: string | null;
+  action: string;
+  outcome: "success" | "failure";
+  entityType: string | null;
+  entityId: string | null;
+  entityLabel: string | null;
+  projectId: string | null;
+  details: Record<string, unknown>;
+  ip: string | null;
+}
+
+/** Filtros da consulta de auditoria (todos opcionais). */
+export interface AuditFilters {
+  subject?: string;
+  action?: string;
+  outcome?: "success" | "failure";
+  actorId?: string;
+  q?: string;
+  /** ISO 8601 com fuso. */
+  from?: string;
+  to?: string;
+}
+
 export interface ApiMember {
   userId: string;
   email: string;
@@ -191,6 +219,37 @@ interface RequestOptions {
 }
 
 // Faz a requisicao, injeta o token quando pedido e normaliza erros em ApiError.
+function auditPath(
+  filters: AuditFilters,
+  options: { projectId?: string; cursor?: string | null; limit?: number },
+  csv = false,
+): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== "") params.set(key, value);
+  }
+  if (options.cursor) params.set("cursor", options.cursor);
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  const base = options.projectId ? `/api/v1/projects/${options.projectId}/audit` : "/api/v1/audit";
+  const query = params.toString();
+  return `${base}${csv ? "/export.csv" : ""}${query ? `?${query}` : ""}`;
+}
+
+// Baixa um arquivo autenticado (o token vai no cabecalho, entao nao da para usar um link simples).
+async function apiBlob(path: string): Promise<{ blob: Blob; truncated: boolean }> {
+  const token = getToken();
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { headers: token !== null ? { Authorization: `Bearer ${token}` } : {} });
+  } catch {
+    throw new ApiError(0, "Nao foi possivel conectar ao servidor.");
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, `Erro ${response.status}`);
+  }
+  return { blob: await response.blob(), truncated: response.headers.get("X-Audit-Truncated") === "true" };
+}
+
 async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (options.body !== undefined) {
@@ -314,6 +373,16 @@ export const api = {
   },
   deleteUser(id: string): Promise<void> {
     return apiFetch<void>(`/api/v1/users/${id}`, { method: "DELETE", auth: true });
+  },
+  listAudit(
+    filters: AuditFilters,
+    options: { projectId?: string; cursor?: string | null; limit?: number } = {},
+  ): Promise<{ events: ApiAuditEvent[]; nextCursor: string | null; total?: number }> {
+    return apiFetch(auditPath(filters, options), { auth: true });
+  },
+  /** Baixa o CSV da auditoria (da empresa ou de um projeto) com os mesmos filtros. */
+  exportAuditCsv(filters: AuditFilters, options: { projectId?: string } = {}): Promise<{ blob: Blob; truncated: boolean }> {
+    return apiBlob(auditPath(filters, options, true));
   },
   listLibraries(): Promise<{ libraries: ApiLibraryMeta[] }> {
     return apiFetch<{ libraries: ApiLibraryMeta[] }>("/api/v1/libraries", { auth: true });

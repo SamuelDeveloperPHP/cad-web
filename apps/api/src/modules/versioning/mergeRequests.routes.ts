@@ -3,6 +3,7 @@ import type { Request, Response, Router } from 'express';
 import type { AppDeps } from '../../app.js';
 import { createMergeRequestSchema, mergeSchema, reviewSchema } from './versioning.schemas.js';
 import { authorizeDrawing, currentUser } from '../rbac/access.js';
+import { recordAudit } from '../audit/audit.service.js';
 import { notFound } from '../../errors.js';
 import { findDrawing } from '../../repositories/drawings.repo.js';
 import { findBranch, setBranchHead } from '../../repositories/branches.repo.js';
@@ -29,7 +30,7 @@ export function drawingMergeRequestRoutes({ db }: AppDeps): Router {
     '/:drawingId/merge-requests',
     async (req: Request<{ drawingId: string }>, res: Response) => {
       const auth = currentUser(req);
-      await authorizeDrawing(db, auth, req.params.drawingId, 'mr:create');
+      const { project } = await authorizeDrawing(db, auth, req.params.drawingId, 'mr:create');
       const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
       if (!drawing) {
         throw notFound('Desenho nao encontrado');
@@ -57,6 +58,16 @@ export function drawingMergeRequestRoutes({ db }: AppDeps): Router {
         title: parsed.data.title,
         description: parsed.data.description ?? null,
         authorId: auth.id,
+      });
+      await recordAudit(db, req, {
+        tenantId: auth.tenantId,
+        actor: { id: auth.id, email: auth.email },
+        action: 'mr.created',
+        entityType: 'merge_request',
+        entityId: mergeRequest.id,
+        entityLabel: mergeRequest.title,
+        projectId: project.id,
+        details: { drawing: drawing.name, source: source.name, target: target.name },
       });
       res.status(201).json({ mergeRequest });
     },
@@ -127,7 +138,7 @@ export function mergeRequestRoutes({ db }: AppDeps): Router {
       if (!mergeRequest) {
         throw notFound('Merge request nao encontrado');
       }
-      await authorizeDrawing(db, auth, mergeRequest.drawingId, 'mr:review');
+      const { project } = await authorizeDrawing(db, auth, mergeRequest.drawingId, 'mr:review');
       if (mergeRequest.status === 'merged') {
         res.status(409).json({ error: 'Conflict', message: 'Merge request ja foi mesclado' });
         return;
@@ -147,6 +158,16 @@ export function mergeRequestRoutes({ db }: AppDeps): Router {
       const status = parsed.data.decision === 'approved' ? 'approved' : 'rejected';
       await updateMergeRequest(db, auth.tenantId, mergeRequest.id, { status });
 
+      await recordAudit(db, req, {
+        tenantId: auth.tenantId,
+        actor: { id: auth.id, email: auth.email },
+        action: 'mr.reviewed',
+        entityType: 'merge_request',
+        entityId: mergeRequest.id,
+        entityLabel: mergeRequest.title,
+        projectId: project.id,
+        details: { decision: parsed.data.decision },
+      });
       res.status(201).json({ review, status });
     },
   );
@@ -160,7 +181,7 @@ export function mergeRequestRoutes({ db }: AppDeps): Router {
       if (!mergeRequest) {
         throw notFound('Merge request nao encontrado');
       }
-      await authorizeDrawing(db, auth, mergeRequest.drawingId, 'mr:merge');
+      const { project } = await authorizeDrawing(db, auth, mergeRequest.drawingId, 'mr:merge');
       if (mergeRequest.status === 'merged') {
         res.status(409).json({ error: 'Conflict', message: 'Merge request ja foi mesclado' });
         return;
@@ -200,6 +221,16 @@ export function mergeRequestRoutes({ db }: AppDeps): Router {
         mergeCommitId: commit.id,
       });
 
+      await recordAudit(db, req, {
+        tenantId: auth.tenantId,
+        actor: { id: auth.id, email: auth.email },
+        action: 'mr.merged',
+        entityType: 'merge_request',
+        entityId: mergeRequest.id,
+        entityLabel: mergeRequest.title,
+        projectId: project.id,
+        details: { source: source.name, target: target.name, commitId: commit.id },
+      });
       res.json({
         mergeRequest: updated,
         commit: { id: commit.id, branchId: commit.branchId, message: commit.message },

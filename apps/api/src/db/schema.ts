@@ -262,6 +262,40 @@ export const blockLibraries = pgTable(
   (table) => [index('block_libraries_tenant_idx').on(table.tenantId)],
 );
 
+/**
+ * Trilha de auditoria da empresa (somente insercao: um gatilho no banco recusa UPDATE
+ * e DELETE). Os dados de quem agiu e do alvo sao copias (e-mail, nome), sem chaves
+ * estrangeiras, para o registro sobreviver a remocao do usuario, projeto ou desenho.
+ */
+export const auditEvents = pgTable(
+  'audit_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    actorId: uuid('actor_id'),
+    actorEmail: text('actor_email'),
+    // Ex.: 'project.created'. O catalogo fica em modules/audit/actions.ts.
+    action: text('action').notNull(),
+    // success | failure (ex.: senha errada no login).
+    outcome: text('outcome').notNull().default('success'),
+    entityType: text('entity_type'),
+    entityId: text('entity_id'),
+    // Nome do alvo no momento do evento (projeto, desenho, e-mail do usuario...).
+    entityLabel: text('entity_label'),
+    projectId: uuid('project_id'),
+    details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
+  },
+  (table) => [
+    index('audit_events_tenant_created_idx').on(table.tenantId, table.createdAt),
+    index('audit_events_project_created_idx').on(table.tenantId, table.projectId, table.createdAt),
+  ],
+);
+
 /** Tipos inferidos para uso nas camadas de servico e apresentacao. */
 export type Tenant = typeof tenants.$inferSelect;
 export type User = typeof users.$inferSelect;
@@ -271,5 +305,6 @@ export type Drawing = typeof drawings.$inferSelect;
 export type Branch = typeof branches.$inferSelect;
 export type Commit = typeof commits.$inferSelect;
 export type MergeRequest = typeof mergeRequests.$inferSelect;
+export type AuditEventRow = typeof auditEvents.$inferSelect;
 export type BlockLibraryRow = typeof blockLibraries.$inferSelect;
 export type MergeRequestReview = typeof mergeRequestReviews.$inferSelect;

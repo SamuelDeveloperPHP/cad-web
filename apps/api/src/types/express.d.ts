@@ -6,6 +6,7 @@ declare namespace Express {
       id: string;
       tenantId: string;
       role: string;
+      email: string;
     };
   }
 }

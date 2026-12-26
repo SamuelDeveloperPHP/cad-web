@@ -6,6 +6,7 @@ import type { Logger } from 'pino';
 import { createHealthRouter } from './routes/health.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
 import { accountRoutes } from './modules/account/account.routes.js';
+import { auditRoutes } from './modules/audit/audit.routes.js';
 import { libraryRoutes } from './modules/libraries/libraries.routes.js';
 import { userRoutes } from './modules/users/users.routes.js';
 import { projectRoutes } from './modules/projects/projects.routes.js';
@@ -73,6 +74,7 @@ export function createApp(deps: AppDeps): Express {
   secure.use(authenticate(deps.jwtSecret, deps.db));
   secure.use('/', accountRoutes(deps));
   secure.use('/users', userRoutes(deps));
+  secure.use('/audit', auditRoutes(deps));
   secure.use('/libraries', libraryRoutes(deps));
   secure.use('/projects', projectRoutes(deps));
   secure.use('/drawings', drawingRoutes(deps));

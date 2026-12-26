@@ -33,7 +33,7 @@ export function authenticate(jwtSecret: string, db: AppDatabase) {
       return;
     }
     // Disponibiliza a identidade autenticada (com o papel atual) para os handlers seguintes.
-    req.user = { id: user.id, tenantId: user.tenantId, role: user.role };
+    req.user = { id: user.id, tenantId: user.tenantId, role: user.role, email: user.email };
     next();
   };
 }

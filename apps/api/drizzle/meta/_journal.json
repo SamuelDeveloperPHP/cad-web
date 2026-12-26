@@ -43,6 +43,13 @@
       "when": 1798311713226,
       "tag": "0005_block_libraries",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798312666262,
+      "tag": "0006_audit_events",
+      "breakpoints": true
     }
   ]
 }

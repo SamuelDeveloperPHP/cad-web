@@ -13,6 +13,7 @@ import {
 } from '../../repositories/branches.repo.js';
 import { createCommit, findCommit } from '../../repositories/commits.repo.js';
 import { authorizeDrawing, currentUser } from '../rbac/access.js';
+import { recordAudit } from '../audit/audit.service.js';
 import { notFound } from '../../errors.js';
 
 /**
@@ -40,7 +41,7 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
   // Cria uma branch a partir de um commit (ou do head da main).
   router.post('/:drawingId/branches', async (req: Request<{ drawingId: string }>, res: Response) => {
     const auth = currentUser(req);
-    await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
+    const { project } = await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
       throw notFound('Desenho nao encontrado');
@@ -74,13 +75,23 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
       name: parsed.data.name,
       headCommitId,
     });
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'branch.created',
+      entityType: 'branch',
+      entityId: branch.id,
+      entityLabel: branch.name,
+      projectId: project.id,
+      details: { drawing: drawing.name },
+    });
     res.status(201).json({ branch });
   });
 
   // Cria um commit: snapshot do documento atual do desenho na branch indicada.
   router.post('/:drawingId/commits', async (req: Request<{ drawingId: string }>, res: Response) => {
     const auth = currentUser(req);
-    await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
+    const { project } = await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
       throw notFound('Desenho nao encontrado');
@@ -105,6 +116,16 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
       document: drawing.document,
     });
     await setBranchHead(db, auth.tenantId, branch.id, commit.id);
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'commit.created',
+      entityType: 'commit',
+      entityId: commit.id,
+      entityLabel: commit.message,
+      projectId: project.id,
+      details: { drawing: drawing.name, branch: branch.name },
+    });
 
     res.status(201).json({
       commit: {
@@ -121,7 +142,7 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
   // Checkout: restaura o documento de trabalho do desenho para um commit.
   router.post('/:drawingId/checkout', async (req: Request<{ drawingId: string }>, res: Response) => {
     const auth = currentUser(req);
-    await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
+    const { project } = await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
       throw notFound('Desenho nao encontrado');
@@ -139,6 +160,16 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
 
     const updated = await updateDrawing(db, auth.tenantId, drawing.id, {
       document: commit.document,
+    });
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'drawing.checkout',
+      entityType: 'drawing',
+      entityId: drawing.id,
+      entityLabel: drawing.name,
+      projectId: project.id,
+      details: { commitId: commit.id, message: commit.message },
     });
     res.json({ drawing: updated });
   });

@@ -3,6 +3,7 @@ import type { Request, Response, Router } from 'express';
 import type { AppDeps } from '../../app.js';
 import { hashPassword, verifyPassword } from '../auth/auth.service.js';
 import { changePasswordSchema } from '../users/users.schemas.js';
+import { recordAudit } from '../audit/audit.service.js';
 import { currentUser } from '../rbac/access.js';
 import { notFound } from '../../errors.js';
 import {
@@ -52,6 +53,14 @@ export function accountRoutes({ db }: AppDeps): Router {
     if (!result.ok) {
       throw notFound('Usuario nao encontrado');
     }
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'account.password_changed',
+      entityType: 'user',
+      entityId: auth.id,
+      entityLabel: auth.email,
+    });
     res.status(204).send();
   });
 

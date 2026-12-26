@@ -15,6 +15,7 @@ import {
 import { CadHistorySection } from "./CadHistorySection";
 import { CadMergeRequestsSection } from "./CadMergeRequestsSection";
 import { CadProjectAccessSection } from "./CadProjectAccessSection";
+import { CadAuditSection } from "./CadAuditSection";
 import { CadTeamSection } from "./CadTeamSection";
 import { projectRoleLabel } from "./cloudRoles";
 
@@ -416,6 +417,16 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
                 />
               )}
 
+              {selectedProject !== null && selectedProject.permissions.includes("audit:read") && (
+                <CadAuditSection
+                  key={`audit:${selectedProject.id}`}
+                  projectId={selectedProject.id}
+                  title="Auditoria do projeto"
+                  onError={setError}
+                  onNotice={setNotice}
+                />
+              )}
+
               {currentDrawing !== null && (
                 <CadHistorySection
                   cad={cad}
@@ -437,6 +448,10 @@ export function CadCloudPanel({ cad, open, onClose }: CadCloudPanelProps) {
               )}
 
               <CadTeamSection me={session.user} onChanged={() => setTeamVersion((value) => value + 1)} onError={setError} onNotice={setNotice} />
+
+              {session.user.role === "admin" && (
+                <CadAuditSection title="Auditoria da empresa" onError={setError} onNotice={setNotice} />
+              )}
             </>
           )}
         </div>

@@ -9,6 +9,7 @@ import {
   type UpdateDrawingPatch,
 } from '../../repositories/drawings.repo.js';
 import { authorizeDrawing, currentUser } from '../rbac/access.js';
+import { recordAudit } from '../audit/audit.service.js';
 import { notFound } from '../../errors.js';
 
 // Desenhos CAD podem ser grandes; o corpo aceita ate 25 MB.
@@ -41,7 +42,7 @@ export function drawingRoutes({ db }: AppDeps): Router {
   // Salva um desenho (documento obrigatorio; nome opcional).
   router.put('/:drawingId', async (req: Request<{ drawingId: string }>, res: Response) => {
     const auth = currentUser(req);
-    await authorizeDrawing(db, auth, req.params.drawingId, 'drawing:write');
+    const { project } = await authorizeDrawing(db, auth, req.params.drawingId, 'drawing:write');
     const parsed = updateDrawingSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(422).json({ error: 'ValidationError', issues: parsed.error.issues });
@@ -55,17 +56,38 @@ export function drawingRoutes({ db }: AppDeps): Router {
     if (!drawing) {
       throw notFound('Desenho nao encontrado');
     }
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'drawing.saved',
+      entityType: 'drawing',
+      entityId: drawing.id,
+      entityLabel: drawing.name,
+      projectId: project.id,
+      details: { project: project.name, ...(parsed.data.name !== undefined ? { renamed: true } : {}) },
+    });
     res.json({ drawing });
   });
 
   // Remove um desenho da empresa.
   router.delete('/:drawingId', async (req: Request<{ drawingId: string }>, res: Response) => {
     const auth = currentUser(req);
-    await authorizeDrawing(db, auth, req.params.drawingId, 'drawing:delete');
+    const { project } = await authorizeDrawing(db, auth, req.params.drawingId, 'drawing:delete');
+    const before = await findDrawing(db, auth.tenantId, req.params.drawingId);
     const removed = await deleteDrawing(db, auth.tenantId, req.params.drawingId);
     if (!removed) {
       throw notFound('Desenho nao encontrado');
     }
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'drawing.deleted',
+      entityType: 'drawing',
+      entityId: req.params.drawingId,
+      ...(before ? { entityLabel: before.name } : {}),
+      projectId: project.id,
+      details: { project: project.name },
+    });
     res.status(204).send();
   });
 

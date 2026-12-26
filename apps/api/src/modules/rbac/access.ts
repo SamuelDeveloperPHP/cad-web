@@ -19,6 +19,7 @@ export interface AuthUser {
   id: string;
   tenantId: string;
   role: string;
+  email: string;
 }
 
 /** Projeto ao qual o usuario tem acesso, com o papel efetivo e as permissoes dele. */

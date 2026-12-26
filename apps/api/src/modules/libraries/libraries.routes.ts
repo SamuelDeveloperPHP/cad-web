@@ -13,6 +13,7 @@ import {
 } from '../../repositories/libraries.repo.js';
 import { currentUser, requireTenantPermission, type AuthUser } from '../rbac/access.js';
 import { libraryAccessFor, type LibraryAccess } from '../rbac/permissions.js';
+import { recordAudit } from '../audit/audit.service.js';
 import { conflict, forbidden, notFound } from '../../errors.js';
 
 // Bibliotecas grandes (centenas de blocos) cabem folgadamente em 25 MB.
@@ -83,6 +84,15 @@ export function libraryRoutes({ db }: AppDeps): Router {
       visibility: parsed.data.visibility,
       createdBy: auth.id,
     });
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'library.created',
+      entityType: 'library',
+      entityId: row.id,
+      entityLabel: row.name,
+      details: { visibility: row.visibility, blocks: row.blockCount },
+    });
     res.status(201).json({ library: { ...row, canEdit: true } });
   });
 
@@ -123,6 +133,19 @@ export function libraryRoutes({ db }: AppDeps): Router {
     if (!updated) {
       throw conflict('A biblioteca foi alterada por outra pessoa; recarregue e tente de novo');
     }
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'library.updated',
+      entityType: 'library',
+      entityId: updated.id,
+      entityLabel: updated.name,
+      details: {
+        revision: updated.revision,
+        blocks: updated.blockCount,
+        ...(updated.visibility !== library.visibility ? { visibility: { from: library.visibility, to: updated.visibility } } : {}),
+      },
+    });
     res.json({ library: { ...updated, canEdit: true } });
   });
 
@@ -135,6 +158,15 @@ export function libraryRoutes({ db }: AppDeps): Router {
     }
     requireAccess(auth, library, 'write');
     await deleteLibrary(db, auth.tenantId, library.id);
+    await recordAudit(db, req, {
+      tenantId: auth.tenantId,
+      actor: { id: auth.id, email: auth.email },
+      action: 'library.deleted',
+      entityType: 'library',
+      entityId: library.id,
+      entityLabel: library.name,
+      details: { blocks: library.blockCount },
+    });
     res.status(204).send();
   });
 
