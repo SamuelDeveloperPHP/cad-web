@@ -3,6 +3,9 @@ import {
   attributeInDrawing,
   entityBoundingBox,
   findBlockDefinition,
+  hatchFamilies,
+  hatchFillLoopIndexes,
+  hatchSeedPoint,
   isAttributeDefinition,
   resolveDimensionStyle,
   type AttributeDefinitionEntity,
@@ -13,10 +16,12 @@ import {
   type CadLayer,
   type DimensionEntity,
   type DimensionStyle,
+  type HatchEntity,
   type TextEntity
 } from "@cad-web/cad-core";
 import {
   arcVisualAngles,
+  hatchLoopBulge,
   worldRadiansToVisualDegrees,
   TEXT_LINE_SPACING_RATIO,
   type Point2D
@@ -1252,9 +1257,106 @@ class DxfExporter {
       }
       case "dimension":
         return this.dimension(entity, owner, layer, look) || reject("invalid geometry");
+      case "hatch":
+        return this.hatch(entity, owner, layer, look) || reject("invalid geometry");
       default:
         return reject("unsupported type");
     }
+  }
+
+  /**
+   * HATCH com laços de polyline (arcos como bulge, o sinal invertido pelo Y do DXF), estilo das ilhas e o padrão com as
+   * linhas já multiplicadas por escala e ângulo, como o AutoCAD grava. Padrões da biblioteca levam o nome e a escala
+   * (em unidades do arquivo) para o AutoCAD poder regenerá-los; as linhas próprias vão como padrão personalizado.
+   */
+  private hatch(entity: HatchEntity, owner: string, layer: string, look: Look | undefined): boolean {
+    const valid = entity.loops.length > 0
+      && entity.loops.every((loop) => loop.points.length >= 2 && loop.points.every(finitePoint) && (loop.bulges === undefined || loop.bulges.every(Number.isFinite)));
+
+    if (!valid) {
+      return false;
+    }
+
+    const solid = entity.fill === "solid" || entity.pattern === undefined;
+    const families = solid ? [] : hatchFamilies(entity);
+    const pattern = entity.pattern;
+    const filled = new Set(hatchFillLoopIndexes(entity));
+
+    this.begin("HATCH", owner, layer, look);
+    this.g(100, "AcDbHatch");
+    this.gn(10, 0); this.gn(20, 0); this.gn(30, 0);
+    this.gn(210, 0); this.gn(220, 0); this.gn(230, 1);
+    this.nm(2, solid || pattern === undefined ? "SOLID" : this.cleanName(pattern.name, "CUSTOM").toUpperCase());
+    this.g(70, solid ? 1 : 0);
+    this.g(71, 0);
+    this.g(91, entity.loops.length);
+
+    entity.loops.forEach((loop, index) => {
+      // Laços de profundidade par são "externos" para o AutoCAD; os das ilhas, não.
+      this.g(92, filled.has(index) ? 3 : 2);
+      this.g(72, loop.bulges !== undefined && loop.bulges.some((bulge) => bulge !== 0) ? 1 : 0);
+      this.g(73, 1);
+      this.g(93, loop.points.length);
+
+      loop.points.forEach((point, vertex) => {
+        const bulge = hatchLoopBulge(loop, vertex);
+        this.gn(10, this.x(point.x));
+        this.gn(20, this.y(point.y));
+
+        if (bulge !== 0) {
+          // Y para cima: o sentido do arco inverte.
+          this.gn(42, -bulge);
+        }
+      });
+
+      this.g(97, 0);
+    });
+
+    this.g(75, entity.islands === "outer" ? 1 : entity.islands === "ignore" ? 2 : 0);
+
+    if (solid || pattern === undefined) {
+      this.g(76, 1);
+    } else {
+      const own = pattern.families !== undefined;
+      const scale = own ? 1 : pattern.scale;
+      const angle = own ? 0 : pattern.angle;
+      this.g(76, own ? 2 : 1);
+      this.gn(52, angle);
+      this.gn(41, own ? 1 : pattern.scale / this.p.scale);
+      this.g(77, 0);
+      this.g(78, families.length);
+
+      for (const family of families) {
+        const lineAngle = family.angle + angle;
+        const radians = (lineAngle * Math.PI) / 180;
+        const baseRadians = (angle * Math.PI) / 180;
+        const origin = { x: family.origin.x * scale, y: family.origin.y * scale };
+        // O deslocamento fica no quadro do desenho, girado pelo ângulo da linha.
+        const offset = { x: family.offset.x * scale, y: family.offset.y * scale };
+
+        this.gn(53, lineAngle);
+        this.gn(43, (origin.x * Math.cos(baseRadians) - origin.y * Math.sin(baseRadians)) / this.p.scale);
+        this.gn(44, (origin.x * Math.sin(baseRadians) + origin.y * Math.cos(baseRadians)) / this.p.scale);
+        this.gn(45, (offset.x * Math.cos(radians) - offset.y * Math.sin(radians)) / this.p.scale);
+        this.gn(46, (offset.x * Math.sin(radians) + offset.y * Math.cos(radians)) / this.p.scale);
+        this.g(79, family.dashes.length);
+
+        for (const dash of family.dashes) {
+          this.gn(49, (dash * scale) / this.p.scale);
+        }
+      }
+    }
+
+    this.gn(47, 1);
+    const seed = hatchSeedPoint(entity);
+    this.g(98, seed === null ? 0 : 1);
+
+    if (seed !== null) {
+      this.gn(10, this.x(seed.x));
+      this.gn(20, this.y(seed.y));
+    }
+
+    return true;
   }
 
   private circle(owner: string, layer: string, look: Look | undefined, center: Point2D, radius: number): void {

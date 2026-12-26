@@ -2603,4 +2603,4 @@ export * from "./spatial";
 export * from "./array";
 export * from "./blocks";
 export { detectHatchBoundary, hatchBoundaryPaths, selectedHatchBoundary } from "./hatchBoundary";
-export { hatchArea, hatchBoundingBox, hatchFamilies, hatchFillLoopIndexes, hatchPatternFill, transformHatchByMatrix } from "./hatchEntity";
+export { hatchArea, hatchBoundingBox, hatchFamilies, hatchFillLoopIndexes, hatchPatternFill, hatchSeedPoint, transformHatchByMatrix } from "./hatchEntity";

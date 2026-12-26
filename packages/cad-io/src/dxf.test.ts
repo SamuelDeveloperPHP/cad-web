@@ -322,22 +322,19 @@ describe("DXF blocks", () => {
 });
 
 describe("DXF hatches, solids and leaders", () => {
-  it("imports hatch boundaries and solid outlines, with a warning about the missing fill", () => {
+  it("imports a hatch with no usable pattern as an outline, plus solid outlines and leaders", () => {
     const { document, report } = importEntities(
-      [0, "HATCH"], [8, "0"], [91, 2],
+      [0, "HATCH"], [8, "0"], [91, 1],
       [92, 7], [72, 0], [73, 1], [93, 3], [10, 0], [20, 0], [10, 4], [20, 0], [10, 4], [20, 4],
-      [92, 1], [93, 2],
-      [72, 1], [10, 10], [20, 0], [11, 12], [21, 0],
-      [72, 2], [10, 20], [20, 0], [40, 2], [50, 0], [51, 180], [73, 1],
       [0, "SOLID"], [8, "0"], [10, 0], [20, 0], [11, 2], [21, 0], [12, 0], [22, 2], [13, 2], [23, 2],
       [0, "LEADER"], [8, "0"], [76, 3], [10, 0], [20, 0], [10, 5], [20, 5], [10, 9], [20, 5]
     );
 
-    expect(document.entities.map((entity) => entity.type)).toEqual(["polyline", "line", "arc", "polyline", "polyline"]);
+    expect(document.entities.map((entity) => entity.type)).toEqual(["polyline", "polyline", "polyline"]);
     expect((document.entities[0] as any).closed).toBe(true);
-    expect(report.warnings.join(" ")).toContain("HATCH imported as outline only");
+    expect(report.warnings.join(" ")).toContain("HATCH pattern is not available");
     // SOLID: ordem dos cantos 1,2,4,3 → quadrilátero simples.
-    expect((document.entities[3] as any).points).toEqual([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: -2 }, { x: 0, y: -2 }]);
+    expect((document.entities[1] as any).points).toEqual([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: -2 }, { x: 0, y: -2 }]);
   });
 });
 

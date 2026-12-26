@@ -95,7 +95,8 @@ describe("hachura no kernel", () => {
 });
 
 import { createEmptyDocument } from "./index";
-import { hatchArea } from "./hatchEntity";
+import { pointInHatch } from "@cad-web/cad-geometry";
+import { hatchArea, hatchSeedPoint } from "./hatchEntity";
 import { detectHatchBoundary, selectedHatchBoundary } from "./hatchBoundary";
 
 describe("contorno da hachura a partir do desenho", () => {
@@ -143,5 +144,18 @@ describe("área da hachura", () => {
     expect(hatchArea(base)).toBeCloseTo(10000 - 400, 6);
     expect(hatchArea({ ...base, islands: "outer" })).toBeCloseTo(10000 - 400, 6);
     expect(hatchArea({ ...base, islands: "ignore" })).toBeCloseTo(10000, 6);
+  });
+});
+
+describe("ponto interno da hachura", () => {
+  it("cai dentro da região, fora das ilhas", () => {
+    const outer = { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }] };
+    // A ilha cobre o centro: o ponto precisa vir de outro trecho.
+    const hole = { points: [{ x: 10, y: 10 }, { x: 90, y: 10 }, { x: 90, y: 90 }, { x: 10, y: 90 }] };
+    const hatch = { id: "h", layerId: "layer_0", type: "hatch" as const, loops: [outer, hole], fill: "solid" as const };
+    const seed = hatchSeedPoint(hatch)!;
+
+    expect(seed).not.toBeNull();
+    expect(pointInHatch(seed, hatch.loops, "normal")).toBe(true);
   });
 });

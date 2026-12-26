@@ -3,6 +3,7 @@ import {
   attributeInDrawing,
   dimensionPrimitives,
   findBlockDefinition,
+  hatchPatternFill,
   isAttributeDefinition,
   resolveDimensionStyle,
   type AlignedDimensionDef,
@@ -30,6 +31,7 @@ import {
   clipSegmentOutsideBox,
   convertUnit,
   estimateTextLineWidth,
+  flattenHatchLoop,
   textLayout,
   type Point2D
 } from "@cad-web/cad-geometry";
@@ -359,6 +361,20 @@ function writeEntity(writer: DxfWriter, entity: CadEntity, context: ExportContex
         writeEntity(writer, part, context);
       }
       break;
+    case "hatch": {
+      // O R12 não tem HATCH: o contorno vai como polylines e o padrão como as linhas que a tela desenha.
+      for (const loop of entity.loops) {
+        writePolyline(writer, entity, layerNameById, flattenHatchLoop(loop), true);
+      }
+
+      if (entity.fill === "pattern") {
+        for (const segment of hatchPatternFill(entity).segments) {
+          writeEntity(writer, { id: entity.id, layerId: entity.layerId, type: "line", start: segment.start, end: segment.end, ...(entity.color !== undefined ? { color: entity.color } : {}) }, context);
+        }
+      }
+
+      break;
+    }
     default:
       break;
   }

@@ -18,7 +18,8 @@ import {
   type CadLayer,
   type TextEntity
 } from "@cad-web/cad-core";
-import { fitPointsToBezierChain, textLayout, visualDegreesToWorldRadians, type Point2D } from "@cad-web/cad-geometry";
+import { fitPointsToBezierChain, flattenHatchLoop, hatchLoopsFromPaths, textLayout, visualDegreesToWorldRadians, type HatchBoundaryPath, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
+import { importHatchPattern, parseDxfHatch, type DxfHatchLoop } from "./dxfHatch";
 import { aciToHex, trueColorToHex } from "./dxfColors";
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
 import { decodeDxfName, decodeDxfText, stripMtextFormatting, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } from "./dxfText";
@@ -33,7 +34,7 @@ import { validateCadDocument } from "./json";
  * - Todas as coordenadas e comprimentos vão para mm pelo $INSUNITS (sem unidade definida = mm).
  * - Camadas (nome, cor ACI/true color, congelada/desligada, bloqueada, tipo de linha), blocos (BLOCK/INSERT com
  *   escala, rotação, matriz de linhas × colunas e extrusão (0,0,−1)) e as entidades LINE, LWPOLYLINE, POLYLINE
- *   (2D, com bulge → arcos), CIRCLE, ARC, ELLIPSE, SPLINE, TEXT, MTEXT, SOLID/TRACE, LEADER, HATCH (contornos) e
+ *   (2D, com bulge → arcos), CIRCLE, ARC, ELLIPSE, SPLINE, TEXT, MTEXT, SOLID/TRACE, LEADER, HATCH (laços, sólido e padrões, com ilhas) e
  *   DIMENSION (a geometria do bloco anônimo) são importados; o restante é contado no relatório.
  * - Atributos: ATTDEF vira definição de atributo, os ATTRIB viram os valores (e ajustes) de cada inserção e
  *   $ATTMODE vira a exibição dos atributos.
@@ -924,112 +925,89 @@ class DxfConverter {
   }
 
   /**
-   * HATCH: importa os contornos (caminhos de polyline e arestas de linha, arco e arco de elipse); o padrão de
-   * preenchimento não é desenhado. Arestas de spline são ignoradas.
+   * HATCH: vira uma hachura do documento com os laços (arcos como bulge exato), o preenchimento sólido ou padrão
+   * (da biblioteca, com escala e ângulo reais, ou as linhas próprias do arquivo) e o estilo das ilhas. Arestas de
+   * elipse e spline entram amostradas. Se o padrão não puder ser reconstruído, só os contornos são importados.
    */
   private hatch(record: DxfRecord): CadEntity[] {
-    const entities: CadEntity[] = [];
-    const codes = record.codes;
-    const values = record.values;
-    let cursor = codes.indexOf(91);
+    const data = parseDxfHatch(record.codes, record.values);
 
-    if (cursor === -1) {
+    if (data === null || data.loops.length === 0) {
       this.skip("HATCH (without boundary)");
       return [];
     }
 
-    const pathCount = Math.round(Number(values[cursor]!));
-    cursor += 1;
-    let converted = false;
-
-    const read = (code: number): number => {
-      while (cursor < codes.length && codes[cursor] !== code) {
-        cursor += 1;
-      }
-
-      const value = cursor < codes.length ? Number(values[cursor]!.trim()) : Number.NaN;
-      cursor += 1;
-      return value;
-    };
-
-    for (let path = 0; path < pathCount && cursor < codes.length; path += 1) {
-      const flag = read(92);
-
-      if (!Number.isFinite(flag)) {
-        break;
-      }
-
-      if ((flag & 2) !== 0) {
-        const hasBulge = read(72) !== 0;
-        const closed = read(73) !== 0;
-        const count = Math.round(read(93));
-        const vertices: DxfVertex[] = [];
-
-        for (let index = 0; index < count; index += 1) {
-          const x = read(10);
-          const y = read(20);
-          // O bulge vem logo após o vértice quando o caminho o declara.
-          const bulge = hasBulge && codes[cursor] === 42 ? read(42) : 0;
-          vertices.push({ x, y, bulge });
-        }
-
-        entities.push(...this.polylineEntities(record, vertices, closed, false));
-        converted = true;
-      } else {
-        const edgeCount = Math.round(read(93));
-
-        for (let edge = 0; edge < edgeCount; edge += 1) {
-          const type = read(72);
-
-          if (type === 1) {
-            const [x1, y1, x2, y2] = [read(10), read(20), read(11), read(21)];
-            entities.push({ ...this.base(record, "hatch"), type: "line", start: this.point(x1, y1), end: this.point(x2, y2) });
-          } else if (type === 2) {
-            const [cx, cy, radius, start, end] = [read(10), read(20), read(40), read(50), read(51)];
-            const counterClockwise = read(73) !== 0;
-            const from = ((counterClockwise ? start : end) * Math.PI) / 180;
-            const to = ((counterClockwise ? end : start) * Math.PI) / 180;
-            const arc = this.arc(record, { x: cx, y: cy }, radius, from, to <= from ? to + TWO_PI : to, false);
-
-            if (arc !== null) {
-              entities.push(arc);
-            }
-          } else if (type === 3) {
-            const [cx, cy, mx, my, ratio, start, end] = [read(10), read(20), read(11), read(21), read(40), read(50), read(51)];
-            const counterClockwise = read(73) !== 0;
-            const from = ((counterClockwise ? start : end) * Math.PI) / 180;
-            const to = ((counterClockwise ? end : start) * Math.PI) / 180;
-            const radiusX = Math.hypot(mx, my);
-
-            if (radiusX > EPSILON && ratio > EPSILON && ratio <= 1 + 1e-9) {
-              entities.push({
-                ...this.base(record, "hatch"),
-                type: "ellipse",
-                center: this.point(cx, cy),
-                radiusX: this.length(radiusX),
-                radiusY: this.length(radiusX * Math.min(1, ratio)),
-                rotation: Math.atan2(-my, mx),
-                startAngle: -(to <= from ? to + TWO_PI : to),
-                endAngle: -from
-              });
-            }
-          } else {
-            this.skip("HATCH (spline edge)");
-            return entities;
-          }
-        }
-
-        converted = true;
-      }
+    if (data.unsupported > 0) {
+      this.skip("HATCH (unreadable boundary edge)");
     }
 
-    if (!converted) {
+    const loops = data.loops.flatMap((loop) => this.hatchLoops(loop));
+
+    if (loops.length === 0) {
       this.skip("HATCH (without boundary)");
-    } else {
-      this.warn("HATCH imported as outline only (fill pattern is not drawn).");
+      return [];
     }
 
-    return entities;
+    const base = this.base(record, "hatch");
+    const islands = data.style === 1 ? "outer" : data.style === 2 ? "ignore" : undefined;
+    const pattern = data.solid ? null : importHatchPattern(data, this.scale);
+
+    if (!data.solid && pattern === null) {
+      this.warn("HATCH pattern is not available; only its outline was imported.");
+      return loops.map((loop, index) => ({
+        ...base,
+        id: `${base.id}_${index}`,
+        type: "polyline" as const,
+        points: flattenHatchLoop(loop),
+        closed: true
+      }));
+    }
+
+    return [{
+      ...base,
+      type: "hatch",
+      loops,
+      fill: data.solid ? "solid" : "pattern",
+      ...(pattern !== null ? { pattern } : {}),
+      ...(islands !== undefined ? { islands } : {})
+    }];
+  }
+
+  private hatchLoops(loop: DxfHatchLoop): HatchLoop[] {
+    if (loop.kind === "polyline") {
+      const points = loop.vertices.map((vertex) => this.point(vertex.x, vertex.y));
+      // O Y invertido espelha o sentido do arco: o bulge troca de sinal.
+      const bulges = loop.vertices.map((vertex) => (vertex.bulge === 0 ? 0 : -vertex.bulge));
+      const hasArc = bulges.some((bulge) => bulge !== 0);
+
+      if (points.length < 3 && !(points.length === 2 && hasArc)) {
+        return [];
+      }
+
+      return [{ points, ...(hasArc ? { bulges } : {}) }];
+    }
+
+    const paths: HatchBoundaryPath[] = loop.edges.map((edge) => {
+      if (edge.kind === "line") {
+        return { points: [this.point(edge.from.x, edge.from.y), this.point(edge.to.x, edge.to.y)], closed: false, line: true };
+      }
+
+      const points = edge.points.map((point) => this.point(point.x, point.y));
+
+      if (edge.kind === "arc") {
+        const closed = points.length > 2 && distance(points[0]!, points[points.length - 1]!) < 1e-9 * Math.max(1, this.scale);
+        return {
+          points: closed ? points.slice(0, -1) : points,
+          closed,
+          arc: { center: this.point(edge.center.x, edge.center.y), radius: this.length(edge.radius) }
+        };
+      }
+
+      const closed = points.length > 3 && distance(points[0]!, points[points.length - 1]!) < 1e-9 * Math.max(1, this.scale);
+      return { points: closed ? points.slice(0, -1) : points, closed };
+    });
+
+    return [...hatchLoopsFromPaths(paths).loops];
   }
 }
 

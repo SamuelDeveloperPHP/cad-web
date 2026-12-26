@@ -1,4 +1,4 @@
-import { expandBlockReference, type ArcEntity, type CadDocument, type CadEntity, type DimensionEntity, type Point2D } from "@cad-web/cad-core";
+import { createEmptyDocument, expandBlockReference, type ArcEntity, type CadDocument, type CadEntity, type DimensionEntity, type Point2D } from "@cad-web/cad-core";
 import { describe, expect, it } from "vitest";
 import { decodeDxfBytes, encodeDxfBytes, parseDxfDocument, serializeCadDocumentToDxf, serializeCadDocumentToSvg } from "./index";
 
@@ -300,5 +300,21 @@ describe("serializeCadDocumentToDxf (cotas dentro de blocos)", () => {
     const drawing = doc();
     const svg = serializeCadDocumentToSvg({ ...drawing, entities: drawing.entities.map((entity) => ({ ...entity, layerId: drawing.layers[0]!.id })) });
     expect(svg.match(/<polygon [^>]*fill="currentColor"/g)).toHaveLength(2);
+  });
+});
+
+describe("hachura no DXF R12", () => {
+  it("sai como contornos fechados e linhas do padrão (o R12 não tem HATCH)", () => {
+    const hatch = {
+      id: "h", layerId: "layer_0", type: "hatch", fill: "pattern",
+      loops: [{ points: [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 30 }, { x: 0, y: 30 }] }],
+      pattern: { name: "ANSI31", scale: 1, angle: 0 }
+    } as CadEntity;
+    const text = serializeCadDocumentToDxf({ ...createEmptyDocument("r12h"), entities: [hatch] });
+    const back = parseDxfDocument(text);
+
+    expect(text).not.toContain("HATCH");
+    expect(back.entities.filter((entity) => entity.type === "polyline")).toHaveLength(1);
+    expect(back.entities.filter((entity) => entity.type === "line").length).toBeGreaterThan(5);
   });
 });

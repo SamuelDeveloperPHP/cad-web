@@ -5,6 +5,7 @@ import {
   hatchLoopDepths,
   hatchParticipatingLoops,
   hatchPatternSegments,
+  pointInHatch,
   polygonSignedArea,
   type BoundingBox,
   type HatchFamily,
@@ -165,6 +166,48 @@ export function hatchArea(entity: HatchEntity): number {
   }
 
   return area;
+}
+
+/**
+ * Um ponto dentro da região preenchida (o "ponto interno" que o DXF guarda como semente). Varre linhas horizontais
+ * pela caixa da hachura e devolve o meio do primeiro trecho que está de fato dentro; null se a região for vazia.
+ */
+export function hatchSeedPoint(entity: HatchEntity): Point2D | null {
+  const polygons = entity.loops.map((loop) => flattenHatchLoop(loop));
+  const style = entity.islands ?? "normal";
+  const bounds = hatchBoundingBox(entity);
+
+  if (bounds === null) {
+    return null;
+  }
+
+  for (const fraction of [0.5, 0.37, 0.63, 0.25, 0.75, 0.13, 0.87, 0.07, 0.93]) {
+    const y = bounds.minY + (bounds.maxY - bounds.minY) * fraction;
+    const xs: number[] = [];
+
+    for (const polygon of polygons) {
+      for (let index = 0; index < polygon.length; index += 1) {
+        const a = polygon[index]!;
+        const b = polygon[(index + 1) % polygon.length]!;
+
+        if (a.y > y !== b.y > y) {
+          xs.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
+        }
+      }
+    }
+
+    xs.sort((left, right) => left - right);
+
+    for (let index = 0; index + 1 < xs.length; index += 1) {
+      const point = { x: (xs[index]! + xs[index + 1]!) / 2, y };
+
+      if (xs[index + 1]! - xs[index]! > 1e-9 && pointInHatch(point, entity.loops, style)) {
+        return point;
+      }
+    }
+  }
+
+  return null;
 }
 
 const fillCache = new WeakMap<HatchEntity, HatchPatternFill>();
