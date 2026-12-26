@@ -150,6 +150,27 @@ describe("InsertTool", () => {
     tool.activate(context);
     expect(context.messages.at(-1)).toContain("Enter the block name");
   });
+
+  it("reports how many blocks were inserted when the tool is left (once), for the library to clean up", () => {
+    const document = documentWith([], BLOCKS);
+    const context = createMockToolContext({ document });
+    const reports: number[] = [];
+    const tool = new InsertTool();
+
+    tool.presetBlock("Valve", (placed) => reports.push(placed));
+    tool.activate(context);
+    tool.onPointerDown(createPointerEvent({ x: 1, y: 1 }), context);
+    tool.onPointerDown(createPointerEvent({ x: 2, y: 2 }), context);
+    tool.onKeyDown(createKeyboardEvent("Escape"), context);
+    tool.deactivate(context);
+    expect(reports).toEqual([2]);
+
+    // Cancelar sem inserir nada informa zero.
+    tool.presetBlock("Valve", (placed) => reports.push(placed));
+    tool.activate(context);
+    tool.deactivate(context);
+    expect(reports).toEqual([2, 0]);
+  });
 });
 
 describe("ExplodeTool with blocks", () => {

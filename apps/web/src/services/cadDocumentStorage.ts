@@ -361,3 +361,30 @@ export function clearBlockEditDraft(): Promise<void> {
     }
   });
 }
+
+// Texto avulso no mesmo IndexedDB do desenho (bibliotecas do usuário etc.); null quando não existe ou não há IndexedDB.
+export async function readStoredText(key: string): Promise<string | null> {
+  if (!isIndexedDbAvailable()) {
+    return null;
+  }
+
+  try {
+    return await idbGet(key);
+  } catch {
+    return null;
+  }
+}
+
+// Grava texto avulso; devolve false quando o navegador não oferece IndexedDB ou a gravação falha.
+export async function writeStoredText(key: string, value: string): Promise<boolean> {
+  if (!isIndexedDbAvailable()) {
+    return false;
+  }
+
+  try {
+    await idbPut(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}

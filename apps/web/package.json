@@ -12,6 +12,7 @@
     "@cad-web/cad-core": "file:../../packages/cad-core",
     "@cad-web/cad-geometry": "file:../../packages/cad-geometry",
     "@cad-web/cad-io": "file:../../packages/cad-io",
+    "@cad-web/cad-library": "file:../../packages/cad-library",
     "@cad-web/cad-renderer": "file:../../packages/cad-renderer",
     "@cad-web/cad-tools": "file:../../packages/cad-tools",
     "lucide-react": "^1.14.0",

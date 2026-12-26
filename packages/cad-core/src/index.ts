@@ -338,6 +338,11 @@ export class CommandHistory {
     return this.redoStack.length > 0;
   }
 
+  // Último comando que o undo desfaria (ou undefined), para quem precisa saber se uma operação ainda é a mais recente.
+  get lastCommand(): CadCommand | undefined {
+    return this.undoStack[this.undoStack.length - 1];
+  }
+
   execute(command: CadCommand): CadDocument {
     this.document = command.execute(this.document);
     this.undoStack.push(command);

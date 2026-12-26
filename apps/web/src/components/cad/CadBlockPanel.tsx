@@ -23,9 +23,10 @@ import {
 } from "@cad-web/cad-core";
 import { visualDegreesToWorldRadians, worldRadiansToVisualDegrees } from "@cad-web/cad-geometry";
 import type { AttributeDefinitionSettings, AttributeValuesRequest } from "@cad-web/cad-tools";
-import { ArrowDown, ArrowUp, Component, SlidersHorizontal, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Component, Library, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { HatchSettingsDialog } from "./CadHatchDialog";
+import { SaveBlockToLibraryDialog } from "./CadLibraryPanel";
 import { downloadAttributesCsv } from "../../services/cadJsonExport";
 import { workingLengthFormat } from "../../services/workingUnits";
 import type { CadStore } from "../../state/useCadStore";
@@ -45,6 +46,8 @@ function countReferences(document: CadDocument, name: string): number {
  */
 export function CadBlockPanel({ cad }: { cad: CadStore }) {
   const blocks = cad.document.blocks ?? [];
+  const [savingToLibrary, setSavingToLibrary] = useState<string | null>(null);
+  const [libraryMessage, setLibraryMessage] = useState("");
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 8, overflowY: "auto" }}>
@@ -84,7 +87,8 @@ export function CadBlockPanel({ cad }: { cad: CadStore }) {
           </button>
         </div>
       )}
-      {blocks.length === 0 && <div style={{ padding: "12px 0", opacity: 0.6, fontSize: 12 }}>No blocks in this drawing.</div>}
+      {libraryMessage !== "" && <div role="status" style={{ fontSize: 12, color: "#86efac" }}>{libraryMessage}</div>}
+      {blocks.length === 0 && <div style={{ padding: "12px 0", opacity: 0.6, fontSize: 12 }}>No blocks in this drawing. A aba <b>Library</b> tem blocos prontos por disciplina.</div>}
       {blocks.map((block) => {
         // No editor de blocos, o desenho principal fica nos níveis de baixo e também conta.
         const outerUses = cad.blockEdit?.outerEntities.filter((entity) => entity.type === "block" && entity.blockName === block.name).length ?? 0;
@@ -127,6 +131,15 @@ export function CadBlockPanel({ cad }: { cad: CadStore }) {
             <button
               type="button"
               className="cad-ribbon-btn cad-ribbon-btn-secondary"
+              onClick={() => setSavingToLibrary(block.name)}
+              title={`Guardar ${block.name} na biblioteca`}
+              aria-label={`Guardar ${block.name} na biblioteca`}
+            >
+              <Library size={14} />
+            </button>
+            <button
+              type="button"
+              className="cad-ribbon-btn cad-ribbon-btn-secondary"
               disabled={used}
               onClick={() => cad.executeCommand(new DeleteBlockDefinitionCommand(block))}
               title={used ? "In use: erase or explode its references first" : `Delete ${block.name}`}
@@ -136,6 +149,16 @@ export function CadBlockPanel({ cad }: { cad: CadStore }) {
           </div>
         );
       })}
+      {savingToLibrary !== null && (
+        <SaveBlockToLibraryDialog
+          document={cad.document}
+          blockName={savingToLibrary}
+          onClose={(message) => {
+            setSavingToLibrary(null);
+            setLibraryMessage(message ?? "");
+          }}
+        />
+      )}
     </div>
   );
 }

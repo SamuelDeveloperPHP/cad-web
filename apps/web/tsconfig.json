@@ -25,6 +25,9 @@
       "path": "../../packages/cad-io"
     },
     {
+      "path": "../../packages/cad-library"
+    },
+    {
       "path": "../../packages/cad-renderer"
     },
     {

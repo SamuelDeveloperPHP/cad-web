@@ -64,6 +64,19 @@ describe("cad-core", () => {
     expect(history.redo().entities).toEqual([line]);
   });
 
+  it("exposes the command that undo would revert", () => {
+    const history = new CommandHistory(createEmptyDocument("doc_last"));
+    const first = new CreateEntityCommand(createLine("line_a"));
+    const second = new CreateEntityCommand(createLine("line_b"));
+
+    expect(history.lastCommand).toBeUndefined();
+    history.execute(first);
+    history.execute(second);
+    expect(history.lastCommand).toBe(second);
+    history.undo();
+    expect(history.lastCommand).toBe(first);
+  });
+
   it("executes undo and redo for DeleteEntitiesCommand", () => {
     const line = createLine("line_001");
     const history = new CommandHistory({

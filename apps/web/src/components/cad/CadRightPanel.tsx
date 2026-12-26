@@ -1,17 +1,19 @@
-import { Box, ChevronLeft, ChevronRight, Layers, Settings2, SlidersHorizontal } from "lucide-react";
+import { Box, ChevronLeft, ChevronRight, Layers, Library, Settings2, SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 import type { CadStore } from "../../state/useCadStore";
 import { CadBlockPanel } from "./CadBlockPanel";
 import { CadDimensionStylesPanel } from "./CadDimensionStylesPanel";
 import { CadLayerPanel } from "./CadLayerPanel";
+import { CadLibraryPanel } from "./CadLibraryPanel";
 import { CadPropertiesPanel } from "./CadPropertiesPanel";
 
-type Tab = "properties" | "layers" | "blocks" | "dimstyles";
+type Tab = "properties" | "layers" | "blocks" | "library" | "dimstyles";
 
 const tabs = [
   { id: "properties", label: "Props", title: "Propriedades", icon: SlidersHorizontal },
   { id: "layers", label: "Layers", title: "Camadas", icon: Layers },
   { id: "blocks", label: "Blocks", title: "Blocos", icon: Box },
+  { id: "library", label: "Library", title: "Biblioteca de blocos", icon: Library },
   { id: "dimstyles", label: "Dims", title: "Estilos de cota", icon: Settings2 }
 ] as const;
 
@@ -72,6 +74,7 @@ export function CadRightPanel({ cad }: { cad: CadStore }) {
         {activeTab === "properties" && <CadPropertiesPanel cad={cad} />}
         {activeTab === "layers" && <CadLayerPanel cad={cad} />}
         {activeTab === "blocks" && <CadBlockPanel cad={cad} />}
+        {activeTab === "library" && <CadLibraryPanel cad={cad} />}
         {activeTab === "dimstyles" && <CadDimensionStylesPanel cad={cad} />}
       </div>
     </aside>

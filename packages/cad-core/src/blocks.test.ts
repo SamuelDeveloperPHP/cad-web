@@ -1,6 +1,7 @@
 import { rotationMatrix, scaleMatrix, reflectionMatrix, transformPoint, type Point2D } from "@cad-web/cad-geometry";
 import { describe, expect, it } from "vitest";
 import {
+  AddBlockDefinitionsCommand,
   CommandHistory,
   CreateBlockCommand,
   DeleteBlockDefinitionCommand,
@@ -249,6 +250,23 @@ describe("block commands", () => {
     expect(undone.blocks).toEqual([]);
     // Redo: a mesma instância refaz o resultado.
     expect(command.execute(undone).entities.map((entity) => entity.id)).toEqual(["ref_pair", "b"]);
+  });
+
+  it("adds definitions in one step, keeps the ones that already exist and undoes only what it added", () => {
+    const existing: BlockDefinition = { name: "existing", basePoint: { x: 0, y: 0 }, entities: [a] };
+    const fresh: BlockDefinition = { name: "fresh", basePoint: { x: 1, y: 1 }, entities: [b] };
+    const changed: BlockDefinition = { ...existing, entities: [c] };
+    const base: CadDocument = { ...document, blocks: [existing] };
+    const command = new AddBlockDefinitionsCommand([changed, fresh, fresh]);
+    const next = command.execute(base);
+
+    // O nome repetido (na lista ou no desenho) não é sobrescrito nem duplicado.
+    expect(next.blocks).toEqual([existing, fresh]);
+    expect(command.undo(next).blocks).toEqual([existing]);
+    expect(new AddBlockDefinitionsCommand([existing]).execute(base)).toBe(base);
+    // Sem definições novas, o undo não mexe no desenho.
+    const noop = new AddBlockDefinitionsCommand([existing]);
+    expect(noop.undo(noop.execute(base))).toBe(base);
   });
 
   it("deletes a definition and restores it at the same position", () => {

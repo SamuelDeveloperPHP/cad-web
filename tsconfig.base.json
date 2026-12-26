@@ -19,6 +19,9 @@
       ],
       "@cad-web/cad-io": [
         "packages/cad-io/src/index.ts"
+      ],
+      "@cad-web/cad-library": [
+        "packages/cad-library/src/index.ts"
       ]
     },
     "strict": true,

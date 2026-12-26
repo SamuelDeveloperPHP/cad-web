@@ -39,10 +39,16 @@ export class InsertTool implements CadTool {
   private scaleY = 1;
   private rotationDegrees = 0;
   private cursorPoint: Point2D | null = null;
+  private onFinish: ((placed: number) => void) | null = null;
+  private placedCount = 0;
 
   // O painel de blocos escolhe o bloco antes de ativar a ferramenta (a escolha vale para a próxima ativação).
-  presetBlock(name: string | null): void {
+  // `onFinish` é chamado uma vez, ao sair da ferramenta, com quantas inserções foram feitas (a biblioteca usa para
+  // desfazer a importação da definição quando nada foi inserido).
+  presetBlock(name: string | null, onFinish?: (placed: number) => void): void {
     this.presetName = name;
+    this.onFinish = onFinish ?? null;
+    this.placedCount = 0;
   }
 
   // Estágio do nome: a entrada crua é o nome do bloco; no posicionamento, só as opções s/sx/sy/r.
@@ -77,6 +83,10 @@ export class InsertTool implements CadTool {
     this.blockName = null;
     this.stage = "choose_block";
     context.clearPreview();
+
+    const finish = this.onFinish;
+    this.onFinish = null;
+    finish?.(this.placedCount);
   }
 
   onPointerDown(event: ToolPointerEvent, context: ToolContext): ToolResult {
@@ -239,6 +249,7 @@ export class InsertTool implements CadTool {
     const command = new CreateEntityCommand(reference);
 
     context.executeCommand(command);
+    this.placedCount += 1;
     context.selectEntities([reference.id]);
     context.showMessage(`[Insert] "${reference.blockName}" inserted. Click for another, or press Esc to finish.`);
     return { type: "command", command };

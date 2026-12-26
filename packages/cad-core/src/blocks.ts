@@ -1279,6 +1279,51 @@ export class CreateBlockCommand implements CadCommand {
   }
 }
 
+/**
+ * Acrescenta definições de bloco ao desenho (importação de biblioteca, DXF de outro desenho) em uma única operação
+ * de histórico. Nomes que já existem ficam como estão; o undo remove só o que este comando acrescentou.
+ */
+export class AddBlockDefinitionsCommand implements CadCommand {
+  readonly type = "AddBlockDefinitionsCommand";
+  readonly description: string;
+  // Nomes realmente acrescentados no execute (o undo remove só esses).
+  private added: ReadonlyArray<string> = [];
+
+  constructor(readonly definitions: ReadonlyArray<BlockDefinition>) {
+    this.description = `Adds block definitions: ${definitions.map((definition) => definition.name).join(", ")}.`;
+  }
+
+  get id(): string {
+    return `cmd_add_blocks_${this.definitions.map((definition) => definition.name).join("_")}`;
+  }
+
+  execute(document: CadDocument): CadDocument {
+    const blocks = document.blocks ?? [];
+    const known = new Set(blocks.map((block) => block.name));
+    const fresh = this.definitions.filter((definition) => {
+      if (known.has(definition.name)) {
+        return false;
+      }
+
+      known.add(definition.name);
+      return true;
+    });
+
+    this.added = fresh.map((definition) => definition.name);
+    return fresh.length === 0 ? document : { ...document, blocks: [...blocks, ...fresh] };
+  }
+
+  undo(document: CadDocument): CadDocument {
+    if (this.added.length === 0) {
+      return document;
+    }
+
+    const added = new Set(this.added);
+    const blocks = (document.blocks ?? []).filter((block) => !added.has(block.name));
+    return { ...document, blocks };
+  }
+}
+
 // Remove uma definição sem referências (o chamador valida o uso); o undo a restaura na mesma posição.
 export class DeleteBlockDefinitionCommand implements CadCommand {
   readonly type = "DeleteBlockDefinitionCommand";

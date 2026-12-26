@@ -1,4 +1,5 @@
 import {
+  AddBlockDefinitionsCommand,
   ClearDocumentCommand,
   CommandHistory,
   RedefineBlockCommand,
@@ -15,6 +16,7 @@ import {
   type CadEntity
 } from "@cad-web/cad-core";
 import { clamp, convertUnit, type Point2D, type SnapResult, type SnapSettings } from "@cad-web/cad-geometry";
+import { planLibraryImport, type ImportConflictStrategy, type LibraryBlock, type LibraryImportPlan } from "@cad-web/cad-library";
 import {
   MAX_VIEWPORT_SCALE,
   MIN_VIEWPORT_SCALE,
@@ -158,6 +160,10 @@ export type CadStore = Readonly<{
   setActiveTool(tool: ActiveCadTool): void;
   // Ativa a ferramenta Insert já com o bloco escolhido (painel de blocos).
   startBlockInsert(name: string): void;
+  // Biblioteca de blocos: traz a definição (e as aninhadas) ao desenho em um único desfazer e, em `insertLibraryBlock`,
+  // ativa a ferramenta Insert; se a inserção terminar sem nenhum bloco colocado, a importação é desfeita.
+  addLibraryBlock(block: LibraryBlock, strategy?: ImportConflictStrategy): LibraryImportPlan;
+  insertLibraryBlock(block: LibraryBlock, strategy?: ImportConflictStrategy): LibraryImportPlan;
   setViewport(viewport: Viewport): void;
   setScreenSize(size: ScreenSize): void;
   setZoomScale(scale: number): void;
@@ -601,6 +607,61 @@ export function useCadStore(): CadStore {
     },
     [setActiveTool, toolRegistry]
   );
+
+  // O Insert só pode ser ativado depois que o desenho com as definições novas foi publicado (o contexto da ferramenta
+  // usa o documento do render); por isso o pedido espera aqui até o próximo efeito.
+  const [pendingLibraryInsert, setPendingLibraryInsert] = useState<Readonly<{ name: string; imported: CadCommand | null }> | null>(null);
+
+  const addLibraryBlock = useCallback(
+    (block: LibraryBlock, strategy: ImportConflictStrategy = "rename"): LibraryImportPlan => {
+      const plan = planLibraryImport(activeHistory().currentDocument.blocks, block, strategy);
+
+      if (plan.add.length > 0) {
+        applyCommand(new AddBlockDefinitionsCommand(plan.add));
+      }
+
+      return plan;
+    },
+    [activeHistory, applyCommand]
+  );
+
+  const insertLibraryBlock = useCallback(
+    (block: LibraryBlock, strategy: ImportConflictStrategy = "rename"): LibraryImportPlan => {
+      const plan = planLibraryImport(activeHistory().currentDocument.blocks, block, strategy);
+      let imported: CadCommand | null = null;
+
+      if (plan.add.length > 0) {
+        imported = new AddBlockDefinitionsCommand(plan.add);
+        applyCommand(imported);
+      }
+
+      setPendingLibraryInsert({ name: plan.blockName, imported });
+      return plan;
+    },
+    [activeHistory, applyCommand]
+  );
+
+  useEffect(() => {
+    if (pendingLibraryInsert === null) {
+      return;
+    }
+
+    const { name, imported } = pendingLibraryInsert;
+    const insertTool = toolRegistry.resolve("insert");
+
+    setPendingLibraryInsert(null);
+
+    if (insertTool !== null && "presetBlock" in insertTool) {
+      (insertTool as InsertTool).presetBlock(name, (placed) => {
+        // Nada foi inserido: a definição trazida só para essa inserção sai do desenho (se ainda for a última operação).
+        if (placed === 0 && imported !== null && activeHistory().lastCommand === imported) {
+          publishDocument(activeHistory().undo());
+        }
+      });
+    }
+
+    setActiveTool("insert");
+  }, [pendingLibraryInsert, toolRegistry, setActiveTool, activeHistory, publishDocument]);
 
   const dispatchToActiveTool = useCallback(
     (dispatch: (toolId: ActiveCadTool, context: ToolContext) => ToolResult) => {
@@ -1246,6 +1307,8 @@ export function useCadStore(): CadStore {
       message,
       setActiveTool,
       startBlockInsert,
+      addLibraryBlock,
+      insertLibraryBlock,
       setViewport,
       setScreenSize,
       setZoomScale,
@@ -1315,6 +1378,8 @@ export function useCadStore(): CadStore {
       selectedEntityIds,
       setActiveTool,
       startBlockInsert,
+      addLibraryBlock,
+      insertLibraryBlock,
       snapSettings,
       snapResult,
       guideSettings,
