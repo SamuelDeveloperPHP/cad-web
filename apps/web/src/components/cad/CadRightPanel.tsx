@@ -1,23 +1,26 @@
-import { Box, ChevronLeft, ChevronRight, Layers, Library, Settings2, SlidersHorizontal } from "lucide-react";
+import { Box, ChevronLeft, ChevronRight, Layers, Library, Settings2, SlidersHorizontal, Users } from "lucide-react";
 import { useState } from "react";
+import type { CollaborationSession } from "../../services/collaboration";
 import type { CadStore } from "../../state/useCadStore";
+import { CadCollabPanel } from "./CadCollabPanel";
 import { CadBlockPanel } from "./CadBlockPanel";
 import { CadDimensionStylesPanel } from "./CadDimensionStylesPanel";
 import { CadLayerPanel } from "./CadLayerPanel";
 import { CadLibraryPanel } from "./CadLibraryPanel";
 import { CadPropertiesPanel } from "./CadPropertiesPanel";
 
-type Tab = "properties" | "layers" | "blocks" | "library" | "dimstyles";
+type Tab = "properties" | "layers" | "blocks" | "library" | "dimstyles" | "team";
 
 const tabs = [
   { id: "properties", label: "Props", title: "Propriedades", icon: SlidersHorizontal },
   { id: "layers", label: "Layers", title: "Camadas", icon: Layers },
   { id: "blocks", label: "Blocks", title: "Blocos", icon: Box },
   { id: "library", label: "Library", title: "Biblioteca de blocos", icon: Library },
-  { id: "dimstyles", label: "Dims", title: "Estilos de cota", icon: Settings2 }
+  { id: "dimstyles", label: "Dims", title: "Estilos de cota", icon: Settings2 },
+  { id: "team", label: "Team", title: "Equipe e bloqueios (tempo real)", icon: Users }
 ] as const;
 
-export function CadRightPanel({ cad }: { cad: CadStore }) {
+export function CadRightPanel({ cad, session = null }: { cad: CadStore; session?: CollaborationSession | null }) {
   const [activeTab, setActiveTab] = useState<Tab>("properties");
   const [collapsed, setCollapsed] = useState(false);
 
@@ -63,9 +66,10 @@ export function CadRightPanel({ cad }: { cad: CadStore }) {
             role="tab"
             aria-selected={activeTab === tab.id}
             onClick={() => setActiveTab(tab.id)}
+            title={tab.title}
           >
             <tab.icon size={14} />
-            {tab.label}
+            <span className="cad-tab-label">{tab.label}</span>
           </button>
         ))}
       </div>
@@ -76,6 +80,7 @@ export function CadRightPanel({ cad }: { cad: CadStore }) {
         {activeTab === "blocks" && <CadBlockPanel cad={cad} />}
         {activeTab === "library" && <CadLibraryPanel cad={cad} />}
         {activeTab === "dimstyles" && <CadDimensionStylesPanel cad={cad} />}
+        {activeTab === "team" && <CadCollabPanel cad={cad} session={session} />}
       </div>
     </aside>
   );

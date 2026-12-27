@@ -33,6 +33,7 @@ const PROJECT_PERMISSION_MIN_ROLE = {
   'mr:review': 'maintainer',
   'mr:merge': 'maintainer',
   'drawing:delete': 'maintainer',
+  'drawing:unlock-others': 'maintainer',
   'project:update': 'owner',
   'project:delete': 'owner',
   'member:manage': 'owner',

@@ -24,7 +24,8 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode
 } from "react";
 import type { CadStore } from "../../state/useCadStore";
 import { createToolPointerEvent } from "../../tools/toolEvents";
@@ -48,9 +49,12 @@ const EMPTY_DRAFT: DynamicInputDraft = ["", ""];
 
 type CadCanvasProps = Readonly<{
   cad: CadStore;
+  // Camada extra desenhada sobre o canvas (ex.: cursores da colaboração).
+  overlay?: ReactNode;
+  onPointerLeave?: () => void;
 }>;
 
-export function CadCanvas({ cad }: CadCanvasProps) {
+export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProps) {
   // O render é dividido em dois canvases empilhados: a base estática (grade + documento) e o overlay
   // dinâmico (seleção, grips, preview e marcador de snap). Assim, mover o mouse ou desenhar um preview
   // redesenha apenas o overlay, sem repintar todo o documento — o gargalo do zoom aberto com muitas entidades.
@@ -543,6 +547,7 @@ export function CadCanvas({ cad }: CadCanvasProps) {
         className="cad-canvas cad-canvas-overlay"
         onPointerDown={handlePointerDown}
         onDoubleClick={handleDoubleClick}
+        onPointerLeave={onPointerLeave}
         onPointerMove={handlePointerMove}
         onPointerUp={(event) => {
           const screenPoint = toScreenPoint(event);
@@ -653,6 +658,7 @@ export function CadCanvas({ cad }: CadCanvasProps) {
           onBlur={commitTextEdit}
         />
       )}
+      {overlay}
     </div>
   );
 }

@@ -79,7 +79,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 8.6 | Testes end-to-end             | Playwright cobrindo fluxos críticos: desenhar, cotar, salvar, reabrir, exportar, commit e merge      | web-ui, cad-reviewer                        |
 | 8.7 | Observabilidade e backup      | Logs estruturados, métricas, rastreamento de erros, backup automático do PostgreSQL e do storage     | api-express                                 |
 | 8.8 | Homologação                   | Ambiente de homologação em Docker/Nginx; roteiro de aceite por disciplina com desenhos reais da empresa | api-express, web-ui, mvp-planner            |
-| 9.0 | Colaboração em tempo real     | Presença, cursores e bloqueio de entidades por usuário via WebSockets                                 | api-express, web-ui                         |
+| 9.0 ✅ | Colaboração em tempo real     | Presença, cursores e bloqueio de entidades por usuário via WebSockets                                 | api-express, web-ui                         |
 
 ## Critérios de saída de cada fase
 
