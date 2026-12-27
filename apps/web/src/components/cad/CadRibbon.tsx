@@ -74,6 +74,7 @@ type CadRibbonProps = Readonly<{
   onSurvey(kind: SurveyDialogKind): void;
   onExportSurveyCsv(): void;
   georeferenced: boolean;
+  onMarkBreaklines(): void;
   attributeDisplay: "normal" | "on" | "off";
   onAttributeDisplayChange(mode: "normal" | "on" | "off"): void;
   onEditAttributes(): void;
@@ -327,6 +328,16 @@ export function CadRibbon(props: CadRibbonProps) {
               <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("surface")} title="Superfície (TIN) e curvas de nível (CURVAS)">
                 <Mountain size={20} />
                 <span>Curvas</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" onClick={props.onMarkBreaklines} title="Marcar as linhas selecionadas como linhas de quebra da superfície (QUEBRA)">
+                <Spline size={20} />
+                <span>Quebra</span>
+              </button>
+            </RibbonGroup>
+            <RibbonGroup title="Projeto">
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("alignment")} title="Alinhamento, perfil longitudinal e seções transversais (ALINHAMENTO)">
+                <Route size={20} />
+                <span>Alinhamento</span>
               </button>
             </RibbonGroup>
           </>

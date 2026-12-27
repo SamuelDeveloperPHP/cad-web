@@ -343,6 +343,8 @@ export type CadDocument = Readonly<{
   layouts?: ReadonlyArray<CadLayout>;
   // Georreferência: que coordenadas UTM o ponto (0,0) do desenho representa; ausente = desenho local.
   georeference?: GeoReference;
+  // Alinhamentos (eixos de projeto) com greide e seção-tipo; ausente em documentos sem nenhum.
+  alignments?: ReadonlyArray<import("./roadway").CadAlignment>;
 }>;
 
 // O ponto (0,0) do desenho está em (originEasting, originNorthing) do fuso `zone`, em metros, no datum indicado.
@@ -357,6 +359,8 @@ export type GeoReference = Readonly<{
 
 export * from "./lineTypes";
 export * from "./survey";
+export * from "./roadway";
+export * from "./roadwayDrawing";
 export * from "./documentTemplate";
 export * from "./templateCatalog";
 export * from "./sheet";

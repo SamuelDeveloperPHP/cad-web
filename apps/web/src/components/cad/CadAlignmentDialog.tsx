@@ -1,0 +1,560 @@
+import {
+  ALIGNMENT_DRAWING_GROUPS,
+  RemoveAlignmentCommand,
+  SaveAlignmentCommand,
+  alignmentDrawnGroups,
+  alignmentLengthMeters,
+  alignmentPathFromEntities,
+  analyzeAlignment,
+  collectTerrainSource,
+  createAlignment,
+  formatStation,
+  planAlignmentDrawing,
+  suggestGradeLine,
+  type AlignmentAnalysis,
+  type AlignmentDrawingGroup,
+  type CadAlignment
+} from "@cad-web/cad-core";
+import { convertUnit, gradeElevationAt, reverseAlignment, validateGradeLine, validateSectionTemplate, type GradePoint, type Point2D } from "@cad-web/cad-geometry";
+import { serializeProfileToCsv, serializeSectionAreasToCsv, serializeSectionPointsToCsv } from "@cad-web/cad-io";
+import { useEffect, useMemo, useState } from "react";
+import { downloadBlob } from "../../services/dxfExportService";
+import type { CadStore } from "../../state/useCadStore";
+import { Modal } from "./CadBlockPanel";
+import { ScaleSelect } from "./CadTemplateDialog";
+
+/**
+ * Janela do alinhamento: traçado, superfície, greide, seção-tipo e desenhos, com o perfil e as áreas
+ * calculados. A janela só reúne as escolhas; estacas, perfil, seções, áreas e desenhos são do kernel.
+ */
+
+type Tab = "path" | "surface" | "grade" | "template" | "drawing" | "result";
+
+const TABS: ReadonlyArray<readonly [Tab, string]> = [
+  ["path", "Traçado"],
+  ["surface", "Superfície"],
+  ["grade", "Greide"],
+  ["template", "Seção-tipo"],
+  ["drawing", "Desenho"],
+  ["result", "Resultado"]
+];
+
+const GROUP_LABELS: Readonly<Record<AlignmentDrawingGroup, string>> = {
+  plan: "Eixo estaqueado em planta",
+  profile: "Perfil longitudinal",
+  sections: "Seções transversais"
+};
+
+const toText = (value: number | undefined): string => (value === undefined ? "" : String(Number(value.toFixed(4))).replace(".", ","));
+
+const parseText = (text: string): number | null => {
+  const trimmed = text.trim().replace(",", ".");
+
+  if (trimmed === "") return null;
+
+  const value = Number(trimmed);
+
+  return Number.isFinite(value) ? value : null;
+};
+
+const meters = (value: number | null, decimals = 2): string => (value === null ? "—" : value.toFixed(decimals).replace(".", ","));
+
+/** Campo numérico que aceita vírgula e só avisa quando o texto vira um número. */
+function NumberField({ label, value, onChange, optional }: { label: string; value: number | undefined; onChange(value: number | undefined): void; optional?: boolean }) {
+  const [text, setText] = useState(() => toText(value));
+
+  // Valor mudado por fora (sugerir, trocar de alinhamento) substitui o texto digitado.
+  useEffect(() => {
+    setText((current) => (parseText(current) === (value ?? null) ? current : toText(value)));
+  }, [value]);
+
+  return (
+    <label className="cad-modal-field">
+      <span>{label}</span>
+      <input
+        className="cad-cloud-input"
+        aria-label={label}
+        inputMode="decimal"
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          const parsed = parseText(event.target.value);
+          if (parsed !== null) onChange(parsed);
+          else if (optional === true && event.target.value.trim() === "") onChange(undefined);
+        }}
+      />
+    </label>
+  );
+}
+
+function newId(): string {
+  return `al_${crypto.randomUUID().slice(0, 8)}`;
+}
+
+function nextName(alignments: ReadonlyArray<CadAlignment>): string {
+  for (let n = alignments.length + 1; ; n++) {
+    const name = `Eixo ${n}`;
+    if (!alignments.some((alignment) => alignment.name === name)) return name;
+  }
+}
+
+/** Alinhamento novo a partir do que está selecionado; null quando a seleção não forma um eixo. */
+function alignmentFromSelection(cad: CadStore): { alignment: CadAlignment | null; error: string | null } {
+  // Ordem de seleção: a primeira entidade define o sentido.
+  const path = alignmentPathFromEntities(cad.modelDocument, cad.selectedEntityIds);
+
+  if ("error" in path) return { alignment: null, error: path.error };
+
+  return { alignment: createAlignment(newId(), nextName(cad.modelDocument.alignments ?? []), path.segments, path.sourceEntityIds), error: null };
+}
+
+/** Perfil em miniatura (só exibição). */
+function ProfilePreview({ analysis, grade }: { analysis: AlignmentAnalysis; grade: ReadonlyArray<GradePoint> }) {
+  const width = 900;
+  const height = 220;
+  const usable = validateGradeLine(grade) === null && grade.length >= 2;
+  const design: Point2D[] = usable
+    ? Array.from({ length: 241 }, (_, i) => analysis.startStation + (analysis.length * i) / 240).flatMap((station) => {
+        const z = gradeElevationAt(grade, station);
+        return z === null ? [] : [{ x: station, y: z }];
+      })
+    : [];
+  const elevations = [...analysis.profile.flatMap((run) => run.map((sample) => sample.z)), ...design.map((point) => point.y)];
+
+  if (elevations.length === 0) return null;
+
+  const min = Math.min(...elevations) - 0.5;
+  const max = Math.max(...elevations) + 0.5;
+  const x = (station: number): number => ((station - analysis.startStation) / Math.max(analysis.length, 1e-9)) * width;
+  const y = (z: number): number => height - ((z - min) / (max - min)) * height;
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="Perfil do terreno e greide" style={{ width: "100%", height: 180, background: "#0b1220", borderRadius: 4 }}>
+      {analysis.profile.map((run, index) => (
+        <polyline key={index} points={run.map((sample) => `${x(sample.distance)},${y(sample.z)}`).join(" ")} fill="none" stroke="#c08457" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+      ))}
+      {design.length > 1 && <polyline points={design.map((point) => `${x(point.x)},${y(point.y)}`).join(" ")} fill="none" stroke="#ef4444" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
+    </svg>
+  );
+}
+
+export function CadAlignmentDialog({ cad, onClose, onDrawn }: { cad: CadStore; onClose(): void; onDrawn(): void }) {
+  const document = cad.modelDocument;
+  const alignments = document.alignments ?? [];
+  const selection = useMemo(() => alignmentFromSelection(cad), [cad.selectedEntityIds, document]);
+
+  const [draft, setDraft] = useState<CadAlignment | null>(() => {
+    // Seleção que é o traçado de um alinhamento abre esse alinhamento; outra seleção válida cria um novo.
+    const owner = alignments.find((alignment) =>
+      cad.selectedEntityIds.some((id) => id.startsWith(`${alignment.id}:`) || alignment.sourceEntityIds.includes(id))
+    );
+
+    return owner ?? selection.alignment ?? alignments[0] ?? null;
+  });
+  const [tab, setTab] = useState<Tab>("path");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [outputs, setOutputs] = useState<ReadonlyArray<AlignmentDrawingGroup> | null>(null);
+  const [suggestSpacing, setSuggestSpacing] = useState<number | undefined>(100);
+  const [suggestCurve, setSuggestCurve] = useState<number | undefined>(40);
+  const [extraText, setExtraText] = useState<string | null>(null);
+
+  const saved = draft !== null && alignments.some((alignment) => alignment.id === draft.id);
+  const drawn = draft === null ? [] : alignmentDrawnGroups(document, draft.id);
+  const selectedOutputs = outputs ?? (drawn.length > 0 ? drawn : ALIGNMENT_DRAWING_GROUPS);
+  const source = useMemo(() => collectTerrainSource(document), [document]);
+  const analysis = useMemo(
+    () => (draft !== null && tab === "result" ? analyzeAlignment(document, draft) : null),
+    [document, draft, tab]
+  );
+
+  const patch = (changes: Partial<CadAlignment>): void => {
+    setError(null);
+    setDraft((current) => (current === null ? current : { ...current, ...changes }));
+  };
+  const choose = (next: CadAlignment | null): void => {
+    setDraft(next);
+    setOutputs(null);
+    setExtraText(null);
+    setError(null);
+  };
+
+  const problem = (alignment: CadAlignment): string | null => {
+    if (alignment.name.trim() === "") return "Dê um nome ao alinhamento.";
+    if (!(alignment.stationInterval > 0)) return "O intervalo entre estacas deve ser maior que zero.";
+    if (!(alignment.sections.leftSwath >= 0 && alignment.sections.rightSwath >= 0 && alignment.sections.leftSwath + alignment.sections.rightSwath > 0)) return "Informe a faixa levantada das seções.";
+    const d = alignment.drawing;
+    if (!(d.profileScale > 0 && d.sectionScale > 0 && d.verticalExaggeration > 0 && d.sectionColumns >= 1)) return "Escalas, exagero e colunas devem ser maiores que zero.";
+
+    return validateGradeLine(alignment.grade) ?? validateSectionTemplate(alignment.template);
+  };
+
+  /** Salva o alinhamento e refaz os desenhos marcados (os desmarcados são apagados); depois roda `after`. */
+  const save = (groups: ReadonlyArray<AlignmentDrawingGroup>, after: (alignment: CadAlignment) => void): void => {
+    if (draft === null) return;
+
+    const invalid = problem(draft);
+
+    if (invalid !== null) {
+      setError(invalid);
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+
+    // Cede o quadro ao navegador para mostrar "Gerando…" antes do cálculo.
+    window.setTimeout(() => {
+      try {
+        const drawing = planAlignmentDrawing(document, { ...draft, name: draft.name.trim() }, groups);
+        cad.executeCommand(new SaveAlignmentCommand(drawing.alignment, drawing, drawn.filter((group) => !groups.includes(group))));
+        after(drawing.alignment);
+      } catch (planError) {
+        setError(planError instanceof Error ? planError.message : "Não foi possível salvar o alinhamento.");
+      } finally {
+        setBusy(false);
+      }
+    }, 30);
+  };
+
+  const submit = (): void => {
+    save(selectedOutputs, () => {
+      // O enquadramento só vale quando há desenho novo.
+      if (selectedOutputs.some((group) => !drawn.includes(group))) onDrawn();
+      onClose();
+    });
+  };
+
+  const pickOnProfile = (): void => {
+    const groups = selectedOutputs.includes("profile") ? selectedOutputs : [...selectedOutputs, "profile" as const];
+
+    save(groups, (alignment) => {
+      cad.startGradeLine(alignment.id);
+      onClose();
+    });
+  };
+
+  const download = (kind: "profile" | "areas" | "points"): void => {
+    if (draft === null || analysis === null) return;
+
+    const serializers = { profile: serializeProfileToCsv, areas: serializeSectionAreasToCsv, points: serializeSectionPointsToCsv };
+    const names = { profile: "perfil", areas: "secoes-areas", points: "secoes-pontos" };
+    const safe = draft.name.replace(/[^\p{L}\p{N}_-]+/gu, "-");
+    downloadBlob(new Blob([serializers[kind](draft, analysis)], { type: "text/csv;charset=utf-8" }), `${safe}-${names[kind]}.csv`);
+  };
+
+  const boundary = useMemo(() => {
+    for (const entity of document.entities) {
+      if (cad.selectedEntityIds.includes(entity.id) && entity.type === "polyline" && entity.closed && entity.points.length >= 3) {
+        return entity.points;
+      }
+    }
+
+    return null;
+  }, [cad.selectedEntityIds, document]);
+
+  if (draft === null) {
+    return (
+      <Modal title="Alinhamento" className="cad-template-modal" onCancel={onClose} onSubmit={onClose} actions={<button type="submit" className="cad-cloud-btn primary" data-autofocus>Fechar</button>}>
+        <div className="cad-template-detail">
+          <p>Nenhum alinhamento no desenho.</p>
+          <p className="cad-template-hint">Selecione a polilinha (ou as linhas e arcos ligados) do eixo e abra esta janela de novo. A primeira entidade selecionada define o sentido.</p>
+          {cad.selectedEntityIds.length > 0 && selection.error !== null && <div className="cad-cloud-error" role="alert">{selection.error}</div>}
+        </div>
+      </Modal>
+    );
+  }
+
+  const length = alignmentLengthMeters(document, draft);
+  const end = draft.startStation + length;
+  const toDrawing = (value: number): number => convertUnit(value, "m", document.units);
+  const fromDrawing = (value: number | undefined): number | undefined => (value === undefined ? undefined : convertUnit(value, document.units, "m"));
+  const station = (value: number): string => formatStation(value, draft.stationFormat, draft.stationInterval);
+  const setGrade = (index: number, changes: Partial<GradePoint>): void => patch({ grade: draft.grade.map((point, i) => (i === index ? { ...point, ...changes } : point)) });
+  const setSurface = (changes: Partial<CadAlignment["surface"]>): void => {
+    // Campo apagado sai do objeto (o JSON não guarda indefinidos).
+    const surface = Object.fromEntries(Object.entries({ ...draft.surface, ...changes }).filter(([, value]) => value !== undefined)) as CadAlignment["surface"];
+    patch({ surface });
+  };
+  const gradeError = validateGradeLine(draft.grade);
+
+  return (
+    <Modal
+      title="Alinhamento, perfil e seções"
+      className="cad-template-modal"
+      onCancel={onClose}
+      onSubmit={submit}
+      actions={(
+        <>
+          {saved && (
+            <button
+              type="button"
+              className="cad-cloud-btn"
+              disabled={busy}
+              onClick={() => {
+                if (window.confirm(`Excluir o alinhamento "${draft.name}" e os desenhos gerados por ele?`)) {
+                  cad.executeCommand(new RemoveAlignmentCommand(draft.id));
+                  onClose();
+                }
+              }}
+            >
+              Excluir
+            </button>
+          )}
+          <button type="button" className="cad-cloud-btn" onClick={onClose} disabled={busy}>Cancelar</button>
+          <button type="submit" className="cad-cloud-btn primary" disabled={busy}>{busy ? "Gerando…" : "Salvar e desenhar"}</button>
+        </>
+      )}
+    >
+      <div className="cad-template-detail">
+        <div className="cad-template-modes">
+          <select
+            className="cad-cloud-input"
+            aria-label="Alinhamento"
+            value={draft.id}
+            onChange={(event) => choose(alignments.find((alignment) => alignment.id === event.target.value) ?? selection.alignment)}
+          >
+            {!saved && <option value={draft.id}>{draft.name} (novo)</option>}
+            {alignments.map((alignment) => <option key={alignment.id} value={alignment.id}>{alignment.name}</option>)}
+          </select>
+          {saved && selection.alignment !== null && !draft.sourceEntityIds.some((id) => cad.selectedEntityIds.includes(id)) && (
+            <button type="button" className="cad-cloud-btn" onClick={() => choose(selection.alignment)}>Novo da seleção</button>
+          )}
+        </div>
+
+        <div className="cad-template-modes" role="tablist">
+          {TABS.map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} className={`cad-cloud-btn ${tab === id ? "primary" : ""}`} onClick={() => setTab(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "path" && (
+          <div key={draft.id}>
+            <div className="cad-modal-grid">
+              <label className="cad-modal-field">
+                <span>Nome</span>
+                <input className="cad-cloud-input" aria-label="Nome do alinhamento" data-autofocus value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
+              </label>
+              <NumberField label="Estaca inicial (m)" value={draft.startStation} onChange={(value) => patch({ startStation: value! })} />
+              <NumberField label="Intervalo entre estacas (m)" value={draft.stationInterval} onChange={(value) => patch({ stationInterval: value! })} />
+              <label className="cad-modal-field">
+                <span>Formato das estacas</span>
+                <select className="cad-cloud-input" aria-label="Formato das estacas" value={draft.stationFormat} onChange={(event) => patch({ stationFormat: event.target.value as CadAlignment["stationFormat"] })}>
+                  <option value="stake">Estaca + metros (12+7,50)</option>
+                  <option value="km">Quilômetro + metros (1+247,50)</option>
+                </select>
+              </label>
+            </div>
+            <p className="cad-template-hint">
+              Comprimento {meters(length)} m, de {station(draft.startStation)} a {station(end)}; {draft.segments.filter((segment) => segment.type === "line").length} reta(s) e{" "}
+              {draft.segments.filter((segment) => segment.type === "arc").length} curva(s).
+            </p>
+            <div className="cad-template-modes">
+              <button type="button" className="cad-cloud-btn" onClick={() => patch({ segments: reverseAlignment(draft.segments) })}>Inverter sentido</button>
+              <button
+                type="button"
+                className="cad-cloud-btn"
+                disabled={draft.sourceEntityIds.length === 0}
+                onClick={() => {
+                  const path = alignmentPathFromEntities(document, draft.sourceEntityIds);
+                  if ("error" in path) setError(path.error);
+                  else patch({ segments: path.segments });
+                }}
+              >
+                Atualizar pelo desenho original
+              </button>
+            </div>
+          </div>
+        )}
+
+        {tab === "surface" && (
+          <div key={draft.id}>
+            <p className="cad-template-hint">
+              {source.vertices.length} pontos com cota e {source.breaklines?.length ?? 0} linha(s) de quebra no desenho.
+              {source.vertices.length < 3 ? " Importe pontos topográficos (aba Topografia)." : ""}
+            </p>
+            <div className="cad-modal-grid">
+              <NumberField optional label="Aresta máxima (m, vazio = sem limite)" value={fromDrawing(draft.surface.maxEdgeLength)} onChange={(value) => setSurface({ maxEdgeLength: value === undefined || value <= 0 ? undefined! : toDrawing(value) })} />
+              <NumberField optional label="Ângulo mínimo (°, vazio = sem limite)" value={draft.surface.minAngleDegrees} onChange={(value) => setSurface({ minAngleDegrees: value === undefined || value <= 0 ? undefined! : value })} />
+            </div>
+            <div className="cad-template-modes">
+              <button type="button" className="cad-cloud-btn" disabled={boundary === null} onClick={() => setSurface({ boundary: boundary! })}>Usar o contorno selecionado</button>
+              <button type="button" className="cad-cloud-btn" disabled={draft.surface.boundary === undefined} onClick={() => setSurface({ boundary: undefined! })}>Remover contorno</button>
+              <span className="cad-template-hint">{draft.surface.boundary === undefined ? "Sem contorno." : `Contorno com ${draft.surface.boundary.length} vértices.`}</span>
+            </div>
+          </div>
+        )}
+
+        {tab === "grade" && (
+          <div key={draft.id}>
+            <table className="cad-alignment-table">
+              <thead>
+                <tr><th>PIV</th><th>Estaca (m)</th><th>Cota (m)</th><th>Curva vertical L (m)</th><th /></tr>
+              </thead>
+              <tbody>
+                {draft.grade.map((point, index) => (
+                  <tr key={`${index}-${draft.grade.length}`}>
+                    <td>{index + 1}</td>
+                    <td><NumberField label={`Estaca do PIV ${index + 1}`} value={point.station} onChange={(value) => setGrade(index, { station: value! })} /></td>
+                    <td><NumberField label={`Cota do PIV ${index + 1}`} value={point.elevation} onChange={(value) => setGrade(index, { elevation: value! })} /></td>
+                    <td>
+                      {index === 0 || index === draft.grade.length - 1
+                        ? "—"
+                        : <NumberField label={`Curva do PIV ${index + 1}`} value={point.curveLength} onChange={(value) => setGrade(index, { curveLength: value! })} />}
+                    </td>
+                    <td><button type="button" className="cad-cloud-btn" aria-label={`Remover PIV ${index + 1}`} onClick={() => patch({ grade: draft.grade.filter((_, i) => i !== index) })}>×</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {draft.grade.length === 0 && <p className="cad-template-hint">Sem greide: o perfil mostra só o terreno e as seções ficam sem projeto.</p>}
+            {gradeError !== null && <div className="cad-cloud-error" role="alert">{gradeError}</div>}
+            <div className="cad-template-modes">
+              <button
+                type="button"
+                className="cad-cloud-btn"
+                onClick={() => {
+                  const last = draft.grade[draft.grade.length - 1];
+                  const nextStation = last === undefined ? draft.startStation : last.station < end ? end : last.station + draft.stationInterval;
+                  patch({ grade: [...draft.grade, { station: Number(nextStation.toFixed(2)), elevation: last?.elevation ?? 0, curveLength: 0 }] });
+                }}
+              >
+                Adicionar PIV
+              </button>
+              <button type="button" className="cad-cloud-btn" disabled={busy} onClick={pickOnProfile}>Clicar os PIVs no perfil</button>
+            </div>
+            <fieldset className="cad-template-options">
+              <legend>Sugerir pelo terreno (substitui o greide)</legend>
+              <div className="cad-modal-grid">
+                <NumberField label="Distância entre PIVs (m)" value={suggestSpacing} onChange={setSuggestSpacing} />
+                <NumberField label="Curva vertical (m)" value={suggestCurve} onChange={setSuggestCurve} />
+              </div>
+              <button
+                type="button"
+                className="cad-cloud-btn"
+                onClick={() => {
+                  const grade = suggestGradeLine(analyzeAlignment(document, draft, { sections: false }), suggestSpacing ?? 0, suggestCurve ?? 0);
+                  if (grade.length < 2) setError("O eixo não passa sobre a superfície: não há o que sugerir.");
+                  else patch({ grade });
+                }}
+              >
+                Sugerir greide
+              </button>
+            </fieldset>
+          </div>
+        )}
+
+        {tab === "template" && (
+          <div key={draft.id}>
+            <fieldset className="cad-template-options">
+              <legend>Plataforma e taludes</legend>
+              <div className="cad-modal-grid">
+                {([
+                  ["leftWidth", "Largura à esquerda (m)"],
+                  ["rightWidth", "Largura à direita (m)"],
+                  ["crossSlope", "Declividade transversal (%)"],
+                  ["cutSlope", "Talude de corte (H:1 V)"],
+                  ["fillSlope", "Talude de aterro (H:1 V)"],
+                  ["benchHeight", "Altura entre bermas (m, 0 = sem)"],
+                  ["benchWidth", "Largura da berma (m)"]
+                ] as const).map(([field, label]) => (
+                  <NumberField key={field} label={label} value={draft.template[field]} onChange={(value) => patch({ template: { ...draft.template, [field]: value! } })} />
+                ))}
+              </div>
+            </fieldset>
+            <fieldset className="cad-template-options">
+              <legend>Seções</legend>
+              <div className="cad-modal-grid">
+                <NumberField label="Faixa levantada à esquerda (m)" value={draft.sections.leftSwath} onChange={(value) => patch({ sections: { ...draft.sections, leftSwath: value! } })} />
+                <NumberField label="Faixa levantada à direita (m)" value={draft.sections.rightSwath} onChange={(value) => patch({ sections: { ...draft.sections, rightSwath: value! } })} />
+                <label className="cad-modal-field">
+                  <span>Estacas extras (m, separadas por ;)</span>
+                  <input
+                    className="cad-cloud-input"
+                    aria-label="Estacas extras"
+                    value={extraText ?? draft.sections.extraStations.map((value) => toText(value)).join("; ")}
+                    onChange={(event) => {
+                      setExtraText(event.target.value);
+                      const extraStations = event.target.value.split(";").flatMap((part) => parseText(part) ?? []);
+                      patch({ sections: { ...draft.sections, extraStations } });
+                    }}
+                  />
+                </label>
+              </div>
+              <label className="cad-template-check">
+                <input type="checkbox" aria-label="Seções nas concordâncias" checked={draft.sections.atJoints} onChange={(event) => patch({ sections: { ...draft.sections, atJoints: event.target.checked } })} /> Seções também no início e no fim das curvas (PC/PT) e nos vértices
+              </label>
+            </fieldset>
+          </div>
+        )}
+
+        {tab === "drawing" && (
+          <div key={draft.id}>
+            <fieldset className="cad-template-options">
+              <legend>Desenhos no projeto (o desmarcado é apagado)</legend>
+              {ALIGNMENT_DRAWING_GROUPS.map((group) => (
+                <label key={group} className="cad-template-check">
+                  <input
+                    type="checkbox"
+                    aria-label={GROUP_LABELS[group]}
+                    checked={selectedOutputs.includes(group)}
+                    onChange={(event) => setOutputs(event.target.checked ? ALIGNMENT_DRAWING_GROUPS.filter((item) => item === group || selectedOutputs.includes(item)) : selectedOutputs.filter((item) => item !== group))}
+                  />{" "}
+                  {GROUP_LABELS[group]}
+                </label>
+              ))}
+            </fieldset>
+            <div className="cad-modal-grid">
+              <label className="cad-modal-field">
+                <span>Escala horizontal (planta e perfil)</span>
+                <ScaleSelect label="Escala horizontal" value={draft.drawing.profileScale} onChange={(value) => patch({ drawing: { ...draft.drawing, profileScale: value } })} />
+              </label>
+              <NumberField label="Exagero vertical do perfil" value={draft.drawing.verticalExaggeration} onChange={(value) => patch({ drawing: { ...draft.drawing, verticalExaggeration: value! } })} />
+              <label className="cad-modal-field">
+                <span>Escala das seções</span>
+                <ScaleSelect label="Escala das seções" value={draft.drawing.sectionScale} onChange={(value) => patch({ drawing: { ...draft.drawing, sectionScale: value } })} />
+              </label>
+              <NumberField label="Seções por linha" value={draft.drawing.sectionColumns} onChange={(value) => patch({ drawing: { ...draft.drawing, sectionColumns: Math.round(value!) } })} />
+            </div>
+            <p className="cad-template-hint">Perfil e seções entram abaixo do levantamento. Mova pela linha de base (ou pelo sublinhado do título das seções) junto com o desenho: a posição é mantida ao refazer.</p>
+          </div>
+        )}
+
+        {tab === "result" && analysis !== null && (
+          <div>
+            <ProfilePreview analysis={analysis} grade={draft.grade} />
+            {analysis.warnings.map((warning) => <p key={warning} className="cad-template-hint">{warning}</p>)}
+            <div className="cad-alignment-scroll">
+              <table className="cad-alignment-table">
+                <thead>
+                  <tr><th>Estaca</th><th>Terreno (m)</th><th>Projeto (m)</th><th>Corte/Aterro (m)</th><th>Área corte (m²)</th><th>Área aterro (m²)</th></tr>
+                </thead>
+                <tbody>
+                  {analysis.sections.map((section, index) => (
+                    <tr key={section.station}>
+                      <td>{station(section.station)}</td>
+                      <td>{meters(section.ground)}</td>
+                      <td>{meters(section.designElevation)}</td>
+                      <td>{meters(analysis.rows[index]!.difference)}</td>
+                      <td>{section.design === null ? "—" : meters(section.cutArea)}</td>
+                      <td>{section.design === null ? "—" : meters(section.fillArea)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="cad-template-modes">
+              <button type="button" className="cad-cloud-btn" onClick={() => download("profile")}>CSV do perfil</button>
+              <button type="button" className="cad-cloud-btn" onClick={() => download("areas")}>CSV das áreas</button>
+              <button type="button" className="cad-cloud-btn" onClick={() => download("points")}>CSV dos pontos das seções</button>
+            </div>
+          </div>
+        )}
+
+        {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
+      </div>
+    </Modal>
+  );
+}

@@ -50,7 +50,8 @@ export function* createSvgExportChunks(
         activeDimensionStyleId: document.activeDimensionStyleId,
         ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {}),
         ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {}),
-        ...(document.georeference !== undefined ? { georeference: document.georeference } : {})
+        ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
+        ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {})
       }))}"`
     : "";
 

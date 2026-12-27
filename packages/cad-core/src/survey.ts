@@ -1,5 +1,8 @@
 import {
-  buildTin,
+  buildConstrainedTin,
+  cachedFlattenBezierChain,
+  arcPointAtAngle,
+  arcSweepAngle,
   contourToBezier,
   convertUnit,
   filterTin,
@@ -137,6 +140,20 @@ export function translateDocumentToUtm(document: CadDocument): CadDocument {
   return {
     ...document,
     entities: document.entities.map((entity) => moveEntity(entity, displacement)),
+    ...(document.alignments !== undefined
+      ? {
+          alignments: document.alignments.map((alignment) => ({
+            ...alignment,
+            segments: alignment.segments.map((segment) => (segment.type === "line" ? { ...segment, start: shift(segment.start), end: shift(segment.end) } : { ...segment, center: shift(segment.center) })),
+            surface: alignment.surface.boundary === undefined ? alignment.surface : { ...alignment.surface, boundary: alignment.surface.boundary.map(shift) },
+            drawing: {
+              ...alignment.drawing,
+              ...(alignment.drawing.profileOrigin !== undefined ? { profileOrigin: shift(alignment.drawing.profileOrigin) } : {}),
+              ...(alignment.drawing.sectionsOrigin !== undefined ? { sectionsOrigin: shift(alignment.drawing.sectionsOrigin) } : {})
+            }
+          }))
+        }
+      : {}),
     ...(document.layouts !== undefined
       ? {
           layouts: document.layouts.map((layout) => ({
@@ -157,6 +174,7 @@ export const CONTOUR_MAJOR_LAYER_ID = "layer_contour_major";
 export const CONTOUR_MINOR_LAYER_ID = "layer_contour_minor";
 export const CONTOUR_TEXT_LAYER_ID = "layer_contour_text";
 export const TIN_LAYER_ID = "layer_tin";
+export const BREAKLINE_LAYER_ID = "layer_breaklines";
 
 type LayerSpec = Readonly<{ id: string; name: string; color: string; lineThickness?: number; lineType?: CadLayer["lineType"] }>;
 
@@ -165,7 +183,8 @@ const SURVEY_LAYERS: Readonly<Record<string, LayerSpec>> = {
   [CONTOUR_MAJOR_LAYER_ID]: { id: CONTOUR_MAJOR_LAYER_ID, name: "CURVAS_MESTRAS", color: "#e0a46c", lineThickness: 2 },
   [CONTOUR_MINOR_LAYER_ID]: { id: CONTOUR_MINOR_LAYER_ID, name: "CURVAS_INTERMEDIARIAS", color: "#b8865b", lineThickness: 1 },
   [CONTOUR_TEXT_LAYER_ID]: { id: CONTOUR_TEXT_LAYER_ID, name: "CURVAS_COTAS", color: "#f2d4a8" },
-  [TIN_LAYER_ID]: { id: TIN_LAYER_ID, name: "TIN", color: "#64748b", lineThickness: 1 }
+  [TIN_LAYER_ID]: { id: TIN_LAYER_ID, name: "TIN", color: "#64748b", lineThickness: 1 },
+  [BREAKLINE_LAYER_ID]: { id: BREAKLINE_LAYER_ID, name: "LINHAS_QUEBRA", color: "#22d3ee", lineThickness: 1 }
 };
 
 /** Garante as camadas pedidas (por id ou, na falta, por nome) e devolve o desenho e o id usado de cada uma. */
@@ -396,6 +415,10 @@ export type TerrainSource = Readonly<{
   vertices: ReadonlyArray<SurveyVertex>;
   // Ids das entidades de cada vértice (mesma ordem).
   entityIds: ReadonlyArray<string>;
+  // Linhas de quebra já com cota em cada vértice.
+  breaklines?: ReadonlyArray<ReadonlyArray<SurveyVertex>>;
+  // Linhas da camada de quebra que ficaram de fora (no todo ou em parte) por falta de cota.
+  incompleteBreaklines?: number;
 }>;
 
 /** Pontos com cota do desenho (todos, ou só os de `entityIds`), como vértices x, y (unidades do desenho) e z (m). */
@@ -403,21 +426,185 @@ export function collectTerrainSource(document: CadDocument, entityIds?: Readonly
   const wanted = entityIds === undefined ? null : new Set(entityIds);
   const vertices: SurveyVertex[] = [];
   const ids: string[] = [];
+  // Todos os pontos servem para dar cota às linhas de quebra, mesmo fora da seleção.
+  const allPoints: SurveyVertex[] = [];
 
   for (const entity of document.entities) {
     if (entity.type !== "point" || entity.elevation === undefined || !Number.isFinite(entity.elevation)) {
       continue;
     }
 
+    const vertex = { x: entity.position.x, y: entity.position.y, z: entity.elevation };
+    allPoints.push(vertex);
+
     if (wanted !== null && !wanted.has(entity.id)) {
       continue;
     }
 
-    vertices.push({ x: entity.position.x, y: entity.position.y, z: entity.elevation });
+    vertices.push(vertex);
     ids.push(entity.id);
   }
 
-  return { vertices, entityIds: ids };
+  // Com seleção, valem só as linhas de quebra selecionadas.
+  const { breaklines, incomplete } = collectBreaklines(document, allPoints, wanted);
+
+  return { vertices, entityIds: ids, breaklines, incompleteBreaklines: incomplete };
+}
+
+/** Id das camadas de linha de quebra do desenho (pela camada fixa ou pelo nome). */
+function breaklineLayerIds(document: CadDocument): Set<string> {
+  const name = SURVEY_LAYERS[BREAKLINE_LAYER_ID]!.name.toLowerCase();
+
+  return new Set(document.layers.filter((layer) => layer.id === BREAKLINE_LAYER_ID || layer.name.toLowerCase() === name).map((layer) => layer.id));
+}
+
+/** Vértices em planta de uma entidade que pode ser linha de quebra; null para as demais. */
+function breaklinePath(entity: CadEntity, tolerance: number): ReadonlyArray<Point2D> | null {
+  switch (entity.type) {
+    case "line":
+      return [entity.start, entity.end];
+    case "polyline":
+      return entity.closed && entity.points.length > 2 ? [...entity.points, entity.points[0]!] : entity.points;
+    case "spline":
+      return cachedFlattenBezierChain(entity.controlPoints);
+    case "arc": {
+      const sweep = arcSweepAngle(entity.startAngle, entity.endAngle, entity.clockwise);
+      const step = 2 * Math.acos(Math.max(-1, 1 - tolerance / entity.radius));
+      const pieces = Math.min(512, Math.max(1, Math.ceil(sweep / Math.max(step, 1e-3))));
+      const direction = entity.clockwise ? 1 : -1;
+
+      return Array.from({ length: pieces + 1 }, (_, k) => arcPointAtAngle(entity.center, entity.radius, entity.startAngle + (direction * sweep * k) / pieces));
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Linhas da camada LINHAS_QUEBRA com a cota de cada vértice: a do ponto do levantamento no mesmo lugar, senão a
+ * elevação da própria linha, senão interpolada pelo comprimento entre vértices com cota. Pontas sem cota ficam
+ * de fora (não se inventa cota por extrapolação).
+ */
+export function collectBreaklines(
+  document: CadDocument,
+  points: ReadonlyArray<SurveyVertex>,
+  wanted: ReadonlySet<string> | null = null
+): Readonly<{ breaklines: SurveyVertex[][]; incomplete: number }> {
+  const layers = breaklineLayerIds(document);
+  const breaklines: SurveyVertex[][] = [];
+  let incomplete = 0;
+
+  if (layers.size === 0) {
+    return { breaklines, incomplete };
+  }
+
+  // Vértice sobre um ponto do levantamento: 1 mm de folga.
+  const tolerance = convertUnit(1, "mm", document.units);
+  const cell = tolerance * 4;
+  const grid = new Map<string, SurveyVertex>();
+
+  for (const point of points) {
+    grid.set(`${Math.floor(point.x / cell)},${Math.floor(point.y / cell)}`, point);
+  }
+
+  const pointAt = (p: Point2D): SurveyVertex | null => {
+    for (let gx = Math.floor(p.x / cell) - 1; gx <= Math.floor(p.x / cell) + 1; gx++) {
+      for (let gy = Math.floor(p.y / cell) - 1; gy <= Math.floor(p.y / cell) + 1; gy++) {
+        const found = grid.get(`${gx},${gy}`);
+
+        if (found !== undefined && Math.abs(found.x - p.x) <= tolerance && Math.abs(found.y - p.y) <= tolerance) return found;
+      }
+    }
+
+    return null;
+  };
+
+  for (const entity of document.entities) {
+    if (!layers.has(entity.layerId) || (wanted !== null && !wanted.has(entity.id))) continue;
+
+    const path = breaklinePath(entity, convertUnit(5, "cm", document.units));
+
+    if (path === null || path.length < 2) continue;
+
+    const own = entity.type === "polyline" || entity.type === "spline" ? entity.elevation : undefined;
+    const known = path.map((p) => pointAt(p)?.z ?? own ?? null);
+    const first = known.findIndex((z) => z !== null);
+    let last = known.length - 1;
+    while (last >= 0 && known[last] === null) last--;
+
+    if (first < 0 || last - first < 1) {
+      incomplete++;
+      continue;
+    }
+
+    if (first > 0 || last < known.length - 1) incomplete++;
+
+    const distances = [0];
+    for (let i = 1; i < path.length; i++) distances.push(distances[i - 1]! + Math.hypot(path[i]!.x - path[i - 1]!.x, path[i]!.y - path[i - 1]!.y));
+
+    const line: SurveyVertex[] = [];
+    let previous = first;
+
+    for (let i = first; i <= last; i++) {
+      let z = known[i];
+
+      if (z === null || z === undefined) {
+        let next = i + 1;
+        while (known[next] === null) next++;
+        const ratio = (distances[i]! - distances[previous]!) / Math.max(distances[next]! - distances[previous]!, 1e-12);
+        z = known[previous]! + (known[next]! - known[previous]!) * ratio;
+      } else {
+        previous = i;
+      }
+
+      line.push({ x: path[i]!.x, y: path[i]!.y, z });
+    }
+
+    breaklines.push(line);
+  }
+
+  return { breaklines, incomplete };
+}
+
+/** O que aconteceu ao triangular (para avisos e resumos). */
+export type TerrainReport = Readonly<{
+  points: number;
+  duplicatePoints: number;
+  breaklines: number;
+  breaklineSegments: number;
+  triangles: number;
+  warnings: ReadonlyArray<string>;
+}>;
+
+export type TerrainFilters = Readonly<{ maxEdgeLength?: number; minAngleDegrees?: number; boundary?: ReadonlyArray<Point2D> }>;
+
+/** Superfície TIN (com linhas de quebra e filtros) e o relatório da triangulação. */
+export function analyzeTerrain(source: TerrainSource, options: TerrainFilters): Readonly<{ surface: TinSurface; report: TerrainReport }> {
+  const breaklines = source.breaklines ?? [];
+  const built = buildConstrainedTin(source.vertices, breaklines, { duplicateTolerance: 1e-6 });
+  const surface = filterTin(built.tin, {
+    ...(options.maxEdgeLength !== undefined ? { maxEdgeLength: options.maxEdgeLength } : {}),
+    ...(options.minAngleDegrees !== undefined ? { minAngleDegrees: options.minAngleDegrees } : {}),
+    ...(options.boundary !== undefined ? { boundary: options.boundary } : {})
+  });
+  const warnings: string[] = [];
+
+  if ((source.incompleteBreaklines ?? 0) > 0) warnings.push(`${source.incompleteBreaklines} linha(s) de quebra sem cota em alguma ponta (ou inteira): desenhe sobre os pontos (snap Node) ou informe a elevação.`);
+  if (built.intersections > 0) warnings.push(`${built.intersections} cruzamento(s) entre linhas de quebra.`);
+  if (built.elevationConflicts > 0) warnings.push(`${built.elevationConflicts} lugar(es) com duas cotas diferentes nas linhas de quebra.`);
+  if (built.failedSegments > 0) warnings.push(`${built.failedSegments} trecho(s) de linha de quebra não puderam entrar na superfície.`);
+
+  return {
+    surface,
+    report: {
+      points: source.vertices.length,
+      duplicatePoints: built.duplicatePoints,
+      breaklines: breaklines.length,
+      breaklineSegments: built.constrainedEdges.length,
+      triangles: surface.triangleIds.length,
+      warnings
+    }
+  };
 }
 
 export type ContourLabelSettings = Readonly<{
@@ -487,21 +674,17 @@ export function suggestContourInterval(minElevation: number, maxElevation: numbe
   return CONTOUR_INTERVALS.find((candidate) => range / candidate <= 30) ?? CONTOUR_INTERVALS[CONTOUR_INTERVALS.length - 1]!;
 }
 
-export function buildTerrainSurface(source: TerrainSource, options: Pick<ContourPlanOptions, "maxEdgeLength" | "minAngleDegrees" | "boundary">): TinSurface {
-  const tin = buildTin(source.vertices, { duplicateTolerance: 1e-6 });
-
-  return filterTin(tin, {
-    ...(options.maxEdgeLength !== undefined ? { maxEdgeLength: options.maxEdgeLength } : {}),
-    ...(options.minAngleDegrees !== undefined ? { minAngleDegrees: options.minAngleDegrees } : {}),
-    ...(options.boundary !== undefined ? { boundary: options.boundary } : {})
-  });
+export function buildTerrainSurface(source: TerrainSource, options: TerrainFilters): TinSurface {
+  return analyzeTerrain(source, options).surface;
 }
 
 /** Gera as entidades das curvas (e rótulos, e TIN) sem alterar o desenho. */
 export function planContours(document: CadDocument, source: TerrainSource, options: ContourPlanOptions): ContourPlan {
   const warnings: string[] = [];
 
-  if (source.vertices.length < 3) {
+  const breaklineVertices = (source.breaklines ?? []).reduce((total, line) => total + line.length, 0);
+
+  if (source.vertices.length + breaklineVertices < 3) {
     return { entities: [], stats: { ...EMPTY_STATS, sourcePoints: source.vertices.length }, usedLayers: [], warnings: ["São necessários pelo menos 3 pontos com cota."] };
   }
 
@@ -509,13 +692,14 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
     return { entities: [], stats: { ...EMPTY_STATS, sourcePoints: source.vertices.length }, usedLayers: [], warnings: ["A equidistância deve ser maior que zero."] };
   }
 
-  const surface = buildTerrainSurface(source, options);
+  const { surface, report } = analyzeTerrain(source, options);
+  warnings.push(...report.warnings);
   const triangles = surface.triangleIds.length;
   const base = options.baseElevation ?? 0;
   const range = surfaceElevationRange(surface);
 
   if (triangles === 0 || range === null) {
-    return { entities: [], stats: { ...EMPTY_STATS, sourcePoints: source.vertices.length, duplicatePoints: surface.tin.skippedVertices.length }, usedLayers: [], warnings: ["Os pontos formam uma linha ou os filtros removeram todos os triângulos."] };
+    return { entities: [], stats: { ...EMPTY_STATS, sourcePoints: source.vertices.length, duplicatePoints: report.duplicatePoints }, usedLayers: [], warnings: ["Os pontos formam uma linha ou os filtros removeram todos os triângulos."] };
   }
 
   const lines = generateContours(surface, {
@@ -603,15 +787,15 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
     usedLayers.add(TIN_LAYER_ID);
   }
 
-  if (surface.tin.skippedVertices.length > 0) {
-    warnings.push(`${surface.tin.skippedVertices.length} ponto(s) repetido(s) em planta foram ignorados (vale o primeiro).`);
+  if (report.duplicatePoints > 0) {
+    warnings.push(`${report.duplicatePoints} ponto(s) repetido(s) em planta foram ignorados (vale o primeiro).`);
   }
 
   return {
     entities,
     stats: {
       sourcePoints: source.vertices.length,
-      duplicatePoints: surface.tin.skippedVertices.length,
+      duplicatePoints: report.duplicatePoints,
       triangles,
       contours: lines.length,
       majorContours: majorCount,
@@ -679,6 +863,38 @@ export class GenerateContoursCommand implements CadCommand {
     const added = this.plan.entities.map((entity) => ({ ...entity, layerId: layerIds[entity.layerId] ?? entity.layerId }));
 
     return { ...prepared, entities: [...entities, ...added] };
+  }
+
+  undo(document: CadDocument): CadDocument {
+    return { ...document, layers: this.snapshot?.layers ?? document.layers, entities: this.snapshot?.entities ?? document.entities };
+  }
+}
+
+const BREAKLINE_TYPES: ReadonlySet<CadEntity["type"]> = new Set(["line", "polyline", "arc", "spline"]);
+
+/** Passa as linhas, polilinhas, arcos e splines escolhidos para a camada de linhas de quebra (um desfazer). */
+export class MarkBreaklinesCommand implements CadCommand {
+  readonly type = "MarkBreaklinesCommand";
+  readonly description = "Moves entities to the breakline layer.";
+  private snapshot: Pick<CadDocument, "layers" | "entities"> | null = null;
+
+  constructor(readonly entityIds: ReadonlyArray<string>) {}
+
+  get id(): string {
+    return `cmd_mark_breaklines_${this.entityIds[0] ?? "empty"}`;
+  }
+
+  static accepts(entity: CadEntity): boolean {
+    return BREAKLINE_TYPES.has(entity.type);
+  }
+
+  execute(document: CadDocument): CadDocument {
+    this.snapshot = { layers: document.layers, entities: document.entities };
+    const { document: prepared, layerIds } = ensureSurveyLayers(document, [BREAKLINE_LAYER_ID]);
+    const layerId = layerIds[BREAKLINE_LAYER_ID]!;
+    const wanted = new Set(this.entityIds);
+
+    return { ...prepared, entities: prepared.entities.map((entity) => (wanted.has(entity.id) && BREAKLINE_TYPES.has(entity.type) ? { ...entity, layerId } : entity)) };
   }
 
   undo(document: CadDocument): CadDocument {

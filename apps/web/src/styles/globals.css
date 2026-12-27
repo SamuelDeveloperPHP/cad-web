@@ -1933,3 +1933,11 @@ button {
 .cad-layout-menu button.danger {
   color: var(--cad-danger);
 }
+
+/* Alinhamento, perfil e seções */
+.cad-alignment-scroll { max-height: 34vh; overflow: auto; margin: 8px 0; }
+.cad-alignment-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.cad-alignment-table th, .cad-alignment-table td { padding: 3px 8px; text-align: right; border-bottom: 1px solid rgba(148, 163, 184, 0.25); }
+.cad-alignment-table th { position: sticky; top: 0; background: #111827; }
+.cad-alignment-table .cad-modal-field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.cad-alignment-table .cad-modal-field { margin: 0; }

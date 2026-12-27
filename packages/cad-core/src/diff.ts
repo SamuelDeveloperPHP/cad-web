@@ -1,5 +1,6 @@
 import type { CadDocument, CadEntity, CadLayout } from "./index";
 import { stableStringify } from "./jsonStable";
+import type { CadAlignment } from "./roadway";
 
 /** Resultado da comparacao entre dois documentos, entidade a entidade (por id). */
 export type DocumentDiff = Readonly<{
@@ -12,6 +13,8 @@ export type DocumentDiff = Readonly<{
     removed: ReadonlyArray<CadLayout>;
     modified: ReadonlyArray<Readonly<{ before: CadLayout; after: CadLayout }>>;
   }>;
+  // Alinhamentos comparados por id.
+  alignments: Readonly<{ added: ReadonlyArray<CadAlignment>; removed: ReadonlyArray<CadAlignment>; modified: ReadonlyArray<Readonly<{ before: CadAlignment; after: CadAlignment }>> }>;
 }>;
 
 // Indexa as entidades pelo id para comparar os dois documentos em O(n).
@@ -51,10 +54,10 @@ export function diffDocuments(previous: CadDocument, next: CadDocument): Documen
     }
   }
 
-  return { added, removed, modified, layouts: diffLayouts(previous.layouts ?? [], next.layouts ?? []) };
+  return { added, removed, modified, layouts: diffById(previous.layouts ?? [], next.layouts ?? []), alignments: diffById(previous.alignments ?? [], next.alignments ?? []) };
 }
 
-function diffLayouts(previous: ReadonlyArray<CadLayout>, next: ReadonlyArray<CadLayout>): DocumentDiff["layouts"] {
+function diffById<T extends Readonly<{ id: string }>>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>): Readonly<{ added: T[]; removed: T[]; modified: Array<Readonly<{ before: T; after: T }>> }> {
   const before = new Map(previous.map((layout) => [layout.id, layout]));
   const after = new Map(next.map((layout) => [layout.id, layout]));
   const added = next.filter((layout) => !before.has(layout.id));

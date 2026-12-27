@@ -71,6 +71,7 @@ const toolLabels: Record<ActiveCadTool, string> = {
   explode: "Explode",
   burst: "Burst",
   attdef: "Attribute",
+  grade: "Greide",
   erase: "Erase",
   pan: "Pan",
   zoomWindow: "Zoom Window",
