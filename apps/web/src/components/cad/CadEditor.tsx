@@ -17,6 +17,7 @@ import { CadCloudPanel } from "./CadCloudPanel";
 import { initialAccessLink } from "../../services/accessLink";
 import { CadAttributeDialogs } from "./CadBlockPanel";
 import { CadSheetDialog } from "./CadSheetDialog";
+import { CadPlotDialog } from "./CadPlotDialog";
 import { CadSheetListDialog } from "./CadSheetListDialog";
 import { CadTemplateDialog, type TemplateDialogMode } from "./CadTemplateDialog";
 
@@ -45,6 +46,7 @@ export function CadEditor() {
   const [templateDialog, setTemplateDialog] = useState<TemplateDialogMode | null>(null);
   const [sheetDialog, setSheetDialog] = useState(false);
   const [sheetList, setSheetList] = useState(false);
+  const [plotDialog, setPlotDialog] = useState(false);
   // Depois de inserir uma folha, o desenho é enquadrado quando o documento novo chegar.
   const zoomAfterSheet = useRef(false);
   const cad = useCadStore();
@@ -127,6 +129,29 @@ export function CadEditor() {
     setDxfExportChoices(typeof localStorage === "undefined" ? DEFAULT_DXF_EXPORT_CHOICES : loadDxfExportChoices());
   };
 
+  const handleOpenPlot = () => {
+    // Plotar espera o fim da edição de bloco, para não plotar o conteúdo do bloco como desenho.
+    if (!cad.isBlockedByBlockEdit()) {
+      setPlotDialog(true);
+    }
+  };
+
+  // Ctrl+P abre a plotagem do app em vez da impressão da página inteira do navegador.
+  useEffect(() => {
+    const handlePrintShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+
+        if (!cad.isBlockedByBlockEdit()) {
+          setPlotDialog(true);
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handlePrintShortcut);
+    return () => window.removeEventListener("keydown", handlePrintShortcut);
+  }, [cad]);
+
   const handleExportDxf = (choices: DxfExportChoices) => {
     storeDxfExportChoices(choices);
     setDxfExporting(true);
@@ -199,6 +224,7 @@ export function CadEditor() {
         onImportSvg={handleImportSvgClick}
         onImportDxf={handleImportDxfClick}
         onExportDxf={handleOpenDxfExport}
+        onPlot={handleOpenPlot}
         onExportSvg={() => {
           if (confirmLargeExport()) {
             downloadSvgDocument(cad.document);
@@ -241,6 +267,7 @@ export function CadEditor() {
         onImportSvg={handleImportSvgClick}
         onImportDxf={handleImportDxfClick}
         onExportDxf={handleOpenDxfExport}
+        onPlot={handleOpenPlot}
         activeLayerName={activeLayerName}
         activeLayerVisible={activeLayer?.visible ?? true}
         activeLayerLocked={activeLayer?.locked ?? false}
@@ -410,6 +437,7 @@ export function CadEditor() {
 
       <CadAttributeDialogs cad={cad} />
 
+      {plotDialog && <CadPlotDialog cad={cad} onClose={() => setPlotDialog(false)} />}
       {sheetList && <CadSheetListDialog cad={cad} onClose={() => setSheetList(false)} />}
 
       {sheetDialog && (

@@ -5,6 +5,7 @@ export * from "./json";
 export * from "./svg";
 export * from "./dxf";
 export * from "./dxfExport";
+export * from "./plot";
 export { aciToHex, trueColorToHex } from "./dxfColors";
 export * from "./dxfExportModern";
 

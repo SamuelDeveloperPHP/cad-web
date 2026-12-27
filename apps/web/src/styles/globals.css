@@ -1793,3 +1793,35 @@ button {
 /* Folha de desenho: campos da legenda em grade e caixa de seleção do diálogo. */
 .cad-sheet-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 12px; margin-top: 8px; }
 .cad-template-check { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 8px 0; }
+
+/* Plotagem: tabela de penas dentro do diálogo. */
+.cad-plot-style {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--cad-border-soft);
+  border-radius: 6px;
+}
+
+.cad-plot-style legend {
+  padding: 0 4px;
+  color: var(--cad-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.cad-plot-style .cad-template-table .cad-cloud-input {
+  width: 90px;
+}
+
+.cad-plot-style input[type="color"] {
+  width: 26px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--cad-border);
+  border-radius: 3px;
+  background: none;
+  vertical-align: middle;
+}
