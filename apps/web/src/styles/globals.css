@@ -772,11 +772,22 @@ button {
 }
 
 .cad-right-panel-tabs button {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   height: 100%;
   gap: 6px;
+  overflow: hidden;
   border-bottom: 2px solid transparent;
   font-size: 12px;
+}
+
+/* Com muitas abas só a ativa mostra o nome; as outras ficam só com o ícone (o title explica). */
+.cad-right-panel-tabs button:not(.active) .cad-tab-label {
+  display: none;
+}
+
+.cad-right-panel-tabs button.active {
+  flex: 2 1 0;
 }
 
 .cad-right-panel-tabs button.active {

@@ -2,6 +2,7 @@ import { addVector, boundingBoxContainsPoint, type GeodeticDatum, fitPointsToBez
 import type { LineType } from "./lineTypes";
 import { createDimensionStyleFromPreset, getDimensionStylePresetById } from "./dimensionStylePresets";
 import { mirrorBlockReference } from "./blocks";
+import { CommandRejectedError, type CommandRejection } from "./entityLocks";
 import { mirrorHatch, moveHatch, rotateHatch, scaleHatch, stretchHatch } from "./hatchEntity";
 import { mirrorViewport, moveViewport, rotateViewport, scaleViewport, stretchViewport } from "./viewport";
 
@@ -402,10 +403,15 @@ export function createEmptyDocument(id: string): CadDocument {
   };
 }
 
+// Guarda opcional do histórico: recebe o documento antes e depois do comando e devolve a rejeição
+// (ou null para permitir). Usado para impedir alterações em entidades bloqueadas por outras pessoas.
+export type CommandGuard = (before: CadDocument, after: CadDocument, command: CadCommand) => CommandRejection | null;
+
 export class CommandHistory {
   private document: CadDocument;
   private readonly undoStack: CadCommand[] = [];
   private readonly redoStack: CadCommand[] = [];
+  private guard: CommandGuard | null = null;
 
   constructor(initialDocument: CadDocument) {
     this.document = initialDocument;
@@ -428,8 +434,24 @@ export class CommandHistory {
     return this.undoStack[this.undoStack.length - 1];
   }
 
+  // Instala (ou remove, com null) o guarda que valida cada execute/undo/redo antes de aceitar o resultado.
+  setGuard(guard: CommandGuard | null): void {
+    this.guard = guard;
+  }
+
+  // Aplica o guarda; lança CommandRejectedError e deixa o documento intacto quando rejeita.
+  private accept(before: CadDocument, after: CadDocument, command: CadCommand): CadDocument {
+    const rejection = this.guard?.(before, after, command) ?? null;
+
+    if (rejection !== null) {
+      throw new CommandRejectedError(rejection.message, rejection.ids);
+    }
+
+    return after;
+  }
+
   execute(command: CadCommand): CadDocument {
-    this.document = command.execute(this.document);
+    this.document = this.accept(this.document, command.execute(this.document), command);
     this.undoStack.push(command);
     this.redoStack.length = 0;
 
@@ -443,7 +465,13 @@ export class CommandHistory {
       return this.document;
     }
 
-    this.document = command.undo(this.document);
+    try {
+      this.document = this.accept(this.document, command.undo(this.document), command);
+    } catch (error) {
+      this.undoStack.push(command);
+      throw error;
+    }
+
     this.redoStack.push(command);
 
     return this.document;
@@ -456,7 +484,13 @@ export class CommandHistory {
       return this.document;
     }
 
-    this.document = command.execute(this.document);
+    try {
+      this.document = this.accept(this.document, command.execute(this.document), command);
+    } catch (error) {
+      this.redoStack.push(command);
+      throw error;
+    }
+
     this.undoStack.push(command);
 
     return this.document;
@@ -2800,3 +2834,4 @@ export { detectHatchBoundary, hatchBoundaryPaths, selectedHatchBoundary } from "
 export { hatchArea, hatchBoundingBox, hatchFamilies, hatchFillLoopIndexes, hatchPatternFill, hatchSeedPoint, transformHatchByMatrix } from "./hatchEntity";
 export * from "./viewport";
 export * from "./layouts";
+export * from "./entityLocks";

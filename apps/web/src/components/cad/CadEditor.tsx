@@ -11,7 +11,10 @@ import { CadCanvas } from "./CadCanvas";
 import { CadCommandLine } from "./CadCommandLine";
 import { CadDiagnosticPanel } from "./CadDiagnosticPanel";
 import { CadRibbon } from "./CadRibbon";
+import { CadCollabBar } from "./CadCollabBar";
+import { CadCollabOverlay } from "./CadCollabOverlay";
 import { CadRightPanel } from "./CadRightPanel";
+import { useCollaboration } from "./useCollaboration";
 import { CadStatusBar } from "./CadStatusBar";
 import { CadTopMenu } from "./CadTopMenu";
 import { CadCloudPanel } from "./CadCloudPanel";
@@ -55,6 +58,7 @@ export function CadEditor() {
   // Depois de inserir uma folha ou importar pontos, o desenho é enquadrado quando o documento novo chegar.
   const zoomAfterSheet = useRef(false);
   const cad = useCadStore();
+  const collab = useCollaboration(cad);
   // Controla a abertura do painel de desenhos na nuvem (backend).
   // Abre o painel Nuvem direto quando a página veio de um link de convite ou de redefinição de senha.
   const [cloudOpen, setCloudOpen] = useState(initialAccessLink !== null);
@@ -322,7 +326,12 @@ export function CadEditor() {
             <button className="cad-viewport-chip" type="button" title="Vista atual">Topo</button>
             <button className="cad-viewport-chip" type="button" title="Estilo visual">Wireframe 2D</button>
           </div>
-          <CadCanvas cad={cad} />
+          {collab !== null && <CadCollabBar cad={cad} session={collab} />}
+          <CadCanvas
+            cad={cad}
+            overlay={collab !== null ? <CadCollabOverlay cad={cad} session={collab} /> : null}
+            onPointerLeave={() => collab?.leaveCursor()}
+          />
           <CadLayoutTabs cad={cad} onNew={() => setLayoutDialog(true)} />
           {cad.blockEdit !== null && (
             <div className="cad-block-editor-bar" role="region" aria-label="Editor de bloco">
@@ -336,7 +345,7 @@ export function CadEditor() {
           )}
         </div>
 
-        <CadRightPanel cad={cad} />
+        <CadRightPanel cad={cad} session={collab} />
       </div>
 
       <CadCommandLine

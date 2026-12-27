@@ -5,6 +5,12 @@
 const RAW_BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://127.0.0.1:3333";
 const API_BASE = RAW_BASE.replace(/\/+$/, "");
 
+// Endereço do canal de tempo real (WebSocket) da API; com VITE_API_URL vazio usa a mesma origem da página.
+export function realtimeUrl(): string {
+  const base = API_BASE === "" ? window.location.origin : API_BASE;
+  return `${base.replace(/^http/i, "ws")}/api/v1/realtime`;
+}
+
 const TOKEN_KEY = "cad-web:auth-token";
 
 // Quem precisa reagir a login e logout (ex.: bibliotecas da nuvem) se inscreve aqui.

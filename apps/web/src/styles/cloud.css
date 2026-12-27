@@ -510,3 +510,217 @@
   opacity: 0.7;
   padding: 4px;
 }
+
+/* Colaboração em tempo real: faixa de presença, cursores, bloqueios e aba Equipe. */
+.cad-collab-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cad-collab-bar {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.cad-collab-bar > * {
+  pointer-events: auto;
+}
+
+.cad-collab-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid #3a4452;
+  border-radius: 14px;
+  background: rgba(24, 28, 34, 0.92);
+  color: #d7dde5;
+  font-size: 11px;
+}
+
+.cad-collab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #9aa4b2;
+}
+
+.cad-collab-dot.online {
+  background: #3cb44b;
+}
+
+.cad-collab-dot.connecting,
+.cad-collab-dot.reconnecting {
+  background: #f5a623;
+}
+
+.cad-collab-dot.error {
+  background: #e6194b;
+}
+
+.cad-collab-avatars {
+  display: inline-flex;
+  margin-left: 2px;
+}
+
+.cad-collab-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: -4px;
+  border: 2px solid #181c22;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.cad-collab-avatar.more {
+  background: #4a5463;
+}
+
+.cad-collab-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 420px;
+  padding: 6px 10px;
+  border: 1px solid #8a6d00;
+  border-radius: 6px;
+  background: rgba(46, 38, 12, 0.95);
+  color: #f2e4b0;
+  font-size: 12px;
+}
+
+.cad-collab-notice button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid #b89a28;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cad-collab-notice button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.cad-collab-failure {
+  flex-basis: 100%;
+  color: #ff9b9b;
+}
+
+.cad-collab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px;
+  font-size: 12px;
+}
+
+.cad-collab-section h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #9aa4b2;
+}
+
+.cad-collab-hint {
+  margin: 0 0 6px;
+  color: #9aa4b2;
+  line-height: 1.4;
+}
+
+.cad-collab-state.online {
+  color: #6fd47f;
+}
+
+.cad-collab-state.error {
+  color: #ff8f8f;
+}
+
+.cad-collab-people {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cad-collab-people li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cad-collab-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.cad-collab-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cad-collab-count {
+  color: #9aa4b2;
+  font-size: 11px;
+}
+
+.cad-collab-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cad-collab-actions button,
+.cad-collab-force {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid #3a4452;
+  border-radius: 4px;
+  background: #232a33;
+  color: #d7dde5;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cad-collab-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cad-collab-force {
+  padding: 2px 6px;
+  font-size: 11px;
+}

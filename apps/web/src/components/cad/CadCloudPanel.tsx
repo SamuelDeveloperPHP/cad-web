@@ -22,10 +22,15 @@ import { CadTeamSection } from "./CadTeamSection";
 import { projectRoleLabel } from "./cloudRoles";
 
 // Parte do store usada pelo painel: ler o documento atual e carregar outro.
+import type { CloudDrawingInfo } from "../../state/useCadStore";
+
 export interface CloudPanelCad {
   // O desenho inteiro (modelo, layouts, camadas...): é o que se salva e se abre na nuvem.
   modelDocument: CadDocument;
   importDocument(document: CadDocument, options?: Readonly<{ zoomToFit?: boolean }>): void;
+  // Desenho da nuvem aberto (compartilhado com a colaboração em tempo real).
+  cloudDrawing: CloudDrawingInfo | null;
+  setCloudDrawing(info: CloudDrawingInfo | null): void;
 }
 
 type CadCloudPanelProps = Readonly<{
@@ -58,7 +63,9 @@ export function CadCloudPanel({ cad, accessLink = null, open, onClose }: CadClou
   const [projects, setProjects] = useState<ApiProject[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [drawings, setDrawings] = useState<ApiDrawingMeta[]>([]);
-  const [currentDrawing, setCurrentDrawing] = useState<{ id: string; name: string; permissions: string[] } | null>(null);
+  // O desenho aberto vive no store: sobrevive ao fechar o painel e alimenta a colaboração em tempo real.
+  const currentDrawing = cad.cloudDrawing;
+  const setCurrentDrawing = cad.setCloudDrawing;
 
   // Muda quando a equipe muda, para a seção de acesso do projeto recarregar os usuários.
   const [teamVersion, setTeamVersion] = useState(0);

@@ -2,6 +2,7 @@ import {
   AddBlockDefinitionsCommand,
   AddLayoutCommand,
   ClearDocumentCommand,
+  CommandRejectedError,
   LayoutScopedCommand,
   MoveLayoutCommand,
   NumberLayoutsCommand,
@@ -18,6 +19,7 @@ import {
   viewportModelWindow,
   ReplaceDocumentCommand,
   CommandHistory,
+  type CommandGuard,
   RedefineBlockCommand,
   SetAttributeDisplayCommand,
   SyncBlockAttributesCommand,
@@ -88,6 +90,13 @@ export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "view
 // Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
 // definição ou dos atributos de uma inserção.
 // Janelas da topografia: georreferência, importar pontos, superfície (curvas de nível) e lista de pontos.
+// Desenho da nuvem aberto no editor: id, nome e permissões do usuário no projeto.
+export interface CloudDrawingInfo {
+  id: string;
+  name: string;
+  permissions: string[];
+}
+
 export type SurveyDialogKind = "georeference" | "import" | "surface";
 
 export type AttributeDialog =
@@ -196,7 +205,8 @@ export type CadStore = Readonly<{
   // Abre o Modelo enquadrando o trecho que a janela mostra.
   goToViewportModel(viewport: ViewportEntity): void;
   // Executa no desenho inteiro (sem o escopo do layout aberto): layouts, folhas, templates.
-  executeModelCommand(command: CadCommand): void;
+  // false quando o guarda do histórico recusou (entidade bloqueada por outra pessoa).
+  executeModelCommand(command: CadCommand): boolean;
   viewport: Viewport;
   screenSize: ScreenSize;
   activeTool: ActiveCadTool;
@@ -250,6 +260,15 @@ export type CadStore = Readonly<{
   replaceDocument(document: CadDocument): boolean;
   blockEdit: BlockEditState | null;
   openBlockEditor(name: string): void;
+  // Desenho da nuvem aberto no editor (base da colaboração em tempo real); null para arquivo local.
+  cloudDrawing: CloudDrawingInfo | null;
+  setCloudDrawing(info: CloudDrawingInfo | null): void;
+  // Guarda do histórico principal (bloqueio de entidades de outras pessoas); null remove.
+  setCommandGuard(guard: CommandGuard | null): void;
+  // Mostra um aviso curto na linha de comando.
+  notify(message: string): void;
+  // Tira ids da seleção (ex.: entidades que outra pessoa bloqueou).
+  deselectEntities(ids: ReadonlySet<string>): void;
   surveyDialog: SurveyDialogKind | null;
   // Abre uma janela da topografia; false (com aviso) quando há um bloco em edição ou o desenho é um layout.
   openSurveyDialog(kind: SurveyDialogKind): boolean;
@@ -341,6 +360,7 @@ export function useCadStore(): CadStore {
   const [activeTool, setActiveToolState] = useState<ActiveCadTool>("select");
   const [attributeDialog, setAttributeDialog] = useState<AttributeDialog | null>(null);
   const [surveyDialog, setSurveyDialog] = useState<SurveyDialogKind | null>(null);
+  const [cloudDrawing, setCloudDrawing] = useState<CloudDrawingInfo | null>(null);
   const [mouseWorld, setMouseWorld] = useState<Point2D>({ x: 0, y: 0 });
   const [selectedEntityIds, setSelectedEntityIds] = useState<ReadonlyArray<string>>([]);
   const [preview, setPreview] = useState<CadPreview | null>(null);
@@ -543,19 +563,41 @@ export function useCadStore(): CadStore {
   }, [hydrated, screenSize, document]);
 
   // Num layout, o comando age nas entidades dele (e leva camadas/blocos/estilos ao desenho) num único histórico.
-  const applyCommand = useCallback(
-    (command: CadCommand) => {
-      const layoutId = activeLayoutRef.current;
-      publishDocument(activeHistory().execute(layoutId === null ? command : new LayoutScopedCommand(layoutId, command)));
+  // Comando recusado pelo guarda do histórico (entidade bloqueada por outra pessoa): avisa e segue sem aplicar.
+  const reportRejected = useCallback(
+    (error: unknown): boolean => {
+      if (error instanceof CommandRejectedError) {
+        showMessage(error.message);
+        return true;
+      }
+
+      return false;
     },
-    [activeHistory, publishDocument]
+    [showMessage]
   );
 
   const executeModelCommand = useCallback(
     (command: CadCommand) => {
-      publishDocument(activeHistory().execute(command));
+      try {
+        publishDocument(activeHistory().execute(command));
+        return true;
+      } catch (error) {
+        if (reportRejected(error)) {
+          return false;
+        }
+
+        throw error;
+      }
     },
-    [activeHistory, publishDocument]
+    [activeHistory, publishDocument, reportRejected]
+  );
+
+  const applyCommand = useCallback(
+    (command: CadCommand) => {
+      const layoutId = activeLayoutRef.current;
+      executeModelCommand(layoutId === null ? command : new LayoutScopedCommand(layoutId, command));
+    },
+    [executeModelCommand]
   );
 
   const topLevel = editStack[editStack.length - 1];
@@ -658,16 +700,30 @@ export function useCadStore(): CadStore {
   }, []);
 
   const undo = useCallback(() => {
-    publishDocument(activeHistory().undo());
+    try {
+      publishDocument(activeHistory().undo());
+    } catch (error) {
+      if (!reportRejected(error)) {
+        throw error;
+      }
+    }
+
     setPreview(null);
     setSnapResult(null);
-  }, [activeHistory, publishDocument]);
+  }, [activeHistory, publishDocument, reportRejected]);
 
   const redo = useCallback(() => {
-    publishDocument(activeHistory().redo());
+    try {
+      publishDocument(activeHistory().redo());
+    } catch (error) {
+      if (!reportRejected(error)) {
+        throw error;
+      }
+    }
+
     setPreview(null);
     setSnapResult(null);
-  }, [activeHistory, publishDocument]);
+  }, [activeHistory, publishDocument, reportRejected]);
 
   const setActiveTool = useCallback(
     (tool: ActiveCadTool) => {
@@ -1049,6 +1105,7 @@ export function useCadStore(): CadStore {
     }
 
     history.replaceDocument(nextDocument);
+    setCloudDrawing(null);
     leaveLayout();
     publishDocument(nextDocument);
     setSelectedEntityIds([]);
@@ -1069,7 +1126,12 @@ export function useCadStore(): CadStore {
     }
 
     leaveLayout();
-    executeModelCommand(new ReplaceDocumentCommand(nextDocument, "Starts a new drawing."));
+
+    if (!executeModelCommand(new ReplaceDocumentCommand(nextDocument, "Starts a new drawing."))) {
+      return false;
+    }
+
+    setCloudDrawing(null);
     setSelectedEntityIds([]);
     setPreview(null);
     setSnapResult(null);
@@ -1302,6 +1364,17 @@ export function useCadStore(): CadStore {
   const closeSurveyDialog = useCallback(() => setSurveyDialog(null), []);
 
   // A topografia trabalha no modelo: a janela abre no espaço do modelo e espera o fim da edição de bloco.
+  const setCommandGuard = useCallback(
+    (guard: CommandGuard | null) => {
+      history.setGuard(guard);
+    },
+    [history]
+  );
+
+  const deselectEntities = useCallback((ids: ReadonlySet<string>) => {
+    setSelectedEntityIds((current) => (current.some((id) => ids.has(id)) ? current.filter((id) => !ids.has(id)) : current));
+  }, []);
+
   const openSurveyDialog = useCallback((kind: SurveyDialogKind) => {
     if (isBlockedByBlockEdit()) {
       return false;
@@ -1648,6 +1721,11 @@ export function useCadStore(): CadStore {
       attributeDialog,
       openAttributeEditor,
       closeAttributeDialog,
+      cloudDrawing,
+      setCloudDrawing,
+      setCommandGuard,
+      notify: showMessage,
+      deselectEntities,
       surveyDialog,
       openSurveyDialog,
       closeSurveyDialog,
@@ -1690,6 +1768,11 @@ export function useCadStore(): CadStore {
       replaceDocument,
       blockEdit,
       openBlockEditor,
+      cloudDrawing,
+      setCloudDrawing,
+      setCommandGuard,
+      showMessage,
+      deselectEntities,
       surveyDialog,
       openSurveyDialog,
       closeSurveyDialog,
