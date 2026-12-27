@@ -20,7 +20,7 @@ import { notFound } from '../../errors.js';
  * Rotas de versionamento ligadas a um desenho (branches, commits e checkout).
  * Montada em `/drawings`, sob um router ja autenticado; tudo isolado por tenant.
  */
-export function drawingVersionRoutes({ db }: AppDeps): Router {
+export function drawingVersionRoutes({ db, realtime }: AppDeps): Router {
   const router = express.Router();
   // Os corpos aqui sao pequenos (o documento ja esta guardado no desenho).
   router.use(express.json({ limit: '64kb' }));
@@ -126,6 +126,12 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
       projectId: project.id,
       details: { drawing: drawing.name, branch: branch.name },
     });
+    realtime?.notifyDrawingUpdated({
+      tenantId: auth.tenantId,
+      drawingId: drawing.id,
+      kind: 'commit',
+      by: { userId: auth.id, email: auth.email },
+    });
 
     res.status(201).json({
       commit: {
@@ -170,6 +176,12 @@ export function drawingVersionRoutes({ db }: AppDeps): Router {
       entityLabel: drawing.name,
       projectId: project.id,
       details: { commitId: commit.id, message: commit.message },
+    });
+    realtime?.notifyDrawingUpdated({
+      tenantId: auth.tenantId,
+      drawingId: drawing.id,
+      kind: 'checkout',
+      by: { userId: auth.id, email: auth.email },
     });
     res.json({ drawing: updated });
   });

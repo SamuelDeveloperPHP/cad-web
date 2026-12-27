@@ -2,6 +2,7 @@ import pino from 'pino';
 import { createApp, type AppDeps } from './app.js';
 import { createDb } from './db/client.js';
 import { env } from './env.js';
+import { createRealtime } from './modules/realtime/realtime.server.js';
 import { createLogMailer, createSmtpMailer, type Mailer } from './modules/mail/mailer.js';
 
 // Redige cabecalhos sensiveis (token e cookie) para nao vazarem nos logs.
@@ -51,7 +52,15 @@ if (env.mailTransport === 'smtp') {
   }
 }
 
-const deps: AppDeps = { db, jwtSecret, rateLimit: true, logger, mailer, appUrl };
+// Colaboracao em tempo real (presenca, cursores e bloqueios) no mesmo processo da API.
+const realtime = createRealtime({
+  db,
+  jwtSecret,
+  logger,
+  ...(env.corsOrigins ? { allowedOrigins: env.corsOrigins } : {}),
+});
+
+const deps: AppDeps = { db, jwtSecret, rateLimit: true, logger, mailer, appUrl, realtime };
 if (env.corsOrigins) {
   deps.corsOrigins = env.corsOrigins;
 } else if (env.nodeEnv === 'production') {
@@ -65,9 +74,12 @@ const server = app.listen(env.port, () => {
   logger.info(`CAD-WEB backend no ar na porta ${env.port} (${env.nodeEnv})`);
 });
 
+realtime.attach(server);
+
 // Encerra o servidor e o pool de conexoes de forma ordenada ao receber sinal.
 function shutdown(): void {
   logger.info('encerrando o backend...');
+  void realtime.close();
   server.close(() => {
     void pool.end();
   });

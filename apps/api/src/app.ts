@@ -27,6 +27,7 @@ import type { AppDatabase } from './db/client.js';
 import type { Mailer } from './modules/mail/mailer.js';
 import { invitationRoutes } from './modules/invitations/invitations.routes.js';
 import { recoveryRoutes } from './modules/auth/recovery.routes.js';
+import type { RealtimeNotifier } from './modules/realtime/realtime.server.js';
 
 /** Dependencias injetadas na aplicacao; facilita trocar o banco nos testes. */
 export interface AppDeps {
@@ -42,6 +43,8 @@ export interface AppDeps {
   mailer: Mailer;
   /** Endereco publico do editor, base dos links dos e-mails (ex.: https://host/app/). */
   appUrl: string;
+  /** Avisos de tempo real (desenho salvo, commit...); ausente desliga (testes simples). */
+  realtime?: RealtimeNotifier;
 }
 
 /**

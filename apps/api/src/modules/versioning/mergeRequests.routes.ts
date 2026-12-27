@@ -95,7 +95,7 @@ export function drawingMergeRequestRoutes({ db }: AppDeps): Router {
  * Acoes sobre um merge request por id (detalhe, revisao e merge). Montada em
  * `/merge-requests`, sob um router ja autenticado.
  */
-export function mergeRequestRoutes({ db }: AppDeps): Router {
+export function mergeRequestRoutes({ db, realtime }: AppDeps): Router {
   const router = express.Router();
   // O merge carrega o documento ja mesclado (pode ser grande).
   router.use(express.json({ limit: '25mb' }));
@@ -230,6 +230,12 @@ export function mergeRequestRoutes({ db }: AppDeps): Router {
         entityLabel: mergeRequest.title,
         projectId: project.id,
         details: { source: source.name, target: target.name, commitId: commit.id },
+      });
+      realtime?.notifyDrawingUpdated({
+        tenantId: auth.tenantId,
+        drawingId: mergeRequest.drawingId,
+        kind: 'merged',
+        by: { userId: auth.id, email: auth.email },
       });
       res.json({
         mergeRequest: updated,

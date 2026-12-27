@@ -19,7 +19,7 @@ const DRAWING_BODY_LIMIT = '25mb';
  * Monta as rotas de um desenho por id. Deve ser montada sob um router ja
  * autenticado: todas as acoes usam `req.user.tenantId` para isolar a empresa.
  */
-export function drawingRoutes({ db }: AppDeps): Router {
+export function drawingRoutes({ db, realtime }: AppDeps): Router {
   const router = express.Router();
   router.use(express.json({ limit: DRAWING_BODY_LIMIT }));
 
@@ -65,6 +65,12 @@ export function drawingRoutes({ db }: AppDeps): Router {
       entityLabel: drawing.name,
       projectId: project.id,
       details: { project: project.name, ...(parsed.data.name !== undefined ? { renamed: true } : {}) },
+    });
+    realtime?.notifyDrawingUpdated({
+      tenantId: auth.tenantId,
+      drawingId: drawing.id,
+      kind: 'saved',
+      by: { userId: auth.id, email: auth.email },
     });
     res.json({ drawing });
   });
