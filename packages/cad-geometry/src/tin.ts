@@ -35,14 +35,14 @@ export type TinOptions = Readonly<{
 
 const EDGE_STACK_SIZE = 512;
 
-function orientation(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+export function tinOrientation(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
   // Positivo quando a→b→c gira no sentido anti-horário (eixos matemáticos).
   const l = (ay - cy) * (bx - cx);
   const r = (ax - cx) * (by - cy);
   return Math.abs(l - r) >= 3.3306690738754716e-16 * Math.abs(l + r) ? l - r : 0;
 }
 
-function inCircle(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, px: number, py: number): boolean {
+export function tinInCircle(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, px: number, py: number): boolean {
   const dx = ax - px;
   const dy = ay - py;
   const ex = bx - px;
@@ -242,7 +242,7 @@ export function buildTin(vertices: ReadonlyArray<SurveyVertex>, options: TinOpti
     return empty;
   }
 
-  if (orientation(i0x, i0y, i1x, i1y, i2x, i2y) < 0) {
+  if (tinOrientation(i0x, i0y, i1x, i1y, i2x, i2y) < 0) {
     const swapIndex = i1;
     i1 = i2;
     i2 = swapIndex;
@@ -332,7 +332,7 @@ export function buildTin(vertices: ReadonlyArray<SurveyVertex>, options: TinOpti
       const pl = triangles[al]!;
       const p1 = triangles[bl]!;
 
-      const illegal = inCircle(
+      const illegal = tinInCircle(
         coords[2 * p0]!, coords[2 * p0 + 1]!,
         coords[2 * pr]!, coords[2 * pr + 1]!,
         coords[2 * pl]!, coords[2 * pl + 1]!,
@@ -407,7 +407,7 @@ export function buildTin(vertices: ReadonlyArray<SurveyVertex>, options: TinOpti
     let e = start;
     let q = hullNext[e]!;
 
-    while (orientation(x, y, coords[2 * e]!, coords[2 * e + 1]!, coords[2 * q]!, coords[2 * q + 1]!) >= 0) {
+    while (tinOrientation(x, y, coords[2 * e]!, coords[2 * e + 1]!, coords[2 * q]!, coords[2 * q + 1]!) >= 0) {
       e = q;
 
       if (e === start) {
@@ -430,7 +430,7 @@ export function buildTin(vertices: ReadonlyArray<SurveyVertex>, options: TinOpti
 
     q = hullNext[next]!;
 
-    while (orientation(x, y, coords[2 * next]!, coords[2 * next + 1]!, coords[2 * q]!, coords[2 * q + 1]!) < 0) {
+    while (tinOrientation(x, y, coords[2 * next]!, coords[2 * next + 1]!, coords[2 * q]!, coords[2 * q + 1]!) < 0) {
       t = addTriangle(next, i, q, hullTri[i]!, -1, hullTri[next]!);
       hullTri[i] = legalize(t + 2);
       hullNext[next] = next;
@@ -442,7 +442,7 @@ export function buildTin(vertices: ReadonlyArray<SurveyVertex>, options: TinOpti
     if (e === start) {
       q = hullPrev[e]!;
 
-      while (orientation(x, y, coords[2 * q]!, coords[2 * q + 1]!, coords[2 * e]!, coords[2 * e + 1]!) < 0) {
+      while (tinOrientation(x, y, coords[2 * q]!, coords[2 * q + 1]!, coords[2 * e]!, coords[2 * e + 1]!) < 0) {
         t = addTriangle(q, i, e, -1, hullTri[e]!, hullTri[q]!);
         legalize(t + 2);
         hullTri[q] = t;
