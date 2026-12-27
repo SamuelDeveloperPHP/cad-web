@@ -61,6 +61,7 @@ type CadRibbonProps = Readonly<{
   onExport(): void;
   onExportSvg(): void;
   onExportDxf(): void;
+  onPlot(): void;
   onExportCsv(): void;
   attributeDisplay: "normal" | "on" | "off";
   onAttributeDisplayChange(mode: "normal" | "on" | "off"): void;
@@ -191,6 +192,7 @@ export function CadRibbon(props: CadRibbonProps) {
     { label: "JSON", icon: Upload, onSelect: props.onExport, title: "Exportar JSON" },
     { label: "SVG", icon: Upload, onSelect: props.onExportSvg, title: "Exportar SVG" },
     { label: "DXF", icon: Upload, onSelect: props.onExportDxf, title: "Exportar DXF (R12, R2000 ou R2018)" },
+    { label: "PDF / Imprimir", icon: Upload, onSelect: props.onPlot, title: "Plotar em PDF vetorial ou imprimir (Ctrl+P)" },
     { label: "Atributos (CSV)", icon: Upload, onSelect: props.onExportCsv, title: "Exportar a lista de atributos dos blocos" }
   ];
   const displayLabels = { normal: "Normal", on: "Mostrar todos", off: "Ocultar todos" } as const;

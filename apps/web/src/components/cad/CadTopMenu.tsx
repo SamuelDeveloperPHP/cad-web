@@ -1,4 +1,4 @@
-import { ChevronDown, Cloud, FileDown, FilePlus2, FileUp, FolderOpen, Frame, LayoutTemplate, ListOrdered, Redo2, Save, Undo2 } from "lucide-react";
+import { ChevronDown, Cloud, FileDown, FilePlus2, FileUp, FolderOpen, Frame, LayoutTemplate, ListOrdered, Printer, Redo2, Save, Undo2 } from "lucide-react";
 
 type CadTopMenuProps = Readonly<{
   documentName: string;
@@ -14,6 +14,7 @@ type CadTopMenuProps = Readonly<{
   onImportDxf(): void;
   onExportSvg(): void;
   onExportDxf(): void;
+  onPlot(): void;
   onCloud(): void;
   onUndo(): void;
   onRedo(): void;
@@ -88,8 +89,12 @@ export function CadTopMenu(props: CadTopMenuProps) {
             <button type="button" role="menuitem" onClick={props.onSave}>Exportar JSON</button>
             <button type="button" role="menuitem" onClick={props.onExportSvg}>Exportar SVG</button>
             <button type="button" role="menuitem" onClick={props.onExportDxf}>Exportar DXF…</button>
+            <button type="button" role="menuitem" onClick={props.onPlot}>Exportar PDF…</button>
           </div>
         </div>
+        <button className="cad-qat-btn" type="button" onClick={props.onPlot} title="Plotar / Imprimir (Ctrl+P): PDF vetorial em escala">
+          <Printer size={17} />
+        </button>
         <span className="cad-qat-sep" />
         <button className="cad-qat-btn" type="button" onClick={props.onCloud} title="Nuvem: salvar e abrir no servidor">
           <Cloud size={17} />
