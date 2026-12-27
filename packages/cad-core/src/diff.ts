@@ -1,4 +1,4 @@
-import type { CadDocument, CadEntity } from "./index";
+import type { CadDocument, CadEntity, CadLayout } from "./index";
 import { stableStringify } from "./jsonStable";
 
 /** Resultado da comparacao entre dois documentos, entidade a entidade (por id). */
@@ -6,6 +6,12 @@ export type DocumentDiff = Readonly<{
   added: ReadonlyArray<CadEntity>;
   removed: ReadonlyArray<CadEntity>;
   modified: ReadonlyArray<Readonly<{ before: CadEntity; after: CadEntity }>>;
+  // Layouts (espaço de papel) comparados por id; o layout inteiro conta como uma unidade.
+  layouts: Readonly<{
+    added: ReadonlyArray<CadLayout>;
+    removed: ReadonlyArray<CadLayout>;
+    modified: ReadonlyArray<Readonly<{ before: CadLayout; after: CadLayout }>>;
+  }>;
 }>;
 
 // Indexa as entidades pelo id para comparar os dois documentos em O(n).
@@ -44,6 +50,19 @@ export function diffDocuments(previous: CadDocument, next: CadDocument): Documen
       removed.push(entity);
     }
   }
+
+  return { added, removed, modified, layouts: diffLayouts(previous.layouts ?? [], next.layouts ?? []) };
+}
+
+function diffLayouts(previous: ReadonlyArray<CadLayout>, next: ReadonlyArray<CadLayout>): DocumentDiff["layouts"] {
+  const before = new Map(previous.map((layout) => [layout.id, layout]));
+  const after = new Map(next.map((layout) => [layout.id, layout]));
+  const added = next.filter((layout) => !before.has(layout.id));
+  const removed = previous.filter((layout) => !after.has(layout.id));
+  const modified = next.flatMap((layout) => {
+    const old = before.get(layout.id);
+    return old !== undefined && stableStringify(old) !== stableStringify(layout) ? [{ before: old, after: layout }] : [];
+  });
 
   return { added, removed, modified };
 }

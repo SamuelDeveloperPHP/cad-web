@@ -1825,3 +1825,100 @@ button {
   background: none;
   vertical-align: middle;
 }
+
+/* Abas Modelo / layouts (espaço de papel). */
+.cad-layout-tabs {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 24;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  max-width: 100%;
+  padding: 0 6px;
+  overflow-x: auto;
+  border-top: 1px solid var(--cad-border);
+  border-right: 1px solid var(--cad-border);
+  border-top-right-radius: 8px;
+  background: var(--cad-panel-rail);
+  font-size: 12px;
+}
+
+.cad-layout-tab-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.cad-layout-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--cad-text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cad-layout-tab:hover:not(:disabled) {
+  color: var(--cad-text-strong);
+  background: var(--cad-surface);
+}
+
+.cad-layout-tab.active {
+  border-bottom-color: var(--cad-accent);
+  background: var(--cad-active-bg);
+  color: var(--cad-text-strong);
+}
+
+.cad-layout-tab.add {
+  padding: 5px 8px;
+}
+
+.cad-layout-info {
+  align-self: center;
+  padding: 0 10px;
+  color: var(--cad-text-muted);
+  white-space: nowrap;
+}
+
+.cad-layout-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 210px;
+  padding: 4px;
+  border: 1px solid var(--cad-border);
+  border-radius: 8px;
+  background: var(--cad-panel-raised);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.cad-layout-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cad-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cad-layout-menu button:hover:not(:disabled) {
+  background: var(--cad-surface);
+}
+
+.cad-layout-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.cad-layout-menu button.danger {
+  color: var(--cad-danger);
+}

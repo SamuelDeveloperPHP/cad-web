@@ -1,5 +1,5 @@
 import type { AttributeDefinition, CadDocument, EntityId, TextEntity } from "@cad-web/cad-core";
-import type { HatchIslandStyle, Point2D, SnapEntity, SnapResult } from "@cad-web/cad-geometry";
+import type { BoundingBox, HatchIslandStyle, Point2D, SnapEntity, SnapResult } from "@cad-web/cad-geometry";
 import type { ToolPointerEvent } from "./ToolEvent";
 import type { CadCommand, CadPreview } from "./ToolResult";
 
@@ -92,6 +92,8 @@ export interface ToolContext {
   // Valores digitados são multiplicados por ele antes de virar geometria; 1 mantém o comportamento antigo.
   readonly unitScale: number;
   // Preenchido no editor de blocos: o bloco em edição e os blocos que não podem ser inseridos nele (ciclo).
+  // Preenchido ao editar um layout (espaço de papel): o que a janela nova mostra do modelo (limites e unidade).
+  readonly layout?: Readonly<{ id: string; modelBounds: BoundingBox | null; modelUnits: CadDocument["units"] }> | null;
   readonly blockEdit?: Readonly<{ name: string; forbiddenBlockNames: ReadonlySet<string> }> | null;
 
   setPreview(preview: CadPreview | null): void;

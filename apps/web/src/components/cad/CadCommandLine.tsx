@@ -18,6 +18,7 @@ const toolPrompts: Record<ActiveCadTool, string> = {
   line: "[Line] Specify first point",
   polyline: "[Polyline] Specify first point",
   rectangle: "[Rectangle] Specify first corner",
+  viewport: "[Viewport] Specify first corner",
   circle: "[Circle] Specify center point",
   arc: "[Arc] Specify start point or ce for center",
   ellipse: "[Ellipse] Specify center point",

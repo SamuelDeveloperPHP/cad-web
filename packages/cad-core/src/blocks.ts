@@ -186,6 +186,7 @@ export function transformEntityByMatrix(entity: CadEntity, matrix: Matrix2D): Ca
       return transformHatchByMatrix(entity, matrix);
     case "dimension":
     case "block":
+    case "viewport":
       return null;
   }
 }

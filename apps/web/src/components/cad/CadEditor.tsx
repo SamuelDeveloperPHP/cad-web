@@ -19,6 +19,8 @@ import { CadAttributeDialogs } from "./CadBlockPanel";
 import { CadSheetDialog } from "./CadSheetDialog";
 import { CadPlotDialog } from "./CadPlotDialog";
 import { CadSheetListDialog } from "./CadSheetListDialog";
+import { CadLayoutDialog } from "./CadLayoutDialog";
+import { CadLayoutTabs } from "./CadLayoutTabs";
 import { CadTemplateDialog, type TemplateDialogMode } from "./CadTemplateDialog";
 
 type DisplayUnitInput = ConstructorParameters<typeof ChangeDisplayUnitCommand>[0];
@@ -47,6 +49,7 @@ export function CadEditor() {
   const [sheetDialog, setSheetDialog] = useState(false);
   const [sheetList, setSheetList] = useState(false);
   const [plotDialog, setPlotDialog] = useState(false);
+  const [layoutDialog, setLayoutDialog] = useState(false);
   // Depois de inserir uma folha, o desenho é enquadrado quando o documento novo chegar.
   const zoomAfterSheet = useRef(false);
   const cad = useCadStore();
@@ -156,7 +159,7 @@ export function CadEditor() {
     storeDxfExportChoices(choices);
     setDxfExporting(true);
 
-    exportDxfDocument(cad.document, choices)
+    exportDxfDocument(cad.modelDocument, choices)
       .then((result) => {
         const filename = "cad-web-drawing.dxf";
         downloadBlob(result.blob, filename);
@@ -189,7 +192,7 @@ export function CadEditor() {
 
   // Exportar e abrir esperam o fim da edição de bloco, para não gravar o conteúdo do bloco como desenho.
   const confirmLargeExport = () => !cad.isBlockedByBlockEdit() && (
-    cad.document.entities.length <= 50000 ||
+    cad.modelDocument.entities.length <= 50000 ||
     window.confirm("Atencao: exportar mais de 50.000 entidades pode causar travamento temporario no navegador. Deseja prosseguir?")
   );
 
@@ -201,24 +204,30 @@ export function CadEditor() {
         canRedo={cad.canRedo}
         onNew={() => {
           if (!cad.isBlockedByBlockEdit()) {
+            cad.openLayout(null);
             setTemplateDialog("new");
           }
         }}
-        onSheetList={() => setSheetList(true)}
+        onSheetList={() => {
+          cad.openLayout(null);
+          setSheetList(true);
+        }}
         onSheet={() => {
           if (!cad.isBlockedByBlockEdit()) {
+            cad.openLayout(null);
             setSheetDialog(true);
           }
         }}
         onTemplates={() => {
           if (!cad.isBlockedByBlockEdit()) {
+            cad.openLayout(null);
             setTemplateDialog("apply");
           }
         }}
         onOpen={handleImportClick}
         onSave={() => {
           if (confirmLargeExport()) {
-            downloadCadDocument(cad.document);
+            downloadCadDocument(cad.modelDocument);
           }
         }}
         onImportSvg={handleImportSvgClick}
@@ -227,7 +236,7 @@ export function CadEditor() {
         onPlot={handleOpenPlot}
         onExportSvg={() => {
           if (confirmLargeExport()) {
-            downloadSvgDocument(cad.document);
+            downloadSvgDocument(cad.modelDocument);
           }
         }}
         onCloud={() => {
@@ -247,16 +256,16 @@ export function CadEditor() {
         onClear={cad.clearDocument}
         onExport={() => {
           if (confirmLargeExport()) {
-            downloadCadDocument(cad.document);
+            downloadCadDocument(cad.modelDocument);
           }
         }}
         onExportSvg={() => {
           if (confirmLargeExport()) {
-            downloadSvgDocument(cad.document);
+            downloadSvgDocument(cad.modelDocument);
           }
         }}
         onExportCsv={() => {
-          if (confirmLargeExport() && !downloadAttributesCsv(cad.document)) {
+          if (confirmLargeExport() && !downloadAttributesCsv(cad.modelDocument)) {
             window.alert("Nenhuma inserção com atributos no desenho.");
           }
         }}
@@ -268,6 +277,7 @@ export function CadEditor() {
         onImportDxf={handleImportDxfClick}
         onExportDxf={handleOpenDxfExport}
         onPlot={handleOpenPlot}
+        onNewLayout={() => setLayoutDialog(true)}
         activeLayerName={activeLayerName}
         activeLayerVisible={activeLayer?.visible ?? true}
         activeLayerLocked={activeLayer?.locked ?? false}
@@ -297,6 +307,7 @@ export function CadEditor() {
             <button className="cad-viewport-chip" type="button" title="Estilo visual">Wireframe 2D</button>
           </div>
           <CadCanvas cad={cad} />
+          <CadLayoutTabs cad={cad} onNew={() => setLayoutDialog(true)} />
           {cad.blockEdit !== null && (
             <div className="cad-block-editor-bar" role="region" aria-label="Editor de bloco">
               <span>
@@ -437,6 +448,7 @@ export function CadEditor() {
 
       <CadAttributeDialogs cad={cad} />
 
+      {layoutDialog && <CadLayoutDialog cad={cad} onClose={() => setLayoutDialog(false)} />}
       {plotDialog && <CadPlotDialog cad={cad} onClose={() => setPlotDialog(false)} />}
       {sheetList && <CadSheetListDialog cad={cad} onClose={() => setSheetList(false)} />}
 

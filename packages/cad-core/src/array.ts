@@ -23,6 +23,7 @@ import {
   type Vector2D
 } from "@cad-web/cad-geometry";
 import { moveHatch, rotateHatch } from "./hatchEntity";
+import { moveViewport, rotateViewport } from "./viewport";
 import type {
   AlignedDimensionDef,
   AngularDimensionDef,
@@ -107,6 +108,10 @@ export function cloneCadEntityWithOffset(
 
   if (entity.type === "hatch") {
     return { ...moveHatch(entity, offset), id: newId };
+  }
+
+  if (entity.type === "viewport") {
+    return { ...moveViewport(entity, offset), id: newId };
   }
 
   if (entity.type === "spline") {
@@ -358,6 +363,10 @@ export function rotateCadEntityAroundCenter(
     return { ...rotateHatch(entity, rotationMatrix(angleRadians, center), angleRadians), id: newId };
   }
 
+  if (entity.type === "viewport") {
+    return { ...rotateViewport(entity, center, angleRadians), id: newId };
+  }
+
   if (entity.type === "spline") {
     const rotate = (point: Point2D) => rotatePointAroundCenter(point, center, angleRadians);
     return {
@@ -560,6 +569,10 @@ function referencePointForEntity(entity: CadEntity): Point2D {
 
   if (entity.type === "hatch") {
     return entity.loops[0]?.points[0] ?? { x: 0, y: 0 };
+  }
+
+  if (entity.type === "viewport") {
+    return { x: entity.x, y: entity.y };
   }
 
   if (entity.type === "polyline") {

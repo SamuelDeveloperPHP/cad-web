@@ -15,6 +15,7 @@ import {
 } from "@cad-web/cad-geometry";
 import { expandBlockReference, type BlockAnnotationContext } from "./blocks";
 import { hatchBoundingBox } from "./hatchEntity";
+import { viewportBoundingBox } from "./viewport";
 import type { BlockDefinition, BlockReferenceEntity, CadDocument, CadEntity, DimensionEntity, DimensionStyle } from "./index";
 
 /**
@@ -174,6 +175,10 @@ function computeEntityBoundingBox(entity: CadEntity): BoundingBox {
 
   if (entity.type === "hatch") {
     return hatchBoundingBox(entity);
+  }
+
+  if (entity.type === "viewport") {
+    return viewportBoundingBox(entity);
   }
 
   if (entity.type === "text") {

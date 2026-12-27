@@ -3,6 +3,7 @@ import type { LineType } from "./lineTypes";
 import { createDimensionStyleFromPreset, getDimensionStylePresetById } from "./dimensionStylePresets";
 import { mirrorBlockReference } from "./blocks";
 import { mirrorHatch, moveHatch, rotateHatch, scaleHatch, stretchHatch } from "./hatchEntity";
+import { mirrorViewport, moveViewport, rotateViewport, scaleViewport, stretchViewport } from "./viewport";
 
 export type EntityId = string;
 
@@ -237,7 +238,45 @@ export type HatchEntity = BaseEntity & Readonly<{
   islands?: HatchIslandStyle;
 }>;
 
-export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity | HatchEntity;
+// Janela de um layout (espaço de papel) para o modelo: um retângulo no papel (mm, Y para baixo) que mostra o
+// modelo numa escala fixa. Só existe dentro de `CadLayout.entities`, nunca no modelo.
+export type ViewportEntity = BaseEntity & Readonly<{
+  type: "viewport";
+  // Canto superior esquerdo e tamanho do retângulo, em mm de papel.
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  // Ponto do modelo (unidade do documento) que fica no centro do retângulo.
+  center: Point2D;
+  // Escala papel:modelo, adimensional (1:100 = 0,01; 2:1 = 2); independe da unidade do documento.
+  scale: number;
+  // Escala e enquadramento travados (nem a edição por esta janela nem a ferramenta de vista os alteram).
+  locked?: boolean;
+  // Camadas congeladas só nesta janela (o resto do desenho não muda).
+  frozenLayerIds?: ReadonlyArray<string>;
+  // Moldura desenhada no papel; ausente = visível.
+  showFrame?: boolean;
+}>;
+
+export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity | HatchEntity | ViewportEntity;
+
+// Tamanho do papel de um layout em mm; `format`/`orientation` só informam (o tamanho manda).
+export type LayoutPaper = Readonly<{
+  widthMm: number;
+  heightMm: number;
+  format?: "A0" | "A1" | "A2" | "A3" | "A4" | "custom";
+  orientation?: "landscape" | "portrait";
+}>;
+
+// Espaço de papel: as entidades estão em mm de papel (Y para baixo, origem no canto superior esquerdo da folha) e
+// as janelas (`viewport`) mostram o modelo. Camadas, blocos e estilos são os do desenho.
+export type CadLayout = Readonly<{
+  id: string;
+  name: string;
+  paper: LayoutPaper;
+  entities: ReadonlyArray<CadEntity>;
+}>;
 
 export type CadLayer = Readonly<{
   id: string;
@@ -268,6 +307,8 @@ export type CadDocument = Readonly<{
   blocks?: ReadonlyArray<BlockDefinition>;
   // Exibição dos atributos nas inserções; ausente = "normal".
   attributeDisplay?: AttributeDisplayMode;
+  // Layouts (espaço de papel); ausente em documentos anteriores (nenhum layout).
+  layouts?: ReadonlyArray<CadLayout>;
 }>;
 
 export * from "./lineTypes";
@@ -1592,6 +1633,10 @@ export function moveEntity(entity: CadEntity, displacement: Point2D): CadEntity 
     return moveHatch(entity, displacement);
   }
 
+  if (entity.type === "viewport") {
+    return moveViewport(entity, displacement);
+  }
+
   return entity;
 }
 
@@ -1734,6 +1779,10 @@ export function rotateEntity(entity: CadEntity, pivot: Point2D, angleRadians: nu
     return rotateHatch(entity, rotationMatrix(angleRadians, pivot), angleRadians);
   }
 
+  if (entity.type === "viewport") {
+    return rotateViewport(entity, pivot, angleRadians);
+  }
+
   if (entity.type === "text") {
     // O rotate gira o ponto de inserção pelo pivô e soma o ângulo à linha de base.
     const matrix = rotationMatrix(angleRadians, pivot);
@@ -1839,6 +1888,10 @@ export function scaleEntity(entity: CadEntity, pivot: Point2D, factor: number): 
     return scaleHatch(entity, matrix, factor);
   }
 
+  if (entity.type === "viewport") {
+    return scaleViewport(entity, pivot, factor);
+  }
+
   if (entity.type === "text") {
     // O scale move o ponto de inserção e multiplica a altura; a rotação se mantém.
     return {
@@ -1928,6 +1981,10 @@ export function mirrorEntity(entity: CadEntity, axisStart: Point2D, axisEnd: Poi
 
   if (entity.type === "hatch") {
     return mirrorHatch(entity, matrix);
+  }
+
+  if (entity.type === "viewport") {
+    return mirrorViewport(entity, matrix);
   }
 
   if (entity.type === "spline") {
@@ -2083,6 +2140,10 @@ export function stretchEntity(entity: CadEntity, window: BoundingBox, displaceme
   if (entity.type === "hatch") {
     // Os vértices dentro da janela andam; os arcos (bulges) acompanham o vértice de partida.
     return stretchHatch(entity, window, move);
+  }
+
+  if (entity.type === "viewport") {
+    return stretchViewport(entity, window, displacement);
   }
 
   if (entity.type === "dimension") {
@@ -2675,3 +2736,5 @@ export * from "./array";
 export * from "./blocks";
 export { detectHatchBoundary, hatchBoundaryPaths, selectedHatchBoundary } from "./hatchBoundary";
 export { hatchArea, hatchBoundingBox, hatchFamilies, hatchFillLoopIndexes, hatchPatternFill, hatchSeedPoint, transformHatchByMatrix } from "./hatchEntity";
+export * from "./viewport";
+export * from "./layouts";

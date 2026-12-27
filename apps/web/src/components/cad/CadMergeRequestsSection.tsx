@@ -150,7 +150,7 @@ export function CadMergeRequestsSection({ cad, drawingId, permissions, onError, 
       if (result.merged === null) {
         setConflictMrId(mr.id);
         onError(
-          `${result.conflicts.length} conflito(s) de entidade. Use "aceitar origem" para resolver.`,
+          `${result.conflicts.length} conflito(s) de entidade ou layout. Use "aceitar origem" para resolver.`,
         );
         return;
       }

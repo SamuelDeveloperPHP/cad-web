@@ -83,6 +83,11 @@ export class ObjectSnapService implements SnapService {
       candidates = nearestCandidates(candidates, event.worldPoint, MAX_SNAP_CANDIDATES);
     }
 
+    // A janela de layout (viewport) oferece os snaps do seu retângulo (cantos, meios das arestas, interseções).
+    if (candidates.some((entity) => entity.type === "viewport")) {
+      candidates = candidates.map((entity): CadEntity => (entity.type === "viewport" ? { id: entity.id, layerId: entity.layerId, type: "rectangle", x: entity.x, y: entity.y, width: entity.width, height: entity.height } : entity));
+    }
+
     // As entidades extras da ferramenta ativa entram junto dos candidatos do índice espacial.
     const allCandidates = extraEntities.length > 0
       ? [...(candidates as ReadonlyArray<SnapEntity>), ...extraEntities]

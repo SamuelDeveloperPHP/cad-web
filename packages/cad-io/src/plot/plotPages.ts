@@ -1,10 +1,10 @@
 import { blockReferenceMatrix, documentBoundingBox, findBlockDefinition, listSheets, sheetFormatSpec, type CadDocument, type SheetFormat, type SheetOrientation } from "@cad-web/cad-core";
-import { transformPoint, type BoundingBox } from "@cad-web/cad-geometry";
+import { convertUnit, transformPoint, type BoundingBox } from "@cad-web/cad-geometry";
 
 /**
  * Planejamento das páginas de plotagem: o que entra em cada página (janela do desenho), em que escala e onde
  * fica no papel. Função pura; o PDF é gerado a partir deste plano. Unidades: o desenho em mm (como o kernel) e o
- * papel em mm; `scale` é "mm de papel por mm de desenho" (1:100 = 0,01).
+ * papel em mm; `scale` é "mm de papel por unidade do desenho" (em desenho em mm, 1:100 = 0,01; em metros, 1:100 = 10).
  */
 
 export type PlotPaperFormat = SheetFormat | "A5" | "Letter" | "Legal" | "Tabloid";
@@ -29,6 +29,8 @@ export type PlotPaper = Readonly<
 export type PlotArea = Readonly<
   // As folhas do desenho (todas ou as escolhidas), uma página por folha, no tamanho e na escala da folha.
   | { kind: "sheets"; ids?: ReadonlyArray<string>; order?: "position" | "document" }
+  // Os layouts (espaço de papel), uma página por layout, no tamanho do papel e com as janelas na escala fixa.
+  | { kind: "layouts"; ids?: ReadonlyArray<string> }
   | { kind: "extents" }
   | { kind: "window"; bounds: BoundingBox }
 >;
@@ -66,6 +68,8 @@ export type PlotPage = Readonly<{
   // Retângulo do papel em que se imprime, em mm a partir do canto superior esquerdo.
   clip: Readonly<{ x: number; y: number; width: number; height: number }>;
   sheetId?: string;
+  // Página de um layout: o conteúdo vem do layout (papel em mm, escala 1) e das janelas sobre o modelo.
+  layoutId?: string;
 }>;
 
 export type PlotPlan = Readonly<{ pages: ReadonlyArray<PlotPage>; warnings: ReadonlyArray<string> }>;
@@ -133,7 +137,23 @@ function planSheets(document: CadDocument, area: Extract<PlotArea, { kind: "shee
   return pages;
 }
 
-function planWindow(bounds: BoundingBox, layout: PlotLayout, label: string, warnings: string[]): PlotPage[] {
+function planLayouts(document: CadDocument, area: Extract<PlotArea, { kind: "layouts" }>): PlotPage[] {
+  return (document.layouts ?? [])
+    .filter((layout) => area.ids === undefined || area.ids.includes(layout.id))
+    .map((layout) => ({
+      label: `Layout ${layout.name}`,
+      widthMm: layout.paper.widthMm,
+      heightMm: layout.paper.heightMm,
+      window: { minX: 0, minY: 0, maxX: layout.paper.widthMm, maxY: layout.paper.heightMm },
+      scale: 1,
+      offsetX: 0,
+      offsetY: 0,
+      clip: { x: 0, y: 0, width: layout.paper.widthMm, height: layout.paper.heightMm },
+      layoutId: layout.id
+    }));
+}
+
+function planWindow(bounds: BoundingBox, layout: PlotLayout, label: string, warnings: string[], mmPerUnit: number): PlotPage[] {
   const windowWidth = Math.max(bounds.maxX - bounds.minX, 1e-6);
   const windowHeight = Math.max(bounds.maxY - bounds.minY, 1e-6);
   const { widthMm, heightMm } = plotPaperSize(layout.paper, windowWidth / windowHeight);
@@ -150,7 +170,8 @@ function planWindow(bounds: BoundingBox, layout: PlotLayout, label: string, warn
   }
 
   const numerator = layout.scale.numerator ?? 1;
-  const scale = numerator / layout.scale.denominator;
+  // 1:N é papel por desenho; o desenho está na unidade do documento, então converte para mm de papel por unidade.
+  const scale = (numerator / layout.scale.denominator) * mmPerUnit;
   const paperWindowWidth = windowWidth * scale;
   const paperWindowHeight = windowHeight * scale;
 
@@ -202,7 +223,13 @@ export function planPlot(document: CadDocument, area: PlotArea, layout: PlotLayo
 
   let pages: PlotPage[] = [];
 
-  if (area.kind === "sheets") {
+  if (area.kind === "layouts") {
+    pages = planLayouts(document, area);
+
+    if (pages.length === 0) {
+      warnings.push("O desenho não tem layouts para plotar.");
+    }
+  } else if (area.kind === "sheets") {
     pages = planSheets(document, area, warnings);
 
     if (pages.length === 0) {
@@ -214,7 +241,7 @@ export function planPlot(document: CadDocument, area: PlotArea, layout: PlotLayo
     if (bounds === null || bounds.maxX - bounds.minX < 0 || bounds.maxY - bounds.minY < 0) {
       warnings.push("Não há nada para plotar.");
     } else {
-      pages = planWindow(bounds, layout, area.kind === "window" ? "Janela" : "Desenho", warnings);
+      pages = planWindow(bounds, layout, area.kind === "window" ? "Janela" : "Desenho", warnings, convertUnit(1, document.units, "mm"));
     }
   }
 

@@ -524,15 +524,15 @@ export function listSheets(document: CadDocument, order: "position" | "document"
   return rows.flatMap((row) => [...row].sort((first, second) => left(first) - left(second)));
 }
 
-function sheetLabel(number: number, last: number, format: "n/N" | "n"): string {
+export function sheetLabel(number: number, last: number, format: "n/N" | "n"): string {
   return format === "n" ? String(number) : `${number}/${last}`;
 }
 
-function drawingNumber(prefix: string, number: number): string {
+export function drawingNumber(prefix: string, number: number): string {
   return `${prefix}${String(number).padStart(2, "0")}`;
 }
 
-function normalizedStart(numbering: SheetNumbering): number {
+export function normalizedStart(numbering: SheetNumbering): number {
   const start = numbering.start ?? 1;
   return Number.isFinite(start) ? Math.max(0, Math.min(9999, Math.floor(start))) : 1;
 }

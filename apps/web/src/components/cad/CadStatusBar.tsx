@@ -42,6 +42,7 @@ const toolLabels: Record<ActiveCadTool, string> = {
   line: "Line",
   polyline: "Polyline",
   rectangle: "Rectangle",
+  viewport: "Viewport",
   circle: "Circle",
   arc: "Arc",
   ellipse: "Ellipse",

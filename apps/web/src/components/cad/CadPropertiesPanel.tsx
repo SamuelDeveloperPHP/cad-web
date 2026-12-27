@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
+import { VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportScale, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
 import { HATCH_PATTERNS, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
 import { workingLengthFormat } from "../../services/workingUnits";
 
@@ -342,6 +342,8 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
           <PropertyRow label="Angle"><PropertyInput value={visualSegmentAngle((entity as any).start, (entity as any).end).toFixed(2) + "°"} readOnly /></PropertyRow>
         </>
       )}
+
+      {entity.type === "viewport" && <ViewportProperties cad={cad} viewport={entity} locked={isLocked} onUpdate={(patch) => handleUpdateSingle(entity.id, patch)} />}
 
       {entity.type === "rectangle" && (
         <>
@@ -800,5 +802,94 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
         </>
       )}
     </div>
+  );
+}
+
+
+// Propriedades da janela (viewport) de um layout: escala e enquadramento do modelo, trava e camadas congeladas.
+// O retângulo está em mm de papel (unidade do layout); o centro é um ponto do modelo, na unidade de trabalho dele.
+function ViewportProperties({ cad, viewport, locked, onUpdate }: { cad: CadStore; viewport: ViewportEntity; locked: boolean; onUpdate: (patch: Partial<ViewportEntity>) => void }) {
+  const paper = workingLengthFormat(cad.document);
+  const model = workingLengthFormat(cad.modelDocument);
+  const frozen = new Set(viewport.frozenLayerIds ?? []);
+  const label = viewportScaleLabel(viewport.scale);
+  const isStandard = VIEWPORT_STANDARD_SCALES.some((scale) => scale.label === label);
+  const readOnly = locked || viewport.locked === true;
+  const [custom, setCustom] = useState(false);
+
+  const fit = () => {
+    const bounds = documentBoundingBox(cad.modelDocument);
+
+    if (bounds === null) {
+      return;
+    }
+
+    onUpdate({ scale: fitViewportScale(viewport.width, viewport.height, bounds, cad.modelDocument.units), center: { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 } });
+  };
+
+  return (
+    <>
+      <PropertyRow label="Escala">
+        <select
+          aria-label="Escala da janela"
+          disabled={readOnly}
+          value={custom || !isStandard ? "custom" : label}
+          onChange={(event) => {
+            if (event.target.value === "custom") {
+              setCustom(true);
+              return;
+            }
+
+            setCustom(false);
+            const ratio = parseViewportScale(event.target.value);
+
+            if (ratio !== null) {
+              onUpdate({ scale: ratio });
+            }
+          }}
+          style={{ width: '100%', background: 'var(--cad-bg-dark)', color: 'var(--cad-text)', border: '1px solid var(--cad-border)', fontSize: '11px', padding: '2px' }}
+        >
+          {VIEWPORT_STANDARD_SCALES.map((scale) => <option key={scale.label} value={scale.label}>{scale.label}</option>)}
+          <option value="custom">{isStandard ? "Personalizada…" : `Personalizada (${label})`}</option>
+        </select>
+      </PropertyRow>
+      {(custom || !isStandard) && (
+        <PropertyRow label="Escala (n:m)"><PropertyInput value={label} readOnly={readOnly} onChange={(text) => { const ratio = parseViewportScale(text); if (ratio !== null) onUpdate({ scale: ratio }); }} /></PropertyRow>
+      )}
+      <PropertyRow label={`Centro X (${model.unit})`}><PropertyInput value={model.format(viewport.center.x)} readOnly={readOnly} type="number" onChange={(text) => onUpdate({ center: { ...viewport.center, x: model.parse(text, viewport.center.x) } })} /></PropertyRow>
+      <PropertyRow label={`Centro Y (${model.unit})`}><PropertyInput value={model.format(viewport.center.y === 0 ? 0 : -viewport.center.y)} readOnly={readOnly} type="number" onChange={(text) => { const y = model.parse(text, viewport.center.y === 0 ? 0 : -viewport.center.y); onUpdate({ center: { ...viewport.center, y: y === 0 ? 0 : -y } }); }} /></PropertyRow>
+      <PropertyRow label="X (mm)"><PropertyInput value={paper.format(viewport.x)} type="number" onChange={(text) => onUpdate({ x: paper.parse(text, viewport.x) })} /></PropertyRow>
+      <PropertyRow label="Y (mm)"><PropertyInput value={paper.format(viewport.y)} type="number" onChange={(text) => onUpdate({ y: paper.parse(text, viewport.y) })} /></PropertyRow>
+      <PropertyRow label="Largura (mm)"><PropertyInput value={paper.format(viewport.width)} type="number" onChange={(text) => { const width = paper.parse(text, viewport.width); if (width >= 1) onUpdate({ width }); }} /></PropertyRow>
+      <PropertyRow label="Altura (mm)"><PropertyInput value={paper.format(viewport.height)} type="number" onChange={(text) => { const height = paper.parse(text, viewport.height); if (height >= 1) onUpdate({ height }); }} /></PropertyRow>
+      <PropertyRow label="Travada">
+        <input type="checkbox" aria-label="Janela travada" checked={viewport.locked === true} onChange={(event) => onUpdate({ locked: event.target.checked })} />
+      </PropertyRow>
+      <PropertyRow label="Moldura">
+        <input type="checkbox" aria-label="Mostrar a moldura da janela" checked={viewport.showFrame !== false} onChange={(event) => onUpdate({ showFrame: event.target.checked })} />
+      </PropertyRow>
+      <div style={{ padding: '4px 8px', fontSize: '11px', color: 'var(--cad-text-muted)' }}>Camadas congeladas nesta janela</div>
+      <div style={{ padding: '0 8px 6px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+        {cad.document.layers.map((layer) => (
+          <label key={layer.id} style={{ fontSize: '11px', display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <input
+              type="checkbox"
+              aria-label={`Congelar ${layer.name} na janela`}
+              checked={frozen.has(layer.id)}
+              onChange={(event) => {
+                const next = new Set(frozen);
+                if (event.target.checked) next.add(layer.id); else next.delete(layer.id);
+                onUpdate({ frozenLayerIds: [...next] });
+              }}
+            />
+            {layer.name}
+          </label>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: '6px', padding: '6px 8px' }}>
+        <button type="button" className="cad-cloud-btn" disabled={readOnly || cad.modelDocument.entities.length === 0} onClick={fit} title="Escolhe a maior escala padrão em que o modelo cabe e o centraliza">Ajustar à extensão</button>
+        <button type="button" className="cad-cloud-btn" onClick={() => cad.goToViewportModel(viewport)} title="Abre o Modelo enquadrando o que esta janela mostra">Ir ao modelo</button>
+      </div>
+    </>
   );
 }

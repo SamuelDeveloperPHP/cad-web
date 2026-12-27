@@ -44,6 +44,8 @@ type EllipseShape = Readonly<{
 }>;
 type PolylineShape = Readonly<{ type: "polyline"; points: ReadonlyArray<Point2D>; closed: boolean }>;
 type RectangleShape = Readonly<{ type: "rectangle"; x: number; y: number; width: number; height: number; rotation?: number }>;
+// A janela de layout (viewport) edita-se como um retângulo sem rotação, em mm de papel.
+type ViewportShape = Readonly<{ type: "viewport"; x: number; y: number; width: number; height: number }>;
 type TextShape = Readonly<{ type: "text"; position: Point2D }>;
 type SplineShape = Readonly<{
   type: "spline";
@@ -52,11 +54,11 @@ type SplineShape = Readonly<{
   fitPoints?: ReadonlyArray<Point2D> | undefined;
 }>;
 
-export type GripEntityShape = LineShape | CircleShape | ArcShape | EllipseShape | PolylineShape | RectangleShape | TextShape | SplineShape;
+export type GripEntityShape = LineShape | CircleShape | ArcShape | EllipseShape | PolylineShape | RectangleShape | ViewportShape | TextShape | SplineShape;
 
 export type GripVertexOptions = Readonly<{ canAdd: boolean; canRemove: boolean }>;
 
-const GRIP_TYPES: ReadonlySet<string> = new Set(["line", "circle", "arc", "ellipse", "polyline", "rectangle", "text", "spline"]);
+const GRIP_TYPES: ReadonlySet<string> = new Set(["line", "circle", "arc", "ellipse", "polyline", "rectangle", "viewport", "text", "spline"]);
 const HALF_PI = Math.PI / 2;
 const MIN_SIZE = 1e-9;
 
@@ -89,6 +91,7 @@ export function getEntityGripPoints(entity: GripEntityShape): ReadonlyArray<Enti
       }));
       return [...vertices, ...segments];
     }
+    case "viewport":
     case "rectangle": {
       const corners = getRectangleCorners(entity);
       return [
@@ -138,6 +141,7 @@ function updateShape(entity: GripEntityShape, gripId: string, point: Point2D): P
       return updateEllipse(entity, gripId, point);
     case "polyline":
       return updatePolyline(entity, gripId, point);
+    case "viewport":
     case "rectangle":
       return updateRectangle(entity, gripId, point);
     case "text":
@@ -327,8 +331,8 @@ function updatePolyline(polyline: PolylineShape, gripId: string, point: Point2D)
  * Canto: o canto oposto fica fixo; meio da aresta: só a aresta se move. Tudo no referencial local do
  * retângulo (rotação em torno do canto base), que continua retângulo com a mesma rotação.
  */
-function updateRectangle(rectangle: RectangleShape, gripId: string, point: Point2D): Partial<RectangleShape> | null {
-  const rotation = rectangle.rotation ?? 0;
+function updateRectangle(rectangle: RectangleShape | ViewportShape, gripId: string, point: Point2D): Partial<RectangleShape> | null {
+  const rotation = rectangle.type === "rectangle" ? rectangle.rotation ?? 0 : 0;
   const u = { x: Math.cos(rotation), y: Math.sin(rotation) };
   const v = { x: -Math.sin(rotation), y: Math.cos(rotation) };
   const origin = { x: rectangle.x, y: rectangle.y };

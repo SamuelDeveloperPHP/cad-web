@@ -4,6 +4,7 @@ import {
   LineTool,
   PolylineTool,
   RectangleTool,
+  ViewportTool,
   CircleTool,
   ArcTool,
   EllipseTool,
@@ -44,6 +45,7 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new LineTool());
   registry.register(new PolylineTool());
   registry.register(new RectangleTool());
+  registry.register(new ViewportTool());
   registry.register(new CircleTool());
   registry.register(new ArcTool());
   registry.register(new EllipseTool());

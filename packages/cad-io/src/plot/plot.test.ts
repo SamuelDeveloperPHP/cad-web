@@ -1,4 +1,4 @@
-import { addSheetToDocument, createEmptyDocument, type CadDocument, type CadEntity } from "@cad-web/cad-core";
+import { addSheetToDocument, createEmptyDocument, createLayout, type CadDocument, type CadEntity } from "@cad-web/cad-core";
 import { unzlibSync } from "fflate";
 import { writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -160,6 +160,14 @@ describe("planejamento das páginas", () => {
     expect(noTile.warnings[0]).toContain("não cabe");
   });
 
+  it("escala fixa respeita a unidade do desenho (1:100 em metros = 10 mm de papel por metro)", () => {
+    const document: CadDocument = { ...createEmptyDocument("m"), units: "m", entities: [{ id: "l", type: "line", layerId: "layer_0", start: { x: 0, y: 0 }, end: { x: 10, y: 5 } }] };
+    const plan = planPlot(document, { kind: "extents" }, { paper: { format: "A3", orientation: "landscape" }, scale: { kind: "ratio", denominator: 100 }, marginMm: 10, center: true, tile: true });
+
+    expect(plan.pages).toHaveLength(1);
+    expect(plan.pages[0]!.scale).toBeCloseTo(10, 9);
+  });
+
   it("uma página por folha, no tamanho e na escala da folha", () => {
     let document = createEmptyDocument("s");
     document = addSheetToDocument(document, { id: "s1", format: "A1", orientation: "landscape", position: { x: 0, y: 0 }, plotScale: 50, numbering: { drawingPrefix: "ARQ-" }, fields: { TITULO: "Planta" } } as never).document;
@@ -259,5 +267,89 @@ describe("amostra", () => {
     const extents = (await createPlotPdf(document, { area: { kind: "extents" }, style: PLOT_STYLE_PRESETS[0]!, layout: { paper: { format: "A4", orientation: "auto" }, scale: { kind: "fit" }, marginMm: 10, center: true, tile: true } }))!;
     writeFileSync(`${process.env.PLOT_SAMPLE_DIR}/extensao.pdf`, extents.bytes);
     expect(result.pageCount).toBe(1);
+  });
+});
+
+describe("layouts no PDF", () => {
+  // Comprimento de cada segmento "x y m / x y l" do conteúdo, em mm de papel.
+  function segmentLengths(content: string): number[] {
+    const lengths: number[] = [];
+    const pattern = /([\d.-]+) ([\d.-]+) m\n([\d.-]+) ([\d.-]+) l\n/g;
+    let match: RegExpExecArray | null;
+
+    while ((match = pattern.exec(content)) !== null) {
+      lengths.push(Math.hypot(Number(match[3]) - Number(match[1]), Number(match[4]) - Number(match[2])));
+    }
+
+    return lengths;
+  }
+
+  function documentWithLayout(viewportPatch: Record<string, unknown> = {}): CadDocument {
+    const base = createEmptyDocument("lay");
+    const model: CadDocument = {
+      ...base,
+      layers: [...base.layers, { id: "paredes", name: "PAREDES", color: "#ff0000", visible: true, locked: false, order: 1 }],
+      entities: [
+        { id: "diag", type: "line", layerId: "layer_0", start: { x: 0, y: 0 }, end: { x: 8000, y: 4000 } },
+        { id: "parede", type: "line", layerId: "paredes", start: { x: 0, y: 1000 }, end: { x: 3000, y: 1000 } }
+      ]
+    };
+    const created = createLayout(model, { id: "lay1", name: "Planta", format: "A3", orientation: "landscape", sheet: false, viewport: { id: "vp", ratio: 1 / 100, center: { x: 4000, y: 2000 } } });
+    const layout = created.layout;
+    return {
+      ...created.document,
+      layouts: [{ ...layout, entities: [...layout.entities.map((entity) => (entity.id === "vp" ? { ...entity, ...viewportPatch } : entity)), { id: "nota", type: "line", layerId: "layer_0", start: { x: 20, y: 20 }, end: { x: 70, y: 20 } }] }]
+    } as CadDocument;
+  }
+
+  it("uma página por layout, no papel do layout, com o modelo na escala da janela", async () => {
+    const result = (await createPlotPdf(documentWithLayout(), { area: { kind: "layouts" }, style: PLOT_STYLE_PRESETS[0]! }))!;
+    const info = inspectPdf(result.bytes);
+    const content = info.contents[0]!;
+
+    expect(result.pageCount).toBe(1);
+    expect(result.pages[0]!.layoutId).toBe("lay1");
+    expect(info.mediaBoxes[0]![0]).toBeCloseTo(420 * MM, 2);
+    // 8 m × 4 m a 1:100 = 80 × 40 mm: diagonal de 89,44 mm; a parede tem 30 mm e a nota do papel 50 mm.
+    const lengths = segmentLengths(content);
+    expect(lengths.some((length) => Math.abs(length - 89.443) < 0.01)).toBe(true);
+    expect(lengths.some((length) => Math.abs(length - 30) < 0.01)).toBe(true);
+    expect(lengths.some((length) => Math.abs(length - 50) < 0.01)).toBe(true);
+    // Papel + janela + moldura: pelo menos duas áreas de recorte (a da página e a da janela).
+    expect((content.match(/W n/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect(content).toContain(" re\n");
+  });
+
+  it("a camada congelada na janela não aparece, o resto sim", async () => {
+    const result = (await createPlotPdf(documentWithLayout({ frozenLayerIds: ["paredes"] }), { area: { kind: "layouts" } }))!;
+    const lengths = segmentLengths(inspectPdf(result.bytes).contents[0]!);
+
+    expect(lengths.some((length) => Math.abs(length - 89.443) < 0.01)).toBe(true);
+    expect(lengths.some((length) => Math.abs(length - 30) < 0.01)).toBe(false);
+  });
+
+  it("janela em camada oculta some inteira e showFrame=false tira só a moldura", async () => {
+    const hiddenDocument = documentWithLayout();
+    const hidden: CadDocument = { ...hiddenDocument, layers: hiddenDocument.layers.map((layer) => (layer.id === "layer_viewports" ? { ...layer, visible: false } : layer)) };
+    const hiddenContent = inspectPdf((await createPlotPdf(hidden, { area: { kind: "layouts" } }))!.bytes).contents[0]!;
+    expect(segmentLengths(hiddenContent).some((length) => Math.abs(length - 89.443) < 0.01)).toBe(false);
+
+    const withFrame = inspectPdf((await createPlotPdf(documentWithLayout(), { area: { kind: "layouts" } }))!.bytes).contents[0]!;
+    const noFrame = inspectPdf((await createPlotPdf(documentWithLayout({ showFrame: false }), { area: { kind: "layouts" } }))!.bytes).contents[0]!;
+    // A moldura é um retângulo fechado (quatro segmentos e "h") desenhado por último; sem ela, há um traçado a menos.
+    expect((withFrame.match(/\nS\n/g) ?? []).length).toBe((noFrame.match(/\nS\n/g) ?? []).length + 1);
+  });
+
+  it("escolhe layouts por id e avisa quando não há nenhum", async () => {
+    const document = documentWithLayout();
+    expect((await createPlotPdf(document, { area: { kind: "layouts", ids: ["lay1"] } }))!.pageCount).toBe(1);
+    await expect(createPlotPdf(document, { area: { kind: "layouts", ids: ["nada"] } })).rejects.toThrow("layouts");
+  });
+
+  it("escala fixa por unidade: em metros, 1:100 na janela mostra 1 m como 10 mm", async () => {
+    const base = documentWithLayout();
+    const meters: CadDocument = { ...base, units: "m", entities: base.entities.map((entity) => (entity.type === "line" ? { ...entity, start: { x: entity.start.x / 1000, y: entity.start.y / 1000 }, end: { x: entity.end.x / 1000, y: entity.end.y / 1000 } } : entity)), layouts: base.layouts!.map((layout) => ({ ...layout, entities: layout.entities.map((entity) => (entity.type === "viewport" ? { ...entity, center: { x: 4, y: 2 } } : entity)) })) };
+    const lengths = segmentLengths(inspectPdf((await createPlotPdf(meters, { area: { kind: "layouts" } }))!.bytes).contents[0]!);
+    expect(lengths.some((length) => Math.abs(length - 89.443) < 0.01)).toBe(true);
   });
 });

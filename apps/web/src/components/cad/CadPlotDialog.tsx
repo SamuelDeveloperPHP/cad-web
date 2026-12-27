@@ -30,7 +30,10 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
   const [message, setMessage] = useState<{ error: boolean; lines: ReadonlyArray<string> } | null>(null);
   const cancelled = useRef(false);
 
-  const sheets = useMemo(() => listSheets(cad.document, "position"), [cad.document]);
+  // Folhas e layouts já têm papel e escala próprios: o papel, a escala e a margem do diálogo não valem.
+  const fixedPaper = settings.area === "sheets" || settings.area === "layouts";
+  const layouts = cad.modelDocument.layouts ?? [];
+  const sheets = useMemo(() => listSheets(cad.modelDocument, "position"), [cad.modelDocument]);
   const viewBounds = useMemo(() => {
     const topLeft = screenToWorld({ x: 0, y: 0 }, cad.viewport);
     const bottomRight = screenToWorld({ x: cad.screenSize.width, y: cad.screenSize.height }, cad.viewport);
@@ -49,15 +52,15 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
 
   // Resumo do que vai sair: páginas, tamanho e escala (o plano é puro e barato).
   const plan = useMemo(() => {
-    const { area } = resolvePlotArea(cad.document, settings, world);
-    return planPlot(cad.document, area, {
+    const { area } = resolvePlotArea(cad.modelDocument, settings, world);
+    return planPlot(cad.modelDocument, area, {
       paper: { format: settings.paperFormat, orientation: settings.orientation },
       scale: settings.scaleMode === "ratio" ? { kind: "ratio", denominator: settings.denominator } : { kind: "fit" },
       marginMm: settings.marginMm,
       center: settings.center,
       tile: settings.tile
     });
-  }, [cad.document, settings, world]);
+  }, [cad.modelDocument, settings, world]);
 
   const allStyles = [...PLOT_STYLE_PRESETS, ...userStyles];
   const selectedStyleName = allStyles.find((style) => style.name === settings.style.name)?.name ?? "";
@@ -76,7 +79,7 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
     setMessage(null);
 
     try {
-      const result: PlotResult | null = await plotDocument(cad.document, settings, world, { onProgress: setProgress, shouldCancel: () => cancelled.current });
+      const result: PlotResult | null = await plotDocument(cad.modelDocument, settings, world, { onProgress: setProgress, shouldCancel: () => cancelled.current });
 
       if (result === null) {
         setMessage({ error: false, lines: ["Plotagem cancelada."] });
@@ -110,7 +113,7 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
 
   const addPensFromDrawing = () => {
     const known = new Set(settings.style.pens.map((pen) => normalizeHexColor(pen.color)));
-    const added = documentColors(cad.document).filter((color) => !known.has(color)).map((color): PlotPen => ({ color }));
+    const added = documentColors(cad.modelDocument).filter((color) => !known.has(color)).map((color): PlotPen => ({ color }));
     setPens([...settings.style.pens, ...added]);
   };
 
@@ -142,7 +145,7 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
   };
 
   const isUserStyle = userStyles.some((style) => style.name === settings.style.name);
-  const areaLabel: Record<PlotAreaChoice, string> = { sheets: "Folhas do desenho", extents: "Extensão do desenho", view: "Tela atual", selection: "Objetos selecionados" };
+  const areaLabel: Record<PlotAreaChoice, string> = { sheets: "Folhas do desenho", layouts: "Layouts (espaço de papel)", extents: "Extensão do desenho", view: "Tela atual", selection: "Objetos selecionados" };
 
   return (
     <Modal
@@ -168,13 +171,13 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
           </label>
           <label className="cad-modal-field">
             <span>Papel</span>
-            <select className="cad-cloud-input" aria-label="Formato do papel" disabled={settings.area === "sheets"} value={settings.paperFormat} onChange={(event) => change({ paperFormat: event.target.value as PlotSettings["paperFormat"] })}>
+            <select className="cad-cloud-input" aria-label="Formato do papel" disabled={fixedPaper} value={settings.paperFormat} onChange={(event) => change({ paperFormat: event.target.value as PlotSettings["paperFormat"] })}>
               {PLOT_PAPER_FORMATS.map((format) => <option key={format} value={format}>{format}</option>)}
             </select>
           </label>
           <label className="cad-modal-field">
             <span>Orientação</span>
-            <select className="cad-cloud-input" aria-label="Orientação do papel" disabled={settings.area === "sheets"} value={settings.orientation} onChange={(event) => change({ orientation: event.target.value as PlotSettings["orientation"] })}>
+            <select className="cad-cloud-input" aria-label="Orientação do papel" disabled={fixedPaper} value={settings.orientation} onChange={(event) => change({ orientation: event.target.value as PlotSettings["orientation"] })}>
               <option value="auto">Automática</option>
               <option value="landscape">Paisagem</option>
               <option value="portrait">Retrato</option>
@@ -182,7 +185,7 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
           </label>
           <label className="cad-modal-field">
             <span>Escala</span>
-            <select className="cad-cloud-input" aria-label="Escala da plotagem" disabled={settings.area === "sheets"} value={settings.scaleMode === "fit" ? "fit" : COMMON_PLOT_DENOMINATORS.includes(settings.denominator) ? String(settings.denominator) : "custom"} onChange={(event) => {
+            <select className="cad-cloud-input" aria-label="Escala da plotagem" disabled={fixedPaper} value={settings.scaleMode === "fit" ? "fit" : COMMON_PLOT_DENOMINATORS.includes(settings.denominator) ? String(settings.denominator) : "custom"} onChange={(event) => {
               const value = event.target.value;
               change(value === "fit" ? { scaleMode: "fit" } : value === "custom" ? { scaleMode: "ratio" } : { scaleMode: "ratio", denominator: Number(value) });
             }}>
@@ -191,7 +194,7 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
               <option value="custom">Personalizada…</option>
             </select>
           </label>
-          {settings.scaleMode === "ratio" && settings.area !== "sheets" && !COMMON_PLOT_DENOMINATORS.includes(settings.denominator) && (
+          {settings.scaleMode === "ratio" && !fixedPaper && !COMMON_PLOT_DENOMINATORS.includes(settings.denominator) && (
             <label className="cad-modal-field">
               <span>1 :</span>
               <input className="cad-cloud-input" type="number" min={0.001} step="any" aria-label="Denominador da escala" value={settings.denominator} onChange={(event) => change({ denominator: Math.max(0.001, Number(event.target.value) || 1) })} />
@@ -199,15 +202,51 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
           )}
           <label className="cad-modal-field">
             <span>Margem (mm)</span>
-            <input className="cad-cloud-input" type="number" min={0} max={100} aria-label="Margem do papel" disabled={settings.area === "sheets"} value={settings.marginMm} onChange={(event) => change({ marginMm: Math.max(0, Math.min(100, Number(event.target.value) || 0)) })} />
+            <input className="cad-cloud-input" type="number" min={0} max={100} aria-label="Margem do papel" disabled={fixedPaper} value={settings.marginMm} onChange={(event) => change({ marginMm: Math.max(0, Math.min(100, Number(event.target.value) || 0)) })} />
           </label>
         </div>
 
-        {settings.area !== "sheets" && (
+        {!fixedPaper && (
           <div className="cad-modal-modes">
             <label><input type="checkbox" checked={settings.center} onChange={(event) => change({ center: event.target.checked })} /> Centralizar no papel</label>
             <label><input type="checkbox" checked={settings.tile} onChange={(event) => change({ tile: event.target.checked })} /> Em escala fixa, dividir em várias páginas se não couber</label>
           </div>
+        )}
+
+        {settings.area === "layouts" && (
+          layouts.length === 0 ? (
+            <div className="cad-template-hint">Este desenho ainda não tem layouts. Crie um pelo botão + nas abas, abaixo do desenho. Cada layout sai numa página, no tamanho do papel dele, com as janelas na escala fixa.</div>
+          ) : (
+            <table className="cad-template-table" aria-label="Layouts a plotar">
+              <thead>
+                <tr>
+                  <th>
+                    <input type="checkbox" aria-label="Todos os layouts" checked={settings.layoutIds === null} onChange={(event) => change({ layoutIds: event.target.checked ? null : [] })} />
+                  </th>
+                  <th>Layout</th><th>Papel</th><th>Janelas</th>
+                </tr>
+              </thead>
+              <tbody>
+                {layouts.map((layout) => {
+                  const checked = settings.layoutIds === null || settings.layoutIds.includes(layout.id);
+                  return (
+                    <tr key={layout.id}>
+                      <td>
+                        <input type="checkbox" aria-label={`Plotar o layout ${layout.name}`} checked={checked} onChange={(event) => {
+                          const current = settings.layoutIds ?? layouts.map((entry) => entry.id);
+                          const next = event.target.checked ? [...current, layout.id] : current.filter((id) => id !== layout.id);
+                          change({ layoutIds: next.length === layouts.length ? null : next });
+                        }} />
+                      </td>
+                      <td>{layout.name}</td>
+                      <td>{layout.paper.widthMm} × {layout.paper.heightMm} mm</td>
+                      <td>{layout.entities.filter((entity) => entity.type === "viewport").length}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )
         )}
 
         {settings.area === "sheets" && (
