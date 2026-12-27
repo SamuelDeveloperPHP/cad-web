@@ -593,6 +593,8 @@ class DxfConverter {
         return this.leader(record);
       case "HATCH":
         return this.hatch(record);
+      case "POINT":
+        return this.surveyPoint(record);
       default:
         this.skip(record.type);
         return [];
@@ -606,6 +608,23 @@ class DxfConverter {
       start: this.point(record.num(10, 0), record.num(20, 0)),
       end: this.point(record.num(11, 0), record.num(21, 0))
     }];
+  }
+
+  // POINT: vira um ponto topográfico; a cota Z (grupo 30), quando não nula, entra em metros.
+  private surveyPoint(record: DxfRecord): CadEntity[] {
+    const elevation = this.elevationMeters(record.num(30, 0));
+
+    return [{
+      ...this.base(record, "point"),
+      type: "point",
+      position: this.point(record.num(10, 0), record.num(20, 0)),
+      ...(elevation !== null ? { elevation } : {})
+    }];
+  }
+
+  // Z em unidades do DXF → metros (null quando zero: desenho plano, sem cota).
+  private elevationMeters(z: number): number | null {
+    return Number.isFinite(z) && Math.abs(z) > 1e-12 ? (z * this.scale) / 1000 : null;
   }
 
   private circle(record: DxfRecord, flip: boolean): CadEntity[] {
@@ -704,12 +723,17 @@ class DxfConverter {
       return [];
     }
 
+    // Elevação da polilinha (38 na LWPOLYLINE, 30 no cabeçalho da POLYLINE): curva de nível.
+    const elevation = this.elevationMeters(record.num(record.type === "LWPOLYLINE" ? 38 : 30, 0));
+    const withElevation = elevation !== null ? { elevation } : {};
+
     if (vertices.every((vertex) => Math.abs(vertex.bulge) < EPSILON)) {
       return [{
         ...this.base(record, "polyline"),
         type: "polyline",
         points: vertices.map((vertex) => this.point(vertex.x, vertex.y, flip)),
-        closed: closed && vertices.length >= 3
+        closed: closed && vertices.length >= 3,
+        ...withElevation
       }];
     }
 
@@ -717,7 +741,7 @@ class DxfConverter {
     let run: Point2D[] = [];
     const flush = () => {
       if (run.length >= 2) {
-        entities.push({ ...this.base(record, "polyline"), type: "polyline", points: run, closed: false });
+        entities.push({ ...this.base(record, "polyline"), type: "polyline", points: run, closed: false, ...withElevation });
       }
 
       run = [];

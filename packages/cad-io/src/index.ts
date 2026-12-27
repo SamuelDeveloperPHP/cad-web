@@ -37,3 +37,4 @@ export function serializeBlockAttributesToCsv(document: CadDocument): string {
 }
 export * from "./templateFile";
 export * from "./sheetIndex";
+export * from "./surveyPoints";

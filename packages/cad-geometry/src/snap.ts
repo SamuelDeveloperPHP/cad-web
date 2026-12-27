@@ -24,6 +24,7 @@ import {
 export type SnapType =
   | "endpoint"
   | "insertion"
+  | "node"
   | "midpoint"
   | "center"
   | "quadrant"
@@ -36,6 +37,7 @@ export type SnapSettings = Readonly<{
   enabled: boolean;
   endpoint: boolean;
   insertion: boolean;
+  node: boolean;
   midpoint: boolean;
   center: boolean;
   quadrant: boolean;
@@ -133,7 +135,15 @@ export type SnapTextEntity = Readonly<{
   position: Point2D;
 }>;
 
+// O ponto topográfico expõe apenas a posição (snap Node do AutoCAD).
+export type SnapPointEntity = Readonly<{
+  id: string;
+  type: "point";
+  position: Point2D;
+}>;
+
 export type SnapEntity =
+  | SnapPointEntity
   | SnapSplineEntity
   | SnapTextEntity
   | SnapLineEntity
@@ -147,6 +157,7 @@ export const DEFAULT_SNAP_SETTINGS: SnapSettings = {
   enabled: true,
   endpoint: true,
   insertion: true,
+  node: true,
   midpoint: true,
   center: true,
   quadrant: true,
@@ -160,6 +171,7 @@ export const DEFAULT_SNAP_SETTINGS: SnapSettings = {
 const SNAP_PRIORITY: Record<SnapType, number> = {
   endpoint: 8,
   insertion: 8,
+  node: 8,
   intersection: 7,
   midpoint: 6,
   perpendicular: 5,
@@ -421,6 +433,15 @@ export function getInsertionSnapCandidates(
   return [];
 }
 
+// A posição do ponto topográfico é o seu único ponto de snap (snap Node).
+export function getNodeSnapCandidates(entity: SnapEntity, screenPoint: Point2D, viewport: SnapViewport): ReadonlyArray<SnapCandidate> {
+  if (entity.type === "point") {
+    return [createSnapCandidate("node", entity.position, entity.id, screenPoint, viewport)];
+  }
+
+  return [];
+}
+
 export function getMidpointSnapCandidates(
   entity: SnapEntity,
   screenPoint: Point2D,
@@ -631,6 +652,10 @@ export function findBestSnap(
 
     if (settings.insertion) {
       candidates.push(...getInsertionSnapCandidates(entity, screenPoint, viewport));
+    }
+
+    if (settings.node) {
+      candidates.push(...getNodeSnapCandidates(entity, screenPoint, viewport));
     }
 
     if (settings.midpoint) {

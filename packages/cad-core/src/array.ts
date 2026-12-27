@@ -114,6 +114,10 @@ export function cloneCadEntityWithOffset(
     return { ...moveViewport(entity, offset), id: newId };
   }
 
+  if (entity.type === "point") {
+    return { ...entity, id: newId, position: offsetPoint(entity.position, offset) };
+  }
+
   if (entity.type === "spline") {
     return {
       ...entity,
@@ -367,6 +371,10 @@ export function rotateCadEntityAroundCenter(
     return { ...rotateViewport(entity, center, angleRadians), id: newId };
   }
 
+  if (entity.type === "point") {
+    return { ...entity, id: newId, position: rotatePointAroundCenter(entity.position, center, angleRadians) };
+  }
+
   if (entity.type === "spline") {
     const rotate = (point: Point2D) => rotatePointAroundCenter(point, center, angleRadians);
     return {
@@ -559,7 +567,7 @@ function referencePointForEntity(entity: CadEntity): Point2D {
     return entity.center;
   }
 
-  if (entity.type === "text" || entity.type === "block") {
+  if (entity.type === "text" || entity.type === "block" || entity.type === "point") {
     return entity.position;
   }
 

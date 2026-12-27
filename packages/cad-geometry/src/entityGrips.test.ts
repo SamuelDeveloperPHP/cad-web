@@ -105,6 +105,14 @@ describe("entity grips", () => {
     expect(updateEntityByGrip(flat, "e:0", { x: 3, y: 5 })).toBeNull();
   });
 
+  it("moves a survey point by its single grip and keeps the other fields", () => {
+    const point = { type: "point" as const, position: { x: 1, y: 1 }, elevation: 12.5, name: "P1" };
+
+    expect(getEntityGripPoints(point)).toEqual([{ id: "insert", point: { x: 1, y: 1 }, shape: "square" }]);
+    expect(updateEntityByGrip(point, "insert", { x: 4, y: 5 })).toMatchObject({ position: { x: 4, y: 5 }, elevation: 12.5, name: "P1" });
+    expect(updateEntityByGrip(point, "other", { x: 4, y: 5 })).toBeNull();
+  });
+
   it("moves text by its insertion point", () => {
     const text = { type: "text" as const, position: { x: 1, y: 1 }, content: "A", height: 2 };
 

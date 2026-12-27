@@ -133,6 +133,8 @@ export function entityDistance(entity: CadEntity, point: Point2D, document: CadD
       candidateDistance = entity.controlPoints.length >= 4 ? nearestOnBezierChain(entity.controlPoints, options.worldPoint).distance : Number.POSITIVE_INFINITY;
     } else if (entity.type === "hatch") {
       candidateDistance = distancePointToHatch(options.worldPoint, entity, toleranceWorld);
+    } else if (entity.type === "point") {
+      candidateDistance = distance(options.worldPoint, entity.position);
     } else if (entity.type === "text") {
       // O texto é apanhado clicando em qualquer ponto do seu bloco, não só no contorno.
       candidateDistance = distancePointToText(options.worldPoint, entity);

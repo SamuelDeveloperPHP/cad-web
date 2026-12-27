@@ -1,4 +1,4 @@
-import { hatchFamilies, hatchFillLoopIndexes, hatchPatternFill, resolveDimensionStyle, type CadDocument, type DimensionEntity, type HatchEntity, type TextEntity } from "@cad-web/cad-core";
+import { hatchFamilies, hatchFillLoopIndexes, hatchPatternFill, pointLabelTexts, resolveDimensionStyle, type CadDocument, type DimensionEntity, type HatchEntity, type PointEntity, type TextEntity } from "@cad-web/cad-core";
 import { estimateTextLineWidth, textLayout, buildLinearDimensionGeometry, buildAlignedDimensionGeometry, buildRadiusDimensionGeometry, buildDiameterDimensionGeometry, buildAngularDimensionGeometry, hatchBulgeArc, hatchLoopBulge, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
 import { worldToScreen } from "./viewport";
 import type { Viewport } from "./types";
@@ -251,6 +251,59 @@ export function appendTextGreekingPath(context: CanvasRenderingContext2D, entity
     const endScreen = worldToScreen(end, viewport);
     context.moveTo(startScreen.x, startScreen.y);
     context.lineTo(endScreen.x, endScreen.y);
+  }
+}
+
+// Tamanho do marcador do ponto topográfico na tela, em pixels (não acompanha o zoom, como o ponto do AutoCAD).
+export const POINT_MARKER_PX = 6;
+// Abaixo desta altura de fonte em pixels o rótulo do ponto é omitido (milhares de pontos no zoom aberto).
+export const LOD_POINT_LABEL_MIN_PX = 3;
+
+/**
+ * Desenha um ponto topográfico: marcador de tamanho fixo na tela e, quando o rótulo é legível, o nome e a cota
+ * como texto (derivados pelo kernel, os mesmos do SVG, do DXF e do PDF). O estado de traço vem do chamador.
+ */
+export function renderPointEntity(context: CanvasRenderingContext2D, document: CadDocument, entity: PointEntity, viewport: Viewport): void {
+  const center = worldToScreen(entity.position, viewport);
+  const half = POINT_MARKER_PX / 2;
+  const marker = entity.marker ?? "cross";
+
+  context.save();
+  context.setLineDash([]);
+  context.lineWidth = 1;
+  context.fillStyle = context.strokeStyle;
+  context.beginPath();
+
+  if (marker === "cross") {
+    context.moveTo(center.x - half, center.y - half);
+    context.lineTo(center.x + half, center.y + half);
+    context.moveTo(center.x - half, center.y + half);
+    context.lineTo(center.x + half, center.y - half);
+    context.stroke();
+  } else if (marker === "plus") {
+    context.moveTo(center.x - half, center.y);
+    context.lineTo(center.x + half, center.y);
+    context.moveTo(center.x, center.y - half);
+    context.lineTo(center.x, center.y + half);
+    context.stroke();
+  } else if (marker === "dot") {
+    context.arc(center.x, center.y, half * 0.6, 0, Math.PI * 2);
+    context.fill();
+  } else {
+    context.arc(center.x, center.y, half, 0, Math.PI * 2);
+    context.stroke();
+  }
+
+  context.restore();
+
+  if (entity.label === undefined || entity.label === "none") {
+    return;
+  }
+
+  for (const label of pointLabelTexts(document, entity)) {
+    if (label.height * viewport.scale >= LOD_POINT_LABEL_MIN_PX) {
+      renderTextEntity(context, label, viewport);
+    }
   }
 }
 

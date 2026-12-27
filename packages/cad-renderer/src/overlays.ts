@@ -105,6 +105,16 @@ export function renderSnapMarker2D(
     const half = radius * 0.7;
     context.strokeRect(point.x - radius, point.y - radius, half * 2, half * 2);
     context.strokeRect(point.x - radius + half * 0.6, point.y - radius + half * 0.6, half * 2, half * 2);
+  } else if (snapType === "node") {
+    // Nó: círculo com um X dentro (convenção do AutoCAD).
+    const inner = radius * 0.7;
+    context.beginPath();
+    context.arc(point.x, point.y, radius * 0.8, 0, Math.PI * 2);
+    context.moveTo(point.x - inner, point.y - inner);
+    context.lineTo(point.x + inner, point.y + inner);
+    context.moveTo(point.x - inner, point.y + inner);
+    context.lineTo(point.x + inner, point.y - inner);
+    context.stroke();
   } else if (snapType === "midpoint") {
     context.beginPath();
     context.moveTo(point.x, point.y - radius);
@@ -383,6 +393,10 @@ function getSnapLabel(snapType: SnapType): string {
 
   if (snapType === "insertion") {
     return "Insertion";
+  }
+
+  if (snapType === "node") {
+    return "Node";
   }
 
   if (snapType === "midpoint") {

@@ -181,6 +181,10 @@ function computeEntityBoundingBox(entity: CadEntity): BoundingBox {
     return viewportBoundingBox(entity);
   }
 
+  if (entity.type === "point") {
+    return { minX: entity.position.x, minY: entity.position.y, maxX: entity.position.x, maxY: entity.position.y };
+  }
+
   if (entity.type === "text") {
     // O envoltório do texto usa o layout estimado (largura média por caractere) já rotacionado.
     return textBoundingBox(entity);

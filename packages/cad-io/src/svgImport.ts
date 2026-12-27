@@ -5,8 +5,10 @@ import type {
   CadEntity,
   CadLayer,
   DimensionStyle,
+  GeoReference,
   TextEntity
 } from "@cad-web/cad-core";
+import { isValidGeoReference } from "@cad-web/cad-core";
 import {
   IDENTITY_MATRIX,
   affineEllipse,
@@ -53,6 +55,7 @@ type DocumentMeta = Partial<Pick<CadDocument, "units" | "displayUnit" | "activeL
   dimensionStyles?: ReadonlyArray<DimensionStyle>;
   blocks?: unknown;
   attributeDisplay?: unknown;
+  georeference?: unknown;
 };
 
 const INHERITED_PROPERTIES = [
@@ -709,6 +712,7 @@ class SvgImporter {
 
     const blocks = sanitizeBlocks(this.meta?.blocks);
     const attributeDisplay = this.meta?.attributeDisplay === "on" || this.meta?.attributeDisplay === "off" ? this.meta.attributeDisplay : undefined;
+    const georeference = isRecord(this.meta?.georeference) && isValidGeoReference(this.meta!.georeference as unknown as GeoReference) ? (this.meta!.georeference as unknown as GeoReference) : undefined;
 
     const document: CadDocument = {
       schemaVersion: CAD_IO_SCHEMA_VERSION,
@@ -721,6 +725,7 @@ class SvgImporter {
       activeDimensionStyleId,
       ...(blocks.length > 0 ? { blocks } : {}),
       ...(attributeDisplay !== undefined ? { attributeDisplay } : {}),
+      ...(georeference !== undefined ? { georeference } : {}),
       entities: this.entities
     };
 

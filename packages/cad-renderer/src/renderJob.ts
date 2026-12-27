@@ -1,6 +1,6 @@
-import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, lineTypePattern, resolveLineType, type CadDocument, type CadEntity, type DimensionEntity, type HatchEntity, type PolylineEntity, type TextEntity } from "@cad-web/cad-core";
+import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, lineTypePattern, resolveLineType, type CadDocument, type CadEntity, type DimensionEntity, type HatchEntity, type PointEntity, type PolylineEntity, type TextEntity } from "@cad-web/cad-core";
 import type { BoundingBox } from "@cad-web/cad-geometry";
-import { appendTextGreekingPath, LOD_TEXT_MIN_PX, renderDimensionEntity, renderHatchEntity, renderTextEntity } from "./entities";
+import { appendTextGreekingPath, LOD_TEXT_MIN_PX, renderDimensionEntity, renderHatchEntity, renderPointEntity, renderTextEntity } from "./entities";
 import { rotationMatrix, transformPoint, ellipseArcPoints, type Point2D } from "@cad-web/cad-geometry";
 import { DEFAULT_RENDER_STYLE, type RenderStyle, type ScreenSize, type Viewport } from "./types";
 
@@ -45,7 +45,7 @@ type StrokeBucket = {
 };
 
 type SpecialItem = Readonly<{
-  entity: DimensionEntity | TextEntity | PolylineEntity | HatchEntity;
+  entity: DimensionEntity | TextEntity | PolylineEntity | HatchEntity | PointEntity;
   strokeStyle: string;
   lineWidth: number;
   dash: ReadonlyArray<number>;
@@ -311,6 +311,12 @@ export class DocumentRenderJob {
     const override = this.style.overrideStroke === true;
     const color = override ? this.style.strokeColor : entity.color || layer?.color || this.style.strokeColor;
 
+    // O ponto topográfico tem marcador de tamanho fixo na tela: não entra no LOD de ponto-pixel.
+    if (entity.type === "point") {
+      this.specials.push({ entity, strokeStyle: color, lineWidth: 1, dash: NO_DASH });
+      return;
+    }
+
     if (screenExtent < LOD_DOT_THRESHOLD_PX) {
       this.addDot((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, color);
       return;
@@ -475,6 +481,8 @@ export class DocumentRenderJob {
         context.stroke();
       } else if (item.entity.type === "text") {
         renderTextEntity(context, item.entity, this.viewport);
+      } else if (item.entity.type === "point") {
+        renderPointEntity(context, this.document, item.entity, this.viewport);
       }
 
       this.result.renderedEntities += 1;

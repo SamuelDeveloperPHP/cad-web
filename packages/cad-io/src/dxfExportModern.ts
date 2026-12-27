@@ -22,6 +22,7 @@ import {
   type HatchEntity,
   type TextEntity
 } from "@cad-web/cad-core";
+import { pointLabelTexts } from "@cad-web/cad-core";
 import {
   arcVisualAngles,
   hatchLoopBulge,
@@ -601,6 +602,13 @@ class DxfExporter {
     this.gn(code, this.x(point.x));
     this.gn(code + 10, this.y(point.y));
     this.gn(code + 20, 0);
+  }
+
+  // Igual a `point`, com a cota Z (já na unidade de saída).
+  private pointAt(code: number, point: Point2D, z: number): void {
+    this.gn(code, this.x(point.x));
+    this.gn(code + 10, this.y(point.y));
+    this.gn(code + 20, z);
   }
 
   private layerName(layerId: string): string {
@@ -1203,7 +1211,25 @@ class DxfExporter {
           return reject("invalid geometry");
         }
 
-        this.lwpolyline(owner, layer, look, entity.points, entity.closed && entity.points.length >= 3);
+        this.lwpolyline(owner, layer, look, entity.points, entity.closed && entity.points.length >= 3, entity.elevation);
+        return true;
+      }
+      case "point": {
+        if (!finitePoint(entity.position)) {
+          return reject("invalid geometry");
+        }
+
+        this.begin("POINT", owner, layer, look);
+        this.g(100, "AcDbPoint");
+        this.gn(10, this.x(entity.position.x));
+        this.gn(20, this.y(entity.position.y));
+        this.gn(30, entity.elevation === undefined ? 0 : (entity.elevation * 1000) / this.p.scale);
+
+        // O rótulo (nome e cota) vai como TEXT ao lado do ponto.
+        for (const label of pointLabelTexts(this.document, entity)) {
+          this.writeEntity(label, owner, inBlock);
+        }
+
         return true;
       }
       case "rectangle": {
@@ -1385,11 +1411,15 @@ class DxfExporter {
     this.gn(51, endDegrees);
   }
 
-  private lwpolyline(owner: string, layer: string, look: Look | undefined, points: ReadonlyArray<Point2D>, closed: boolean): void {
+  private lwpolyline(owner: string, layer: string, look: Look | undefined, points: ReadonlyArray<Point2D>, closed: boolean, elevation?: number): void {
     this.begin("LWPOLYLINE", owner, layer, look);
     this.g(100, "AcDbPolyline");
     this.g(90, points.length);
     this.g(70, closed ? 1 : 0);
+
+    if (elevation !== undefined && elevation !== 0) {
+      this.gn(38, (elevation * 1000) / this.p.scale);
+    }
 
     for (const point of points) {
       this.gn(10, this.x(point.x));
@@ -1477,12 +1507,14 @@ class DxfExporter {
       this.gn(40, knot);
     }
 
+    const z = entity.elevation === undefined ? 0 : (entity.elevation * 1000) / this.p.scale;
+
     for (const point of control) {
-      this.point(10, point);
+      this.pointAt(10, point, z);
     }
 
     for (const point of fit) {
-      this.point(11, point);
+      this.pointAt(11, point, z);
     }
 
     return true;

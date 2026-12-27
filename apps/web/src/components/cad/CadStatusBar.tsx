@@ -317,6 +317,7 @@ function formatActiveSnaps(settings: SnapSettings): string {
   const activeSnaps = [
     settings.endpoint ? "Endpoint" : null,
     settings.insertion ? "Insertion" : null,
+    settings.node ? "Node" : null,
     settings.midpoint ? "Midpoint" : null,
     settings.center ? "Center" : null,
     settings.quadrant ? "Quadrant" : null,
