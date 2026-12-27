@@ -19,6 +19,8 @@ type CadStatusBarProps = Readonly<{
   activeDimStyleName: string;
   displayUnit: string;
   documentUnits: string;
+  // Coordenadas UTM (E, N em metros) sob o cursor; null quando o desenho não está georreferenciado.
+  utm: Readonly<{ easting: number; northing: number }> | null;
   onSnapSettingsChange(settings: SnapSettings): void;
   onToggleCursorGuides(): void;
   onToggleAxisLines(): void;
@@ -88,6 +90,7 @@ export function CadStatusBar({
   entityCount,
   guideSettings,
   mouseWorld,
+  utm,
   onDisplayUnitChange,
   onSnapSettingsChange,
   onToggleAxisLines,
@@ -121,6 +124,12 @@ export function CadStatusBar({
         <StatusItem label="X" value={formatCoord(mouseWorld.x)} monospace />
         {/* Y com o eixo para cima (AutoCAD); o documento guarda Y para baixo. */}
         <StatusItem label="Y" value={formatCoord(mouseWorld.y === 0 ? 0 : -mouseWorld.y)} monospace />
+        {utm !== null && (
+          <>
+            <StatusItem label="E" value={`${utm.easting.toFixed(3)} m`} monospace />
+            <StatusItem label="N" value={`${utm.northing.toFixed(3)} m`} monospace />
+          </>
+        )}
         <ZoomControl
           zoom={zoom}
           units={documentUnits}
@@ -317,6 +326,7 @@ function formatActiveSnaps(settings: SnapSettings): string {
   const activeSnaps = [
     settings.endpoint ? "Endpoint" : null,
     settings.insertion ? "Insertion" : null,
+    settings.node ? "Node" : null,
     settings.midpoint ? "Midpoint" : null,
     settings.center ? "Center" : null,
     settings.quadrant ? "Quadrant" : null,

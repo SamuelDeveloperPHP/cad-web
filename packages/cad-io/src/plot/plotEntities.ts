@@ -5,6 +5,8 @@ import {
   hatchFillLoopIndexes,
   hatchPatternFill,
   lineTypeInfo,
+  pointLabelHeight,
+  pointLabelTexts,
   resolveLineThickness,
   resolveLineType,
   type CadDocument,
@@ -322,6 +324,28 @@ export class PagePainter {
       case "text":
         this.drawText(entity, color);
         break;
+      case "point": {
+        // Marcador em unidades do desenho (acompanha o rótulo) e o rótulo (nome e cota) como texto.
+        const half = pointLabelHeight(this.document, entity) * 0.4;
+        const { x, y } = entity.position;
+        const marker = entity.marker ?? "cross";
+
+        if (marker === "cross") {
+          this.strokeShape([["M", x - half, y - half], ["L", x + half, y + half], ["M", x - half, y + half], ["L", x + half, y - half]], color, thickness, "solid", false);
+        } else if (marker === "plus") {
+          this.strokeShape([["M", x - half, y], ["L", x + half, y], ["M", x, y - half], ["L", x, y + half]], color, thickness, "solid", false);
+        } else if (marker === "dot") {
+          this.fillShape([...ellipticArcOps({ x, y }, half * 0.5, half * 0.5, 0, 0, TWO_PI, true), ["Z"]], color);
+        } else {
+          this.strokeShape([...ellipticArcOps({ x, y }, half, half, 0, 0, TWO_PI, true), ["Z"]], color, thickness, "solid", false);
+        }
+
+        for (const label of pointLabelTexts(this.document, entity)) {
+          this.drawText(label, color);
+        }
+
+        break;
+      }
       case "block": {
         const next: Inherited = { ...(entity.color !== undefined ? { color: entity.color } : {}), ...(entity.lineThickness !== undefined ? { thickness: entity.lineThickness } : {}), ...(entity.lineType !== undefined ? { lineType: entity.lineType } : {}) };
 

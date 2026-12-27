@@ -1,4 +1,4 @@
-import type { CadDocument } from "@cad-web/cad-core";
+import { translateDocumentToUtm, type CadDocument } from "@cad-web/cad-core";
 import { createDxfExport, encodeDxfBytes, serializeCadDocumentToDxf, type DxfExportDimensionMode, type DxfExportReport, type DxfExportUnit, type DxfExportVersion } from "@cad-web/cad-io";
 import { yieldToMain } from "./cadDocumentStorage";
 
@@ -20,6 +20,8 @@ export type DxfExportChoices = Readonly<{
   version: DxfFileVersion;
   unit: DxfExportUnit;
   dimensions: DxfExportDimensionMode;
+  // Grava as coordenadas UTM reais (só vale em desenho georreferenciado; a origem do desenho deixa de ser (0,0)).
+  utm?: boolean;
 }>;
 
 export const DEFAULT_DXF_EXPORT_CHOICES: DxfExportChoices = { version: "R2018", unit: "auto", dimensions: "native" };
@@ -41,7 +43,8 @@ export function loadDxfExportChoices(): DxfExportChoices {
     return {
       version: VERSIONS.find((value) => value === record.version) ?? DEFAULT_DXF_EXPORT_CHOICES.version,
       unit: UNITS.find((value) => value === record.unit) ?? DEFAULT_DXF_EXPORT_CHOICES.unit,
-      dimensions: DIMENSION_MODES.find((value) => value === record.dimensions) ?? DEFAULT_DXF_EXPORT_CHOICES.dimensions
+      dimensions: DIMENSION_MODES.find((value) => value === record.dimensions) ?? DEFAULT_DXF_EXPORT_CHOICES.dimensions,
+      utm: record.utm === true
     };
   } catch {
     return DEFAULT_DXF_EXPORT_CHOICES;
@@ -60,7 +63,9 @@ export function storeDxfExportChoices(choices: DxfExportChoices): void {
 export type DxfExportResult = Readonly<{ blob: Blob; report: DxfExportReport | null; entities: number }>;
 
 // Gera o DXF cedendo o controle entre fatias; o Blob guarda os pedaços sem concatenar uma string gigante.
-export async function exportDxfDocument(document: CadDocument, choices: DxfExportChoices): Promise<DxfExportResult> {
+export async function exportDxfDocument(source: CadDocument, choices: DxfExportChoices): Promise<DxfExportResult> {
+  const document = choices.utm === true && source.georeference !== undefined ? translateDocumentToUtm(source) : source;
+
   if (choices.version === "R12") {
     await yieldToMain();
     return { blob: new Blob([encodeDxfBytes(serializeCadDocumentToDxf(document))], { type: "application/dxf" }), report: null, entities: document.entities.length };

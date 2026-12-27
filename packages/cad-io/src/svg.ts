@@ -1,4 +1,4 @@
-import { lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type LineEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
+import { lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, pointLabelHeight, pointLabelTexts, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type LineEntity, type PointEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
 import type { CadJsonExportOptions } from "./json";
 import { CAD_IO_APPLICATION, CAD_IO_SCHEMA_VERSION, validateCadDocument } from "./json";
 
@@ -49,7 +49,8 @@ export function* createSvgExportChunks(
         dimensionStyles: document.dimensionStyles,
         activeDimensionStyleId: document.activeDimensionStyleId,
         ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {}),
-        ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {})
+        ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {}),
+        ...(document.georeference !== undefined ? { georeference: document.georeference } : {})
       }))}"`
     : "";
 
@@ -171,6 +172,10 @@ function serializeEntityToSvg(entity: CadEntity, precision: number, document: an
     return serializeHatchToSvg(entity, precision);
   }
 
+  if (entity.type === "point") {
+    return serializePointToSvg(entity, precision, document);
+  }
+
   return "";
 }
 
@@ -236,6 +241,32 @@ function serializeTextToSvg(entity: TextEntity, precision: number): string {
 }
 
 // A spline é uma cadeia de Béziers cúbicas: vira um <path> com comandos C (exato), fechado com Z.
+/**
+ * O ponto topográfico vira um grupo com o marcador (em unidades do desenho, tamanho fixo de 1/4 do rótulo)
+ * e os textos do rótulo; o JSON da entidade em data-cad-entity garante a ida e volta exata.
+ */
+function serializePointToSvg(entity: PointEntity, precision: number, document: CadDocument): string {
+  const half = pointLabelHeight(document, entity) * 0.4;
+  const { x, y } = entity.position;
+  const f = (value: number) => formatNumber(value, precision);
+  const marker = entity.marker ?? "cross";
+  const shapes: string[] = [];
+
+  if (marker === "cross") {
+    shapes.push(`<path d="M ${f(x - half)} ${f(y - half)} L ${f(x + half)} ${f(y + half)} M ${f(x - half)} ${f(y + half)} L ${f(x + half)} ${f(y - half)}" fill="none"/>`);
+  } else if (marker === "plus") {
+    shapes.push(`<path d="M ${f(x - half)} ${f(y)} L ${f(x + half)} ${f(y)} M ${f(x)} ${f(y - half)} L ${f(x)} ${f(y + half)}" fill="none"/>`);
+  } else if (marker === "dot") {
+    shapes.push(`<circle cx="${f(x)}" cy="${f(y)}" r="${f(half * 0.5)}" fill="currentColor"/>`);
+  } else {
+    shapes.push(`<circle cx="${f(x)}" cy="${f(y)}" r="${f(half)}" fill="none"/>`);
+  }
+
+  const texts = pointLabelTexts(document, entity).map((text) => serializeTextToSvg(text, precision));
+
+  return `<g id="${escapeSvgAttribute(entity.id)}" data-entity-type="point" data-layer-id="${escapeSvgAttribute(entity.layerId)}">${shapes.join("")}${texts.join("")}</g>`;
+}
+
 function serializeSplineToSvg(entity: SplineEntity, precision: number): string {
   const chain = entity.controlPoints;
   const point = (p: { x: number; y: number }) => `${formatNumber(p.x, precision)} ${formatNumber(p.y, precision)}`;
@@ -638,6 +669,19 @@ function calculateEntityBounds(entity: CadEntity, document?: CadDocument): SvgBo
     }
 
     return bounds ?? { minX: entity.position.x, minY: entity.position.y, maxX: entity.position.x, maxY: entity.position.y };
+  }
+
+  if (entity.type === "point") {
+    const half = document === undefined ? 0 : pointLabelHeight(document, entity) * 0.4;
+    let bounds: SvgBounds = { minX: entity.position.x - half, minY: entity.position.y - half, maxX: entity.position.x + half, maxY: entity.position.y + half };
+
+    if (document !== undefined) {
+      for (const label of pointLabelTexts(document, entity)) {
+        bounds = mergeBounds(bounds, calculateEntityBounds(label, document));
+      }
+    }
+
+    return bounds;
   }
 
   // As janelas de layout não são exportadas no SVG do modelo; a caixa é o próprio retângulo.

@@ -1,0 +1,687 @@
+import {
+  buildTin,
+  contourToBezier,
+  convertUnit,
+  filterTin,
+  generateContours,
+  latLonToUtm,
+  planContourLabels,
+  polylineLength,
+  simplifyContour,
+  surfaceElevationRange,
+  tinSurfaceEdges,
+  utmToLatLon,
+  type ContourLine,
+  type GeodeticDatum,
+  type LatLon,
+  type Point2D,
+  type SurveyVertex,
+  type TinSurface,
+  type UtmCoordinate
+} from "@cad-web/cad-geometry";
+import { moveEntity, type CadCommand, type CadDocument, type CadEntity, type CadLayer, type GeoReference, type PointEntity, type PolylineEntity, type SplineEntity, type TextEntity } from "./index";
+
+/**
+ * Topografia: georreferência (UTM), pontos topográficos e geração de curvas de nível sobre a TIN.
+ * As cotas (Z) são sempre em metros; x e y seguem a unidade do desenho.
+ */
+
+// ------------------------------------------------------------------------------------------------
+// Georreferência
+// ------------------------------------------------------------------------------------------------
+
+const unitToMeters = (document: CadDocument): number => convertUnit(1, document.units, "m");
+
+/** Coordenada UTM (metros) de um ponto do desenho; null quando o desenho não está georreferenciado. */
+export function modelToUtm(document: CadDocument, point: Point2D): Readonly<{ easting: number; northing: number }> | null {
+  const reference = document.georeference;
+
+  if (reference === undefined) {
+    return null;
+  }
+
+  const k = unitToMeters(document);
+
+  return { easting: reference.originEasting + point.x * k, northing: reference.originNorthing - point.y * k };
+}
+
+/** Ponto do desenho que corresponde a uma coordenada UTM (metros); null sem georreferência. */
+export function utmToModel(document: CadDocument, easting: number, northing: number): Point2D | null {
+  const reference = document.georeference;
+
+  if (reference === undefined) {
+    return null;
+  }
+
+  const k = unitToMeters(document);
+
+  const y = -(northing - reference.originNorthing) / k;
+
+  // O zero positivo evita -0 (que não sobrevive à ida e volta por JSON).
+  return { x: (easting - reference.originEasting) / k, y: y === 0 ? 0 : y };
+}
+
+/** Latitude/longitude de um ponto do desenho (no datum da georreferência). */
+export function modelToLatLon(document: CadDocument, point: Point2D): LatLon | null {
+  const reference = document.georeference;
+  const utm = modelToUtm(document, point);
+
+  if (reference === undefined || utm === null) {
+    return null;
+  }
+
+  return utmToLatLon({ zone: reference.zone, hemisphere: reference.hemisphere, easting: utm.easting, northing: utm.northing }, reference.datum);
+}
+
+/** Georreferência cujo (0,0) do desenho cai na latitude/longitude dada. */
+export function georeferenceFromLatLon(latLon: LatLon, datum: GeodeticDatum, zone?: number): GeoReference {
+  const utm: UtmCoordinate = latLonToUtm(latLon, datum, zone);
+
+  return { datum, zone: utm.zone, hemisphere: utm.hemisphere, originEasting: utm.easting, originNorthing: utm.northing };
+}
+
+export function isValidGeoReference(reference: GeoReference): boolean {
+  return (
+    Number.isInteger(reference.zone) && reference.zone >= 1 && reference.zone <= 60 &&
+    (reference.hemisphere === "N" || reference.hemisphere === "S") &&
+    Number.isFinite(reference.originEasting) && Number.isFinite(reference.originNorthing) &&
+    reference.datum in { SIRGAS2000: 1, WGS84: 1, SAD69: 1 }
+  );
+}
+
+/** Define (ou remove, com null) a georreferência. As entidades não se movem: só muda o que o (0,0) representa. */
+export class SetGeoreferenceCommand implements CadCommand {
+  readonly type = "SetGeoreferenceCommand";
+  readonly description = "Sets the drawing georeference.";
+  private previous: GeoReference | undefined;
+
+  constructor(readonly georeference: GeoReference | null) {}
+
+  get id(): string {
+    return "cmd_set_georeference";
+  }
+
+  execute(document: CadDocument): CadDocument {
+    this.previous = document.georeference;
+    const { georeference: _removed, ...rest } = document;
+
+    return this.georeference === null ? rest : { ...rest, georeference: this.georeference };
+  }
+
+  undo(document: CadDocument): CadDocument {
+    const { georeference: _removed, ...rest } = document;
+
+    return this.previous === undefined ? rest : { ...rest, georeference: this.previous };
+  }
+}
+
+/**
+ * Cópia do desenho com todas as entidades deslocadas para as coordenadas UTM reais (Y para baixo = −Northing),
+ * para exportar em DXF georreferenciado. Blocos ficam como estão (são locais); centros de janela dos layouts
+ * acompanham o deslocamento. Sem georreferência devolve o próprio desenho.
+ */
+export function translateDocumentToUtm(document: CadDocument): CadDocument {
+  const reference = document.georeference;
+
+  if (reference === undefined) {
+    return document;
+  }
+
+  const k = unitToMeters(document);
+  const dx = reference.originEasting / k;
+  const dy = -reference.originNorthing / k;
+  const shift = (point: Point2D): Point2D => ({ x: point.x + dx, y: point.y + dy });
+
+  const displacement = { x: dx, y: dy };
+
+  return {
+    ...document,
+    entities: document.entities.map((entity) => moveEntity(entity, displacement)),
+    ...(document.layouts !== undefined
+      ? {
+          layouts: document.layouts.map((layout) => ({
+            ...layout,
+            entities: layout.entities.map((entity) => (entity.type === "viewport" ? { ...entity, center: shift(entity.center) } : entity))
+          }))
+        }
+      : {})
+  };
+}
+
+// ------------------------------------------------------------------------------------------------
+// Pontos topográficos
+// ------------------------------------------------------------------------------------------------
+
+export const SURVEY_POINTS_LAYER_ID = "layer_survey_points";
+export const CONTOUR_MAJOR_LAYER_ID = "layer_contour_major";
+export const CONTOUR_MINOR_LAYER_ID = "layer_contour_minor";
+export const CONTOUR_TEXT_LAYER_ID = "layer_contour_text";
+export const TIN_LAYER_ID = "layer_tin";
+
+type LayerSpec = Readonly<{ id: string; name: string; color: string; lineThickness?: number; lineType?: CadLayer["lineType"] }>;
+
+const SURVEY_LAYERS: Readonly<Record<string, LayerSpec>> = {
+  [SURVEY_POINTS_LAYER_ID]: { id: SURVEY_POINTS_LAYER_ID, name: "PONTOS_TOPO", color: "#38bdf8" },
+  [CONTOUR_MAJOR_LAYER_ID]: { id: CONTOUR_MAJOR_LAYER_ID, name: "CURVAS_MESTRAS", color: "#e0a46c", lineThickness: 2 },
+  [CONTOUR_MINOR_LAYER_ID]: { id: CONTOUR_MINOR_LAYER_ID, name: "CURVAS_INTERMEDIARIAS", color: "#b8865b", lineThickness: 1 },
+  [CONTOUR_TEXT_LAYER_ID]: { id: CONTOUR_TEXT_LAYER_ID, name: "CURVAS_COTAS", color: "#f2d4a8" },
+  [TIN_LAYER_ID]: { id: TIN_LAYER_ID, name: "TIN", color: "#64748b", lineThickness: 1 }
+};
+
+/** Garante as camadas pedidas (por id ou, na falta, por nome) e devolve o desenho e o id usado de cada uma. */
+export function ensureSurveyLayers(document: CadDocument, ids: ReadonlyArray<string>): Readonly<{ document: CadDocument; layerIds: Readonly<Record<string, string>> }> {
+  const layers = [...document.layers];
+  const layerIds: Record<string, string> = {};
+
+  for (const id of ids) {
+    const spec = SURVEY_LAYERS[id];
+
+    if (spec === undefined) {
+      continue;
+    }
+
+    const known = layers.find((layer) => layer.id === spec.id || layer.name.toLowerCase() === spec.name.toLowerCase());
+
+    if (known !== undefined) {
+      layerIds[id] = known.id;
+      continue;
+    }
+
+    layers.push({ id: spec.id, name: spec.name, color: spec.color, visible: true, locked: false, order: layers.length, ...(spec.lineThickness !== undefined ? { lineThickness: spec.lineThickness } : {}) });
+    layerIds[id] = spec.id;
+  }
+
+  return { document: layers.length === document.layers.length ? document : { ...document, layers }, layerIds };
+}
+
+export type SurveyPointInput = Readonly<{
+  name?: string;
+  easting: number;
+  northing: number;
+  // Cota em metros.
+  elevation: number;
+  code?: string;
+}>;
+
+export type SurveyImportOptions = Readonly<{
+  // Prefixo dos ids das entidades criadas.
+  idPrefix: string;
+  // Georreferência a gravar quando o desenho ainda não tem uma. Sem ela e sem o desenho ter, cria-se UTM
+  // genérico (SIRGAS 2000, fuso 23 Sul) com a origem no canto sudoeste dos dados, arredondado a 100 m.
+  georeference?: GeoReference;
+  label?: PointEntity["label"];
+  marker?: PointEntity["marker"];
+  // Altura do texto do rótulo em unidades do desenho.
+  labelHeight?: number;
+}>;
+
+export type SurveyImportPlan = Readonly<{
+  entities: ReadonlyArray<PointEntity>;
+  // Georreferência que o desenho passa a ter (a nova, ou a que ele já tinha).
+  georeference: GeoReference;
+  // true quando o desenho não tinha georreferência e a importação criou uma.
+  createdGeoreference: boolean;
+  bounds: Readonly<{ minEasting: number; maxEasting: number; minNorthing: number; maxNorthing: number; minElevation: number; maxElevation: number }> | null;
+}>;
+
+/** Pontos UTM (metros) → entidades `point` do desenho, convertidas pela georreferência. */
+export function planSurveyImport(document: CadDocument, points: ReadonlyArray<SurveyPointInput>, options: SurveyImportOptions): SurveyImportPlan {
+  let minE = Infinity;
+  let maxE = -Infinity;
+  let minN = Infinity;
+  let maxN = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+
+  for (const point of points) {
+    minE = Math.min(minE, point.easting);
+    maxE = Math.max(maxE, point.easting);
+    minN = Math.min(minN, point.northing);
+    maxN = Math.max(maxN, point.northing);
+    minZ = Math.min(minZ, point.elevation);
+    maxZ = Math.max(maxZ, point.elevation);
+  }
+
+  const existing = document.georeference;
+  const fallback: GeoReference = options.georeference ?? { datum: "SIRGAS2000", zone: 23, hemisphere: "S", originEasting: 0, originNorthing: 0 };
+  const georeference: GeoReference = existing ?? (points.length === 0 ? fallback : { ...fallback, originEasting: Math.floor(minE / 100) * 100, originNorthing: Math.floor(minN / 100) * 100 });
+  const working: CadDocument = { ...document, georeference };
+  const entities: PointEntity[] = [];
+
+  points.forEach((point, index) => {
+    const position = utmToModel(working, point.easting, point.northing)!;
+
+    entities.push({
+      id: `${options.idPrefix}${index + 1}`,
+      type: "point",
+      layerId: SURVEY_POINTS_LAYER_ID,
+      position,
+      elevation: point.elevation,
+      ...(point.name !== undefined && point.name !== "" ? { name: point.name } : {}),
+      ...(point.code !== undefined && point.code !== "" ? { code: point.code } : {}),
+      ...(options.marker !== undefined ? { marker: options.marker } : {}),
+      ...(options.label !== undefined && options.label !== "none" ? { label: options.label } : {}),
+      ...(options.labelHeight !== undefined ? { labelHeight: options.labelHeight } : {})
+    });
+  });
+
+  return {
+    entities,
+    georeference,
+    createdGeoreference: existing === undefined,
+    bounds: points.length === 0 ? null : { minEasting: minE, maxEasting: maxE, minNorthing: minN, maxNorthing: maxN, minElevation: minZ, maxElevation: maxZ }
+  };
+}
+
+/** Acrescenta os pontos do levantamento (e a camada e a georreferência, se faltarem) com um único desfazer. */
+export class ImportSurveyPointsCommand implements CadCommand {
+  readonly type = "ImportSurveyPointsCommand";
+  readonly description = "Imports survey points.";
+  private before: Pick<CadDocument, "layers" | "georeference"> | null = null;
+
+  constructor(readonly plan: SurveyImportPlan) {}
+
+  get id(): string {
+    return `cmd_import_survey_${this.plan.entities[0]?.id ?? "empty"}`;
+  }
+
+  execute(document: CadDocument): CadDocument {
+    this.before = { layers: document.layers, ...(document.georeference !== undefined ? { georeference: document.georeference } : {}) };
+    const { document: prepared, layerIds } = ensureSurveyLayers(document, [SURVEY_POINTS_LAYER_ID]);
+    const layerId = layerIds[SURVEY_POINTS_LAYER_ID]!;
+    const entities = this.plan.entities.map((entity) => ({ ...entity, layerId }));
+
+    return { ...prepared, georeference: this.plan.georeference, entities: [...prepared.entities, ...entities] };
+  }
+
+  undo(document: CadDocument): CadDocument {
+    const ids = new Set(this.plan.entities.map((entity) => entity.id));
+    const { georeference: _current, ...rest } = document;
+    const restored = { ...rest, layers: this.before?.layers ?? document.layers, entities: document.entities.filter((entity) => !ids.has(entity.id)) };
+
+    return this.before?.georeference === undefined ? restored : { ...restored, georeference: this.before.georeference };
+  }
+}
+
+/** Pontos do desenho como entradas UTM (para exportar CSV). Só os que têm cota. */
+export function surveyPointsOfDocument(document: CadDocument, entityIds?: ReadonlyArray<string>): SurveyPointInput[] {
+  const wanted = entityIds === undefined ? null : new Set(entityIds);
+  const result: SurveyPointInput[] = [];
+
+  for (const entity of document.entities) {
+    if (entity.type !== "point" || (wanted !== null && !wanted.has(entity.id))) {
+      continue;
+    }
+
+    const utm = modelToUtm(document, entity.position);
+    const k = unitToMeters(document);
+
+    result.push({
+      ...(entity.name !== undefined ? { name: entity.name } : {}),
+      easting: utm === null ? entity.position.x * k : utm.easting,
+      northing: utm === null ? -entity.position.y * k : utm.northing,
+      elevation: entity.elevation ?? 0,
+      ...(entity.code !== undefined ? { code: entity.code } : {})
+    });
+  }
+
+  return result;
+}
+
+/** Altura padrão do rótulo de um ponto: 1,5 m reais (a unidade do desenho define o número). */
+export function pointLabelHeight(document: CadDocument, point: PointEntity): number {
+  return point.labelHeight ?? convertUnit(1.5, "m", document.units);
+}
+
+/** Formata uma cota (metros) como texto, com vírgula decimal. */
+export function formatElevation(value: number, decimals = 2, separator = ","): string {
+  const text = value.toFixed(decimals);
+
+  return separator === "." ? text : text.replace(".", separator);
+}
+
+/**
+ * Textos derivados do rótulo de um ponto (nome em cima à direita, cota embaixo à direita). São geometria
+ * derivada, como a expansão de blocos: não vivem no documento.
+ */
+export function pointLabelTexts(document: CadDocument, point: PointEntity): TextEntity[] {
+  const mode = point.label ?? "none";
+
+  if (mode === "none") {
+    return [];
+  }
+
+  const height = pointLabelHeight(document, point);
+  const offset = height * 0.5;
+  const texts: TextEntity[] = [];
+  const wantsName = (mode === "name" || mode === "both") && point.name !== undefined && point.name !== "";
+  const wantsElevation = (mode === "elevation" || mode === "both") && point.elevation !== undefined;
+
+  if (wantsName) {
+    texts.push({
+      id: `${point.id}~nome`,
+      type: "text",
+      layerId: point.layerId,
+      ...(point.color !== undefined ? { color: point.color } : {}),
+      position: { x: point.position.x + offset, y: point.position.y - offset },
+      content: point.name!,
+      height,
+      horizontalAlign: "left",
+      verticalAlign: "bottom"
+    });
+  }
+
+  if (wantsElevation) {
+    texts.push({
+      id: `${point.id}~cota`,
+      type: "text",
+      layerId: point.layerId,
+      ...(point.color !== undefined ? { color: point.color } : {}),
+      position: { x: point.position.x + offset, y: point.position.y + offset },
+      content: formatElevation(point.elevation!),
+      height,
+      horizontalAlign: "left",
+      verticalAlign: "top"
+    });
+  }
+
+  return texts;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Superfície e curvas de nível
+// ------------------------------------------------------------------------------------------------
+
+export type TerrainSource = Readonly<{
+  vertices: ReadonlyArray<SurveyVertex>;
+  // Ids das entidades de cada vértice (mesma ordem).
+  entityIds: ReadonlyArray<string>;
+}>;
+
+/** Pontos com cota do desenho (todos, ou só os de `entityIds`), como vértices x, y (unidades do desenho) e z (m). */
+export function collectTerrainSource(document: CadDocument, entityIds?: ReadonlyArray<string>): TerrainSource {
+  const wanted = entityIds === undefined ? null : new Set(entityIds);
+  const vertices: SurveyVertex[] = [];
+  const ids: string[] = [];
+
+  for (const entity of document.entities) {
+    if (entity.type !== "point" || entity.elevation === undefined || !Number.isFinite(entity.elevation)) {
+      continue;
+    }
+
+    if (wanted !== null && !wanted.has(entity.id)) {
+      continue;
+    }
+
+    vertices.push({ x: entity.position.x, y: entity.position.y, z: entity.elevation });
+    ids.push(entity.id);
+  }
+
+  return { vertices, entityIds: ids };
+}
+
+export type ContourLabelSettings = Readonly<{
+  enabled: boolean;
+  // Altura do texto em unidades do desenho.
+  textHeight: number;
+  // Distância entre rótulos de uma curva, em unidades do desenho.
+  spacing: number;
+  decimals: number;
+  // Rotular só as curvas mestras (padrão) ou todas.
+  onlyMajor: boolean;
+}>;
+
+export type ContourPlanOptions = Readonly<{
+  // Equidistância das curvas, em metros de cota.
+  interval: number;
+  // Uma curva mestra a cada N curvas (0 = sem mestras).
+  majorEvery: number;
+  baseElevation?: number;
+  minElevation?: number;
+  maxElevation?: number;
+  // "spline" ajusta uma spline cúbica pelos pontos de cada curva; "polyline" mantém os segmentos.
+  smoothing: "polyline" | "spline";
+  // Tolerância de simplificação (unidades do desenho); 0 = nenhuma.
+  simplifyTolerance: number;
+  // Filtros da malha (unidades do desenho; ângulo em graus).
+  maxEdgeLength?: number;
+  minAngleDegrees?: number;
+  boundary?: ReadonlyArray<Point2D>;
+  labels: ContourLabelSettings;
+  // Desenha as arestas da TIN numa camada à parte.
+  drawTin: boolean;
+  idPrefix: string;
+}>;
+
+export type ContourPlan = Readonly<{
+  entities: ReadonlyArray<CadEntity>;
+  stats: Readonly<{
+    sourcePoints: number;
+    duplicatePoints: number;
+    triangles: number;
+    contours: number;
+    majorContours: number;
+    labels: number;
+    minElevation: number | null;
+    maxElevation: number | null;
+    tinEdges: number;
+  }>;
+  // Camadas que recebem as entidades (as de curvas e rótulos entram sempre; a da TIN só quando desenhada).
+  usedLayers: ReadonlyArray<string>;
+  warnings: ReadonlyArray<string>;
+}>;
+
+const EMPTY_STATS: ContourPlan["stats"] = { sourcePoints: 0, duplicatePoints: 0, triangles: 0, contours: 0, majorContours: 0, labels: 0, minElevation: null, maxElevation: null, tinEdges: 0 };
+
+/** Superfície TIN (já filtrada) a partir dos pontos do desenho. */
+const CONTOUR_INTERVALS = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100];
+
+/** Equidistância "redonda" (m) que dá cerca de 10 a 30 curvas entre as cotas mínima e máxima. */
+export function suggestContourInterval(minElevation: number, maxElevation: number): number {
+  const range = maxElevation - minElevation;
+
+  if (!Number.isFinite(range) || range <= 0) {
+    return 1;
+  }
+
+  return CONTOUR_INTERVALS.find((candidate) => range / candidate <= 30) ?? CONTOUR_INTERVALS[CONTOUR_INTERVALS.length - 1]!;
+}
+
+export function buildTerrainSurface(source: TerrainSource, options: Pick<ContourPlanOptions, "maxEdgeLength" | "minAngleDegrees" | "boundary">): TinSurface {
+  const tin = buildTin(source.vertices, { duplicateTolerance: 1e-6 });
+
+  return filterTin(tin, {
+    ...(options.maxEdgeLength !== undefined ? { maxEdgeLength: options.maxEdgeLength } : {}),
+    ...(options.minAngleDegrees !== undefined ? { minAngleDegrees: options.minAngleDegrees } : {}),
+    ...(options.boundary !== undefined ? { boundary: options.boundary } : {})
+  });
+}
+
+/** Gera as entidades das curvas (e rótulos, e TIN) sem alterar o desenho. */
+export function planContours(document: CadDocument, source: TerrainSource, options: ContourPlanOptions): ContourPlan {
+  const warnings: string[] = [];
+
+  if (source.vertices.length < 3) {
+    return { entities: [], stats: { ...EMPTY_STATS, sourcePoints: source.vertices.length }, usedLayers: [], warnings: ["São necessários pelo menos 3 pontos com cota."] };
+  }
+
+  if (!(options.interval > 0)) {
+    return { entities: [], stats: { ...EMPTY_STATS, sourcePoints: source.vertices.length }, usedLayers: [], warnings: ["A equidistância deve ser maior que zero."] };
+  }
+
+  const surface = buildTerrainSurface(source, options);
+  const triangles = surface.triangleIds.length;
+  const base = options.baseElevation ?? 0;
+  const range = surfaceElevationRange(surface);
+
+  if (triangles === 0 || range === null) {
+    return { entities: [], stats: { ...EMPTY_STATS, sourcePoints: source.vertices.length, duplicatePoints: surface.tin.skippedVertices.length }, usedLayers: [], warnings: ["Os pontos formam uma linha ou os filtros removeram todos os triângulos."] };
+  }
+
+  const lines = generateContours(surface, {
+    interval: options.interval,
+    base,
+    ...(options.minElevation !== undefined ? { minElevation: options.minElevation } : {}),
+    ...(options.maxElevation !== undefined ? { maxElevation: options.maxElevation } : {})
+  });
+
+  if (lines.length === 0) {
+    warnings.push("Nenhuma curva cruza a superfície com essa equidistância.");
+  }
+
+  const entities: CadEntity[] = [];
+  const usedLayers = new Set<string>();
+  let counter = 0;
+  let majorCount = 0;
+  let labelCount = 0;
+  const nextId = (kind: string): string => `${options.idPrefix}${kind}${++counter}`;
+  const isMajor = (elevation: number): boolean => options.majorEvery > 0 && Math.round((elevation - base) / options.interval) % options.majorEvery === 0;
+
+  for (const line of lines) {
+    const major = isMajor(line.elevation);
+    const layerId = major ? CONTOUR_MAJOR_LAYER_ID : CONTOUR_MINOR_LAYER_ID;
+    const points = options.simplifyTolerance > 0 ? simplifyContour(line.points, line.closed, options.simplifyTolerance) : line.points;
+    const shaped: ContourLine = { elevation: line.elevation, points, closed: line.closed };
+    const wantsLabel = options.labels.enabled && (!options.labels.onlyMajor || major);
+    const plan = wantsLabel
+      ? planContourLabels(shaped, { spacing: options.labels.spacing, gap: options.labels.textHeight * (options.labels.decimals + 3) * 0.6 })
+      : { pieces: [{ points, closed: line.closed }], labels: [] };
+
+    if (major) {
+      majorCount++;
+    }
+
+    usedLayers.add(layerId);
+
+    for (const piece of plan.pieces) {
+      if (options.smoothing === "spline" && piece.points.length >= 3) {
+        const chain = contourToBezier(piece.points, piece.closed);
+
+        if (chain.length >= 4) {
+          const spline: SplineEntity = { id: nextId("c"), type: "spline", layerId, controlPoints: chain, closed: piece.closed, fitPoints: piece.points, elevation: line.elevation };
+          entities.push(spline);
+          continue;
+        }
+      }
+
+      const polyline: PolylineEntity = { id: nextId("c"), type: "polyline", layerId, points: piece.points, closed: piece.closed, elevation: line.elevation };
+      entities.push(polyline);
+    }
+
+    for (const label of plan.labels) {
+      const text: TextEntity = {
+        id: nextId("t"),
+        type: "text",
+        layerId: CONTOUR_TEXT_LAYER_ID,
+        position: label.position,
+        content: formatElevation(line.elevation, options.labels.decimals),
+        height: options.labels.textHeight,
+        rotation: label.angle,
+        horizontalAlign: "center",
+        verticalAlign: "middle"
+      };
+
+      entities.push(text);
+      usedLayers.add(CONTOUR_TEXT_LAYER_ID);
+      labelCount++;
+    }
+  }
+
+  let tinEdges = 0;
+
+  if (options.drawTin) {
+    const edges = tinSurfaceEdges(surface);
+
+    for (const [a, b] of edges) {
+      const va = surface.tin.vertices[a]!;
+      const vb = surface.tin.vertices[b]!;
+
+      entities.push({ id: nextId("m"), type: "line", layerId: TIN_LAYER_ID, start: { x: va.x, y: va.y }, end: { x: vb.x, y: vb.y } });
+    }
+
+    tinEdges = edges.length;
+    usedLayers.add(TIN_LAYER_ID);
+  }
+
+  if (surface.tin.skippedVertices.length > 0) {
+    warnings.push(`${surface.tin.skippedVertices.length} ponto(s) repetido(s) em planta foram ignorados (vale o primeiro).`);
+  }
+
+  return {
+    entities,
+    stats: {
+      sourcePoints: source.vertices.length,
+      duplicatePoints: surface.tin.skippedVertices.length,
+      triangles,
+      contours: lines.length,
+      majorContours: majorCount,
+      labels: labelCount,
+      minElevation: range.min,
+      maxElevation: range.max,
+      tinEdges
+    },
+    usedLayers: [...usedLayers],
+    warnings
+  };
+}
+
+/** Comprimento total das curvas geradas (para o resumo), na unidade do desenho. */
+export function contourPlanLength(plan: ContourPlan): number {
+  let total = 0;
+
+  for (const entity of plan.entities) {
+    if (entity.type === "polyline") {
+      total += polylineLength(entity.points, entity.closed);
+    } else if (entity.type === "spline" && entity.fitPoints !== undefined) {
+      total += polylineLength(entity.fitPoints, entity.closed);
+    }
+  }
+
+  return total;
+}
+
+const GENERATED_LAYER_IDS: ReadonlyArray<string> = [CONTOUR_MAJOR_LAYER_ID, CONTOUR_MINOR_LAYER_ID, CONTOUR_TEXT_LAYER_ID, TIN_LAYER_ID];
+
+/**
+ * Acrescenta as curvas ao desenho com um único desfazer. Com `replace`, antes remove o que já existe nas camadas
+ * de curvas, rótulos e TIN (regerar com outros parâmetros); o desfazer devolve tudo como estava.
+ */
+export class GenerateContoursCommand implements CadCommand {
+  readonly type = "GenerateContoursCommand";
+  readonly description = "Generates contour lines from survey points.";
+  private snapshot: Pick<CadDocument, "layers" | "entities"> | null = null;
+
+  constructor(readonly plan: ContourPlan, readonly replace: boolean) {}
+
+  get id(): string {
+    return `cmd_generate_contours_${this.plan.entities[0]?.id ?? "empty"}`;
+  }
+
+  execute(document: CadDocument): CadDocument {
+    this.snapshot = { layers: document.layers, entities: document.entities };
+    const { document: prepared, layerIds } = ensureSurveyLayers(document, this.plan.usedLayers);
+    let entities = prepared.entities;
+
+    if (this.replace) {
+      const generated = new Set(GENERATED_LAYER_IDS.map((id) => layerIds[id] ?? id));
+
+      for (const layer of prepared.layers) {
+        for (const spec of GENERATED_LAYER_IDS) {
+          if (layer.name.toLowerCase() === SURVEY_LAYERS[spec]!.name.toLowerCase()) {
+            generated.add(layer.id);
+          }
+        }
+      }
+
+      entities = entities.filter((entity) => !generated.has(entity.layerId));
+    }
+
+    const added = this.plan.entities.map((entity) => ({ ...entity, layerId: layerIds[entity.layerId] ?? entity.layerId }));
+
+    return { ...prepared, entities: [...entities, ...added] };
+  }
+
+  undo(document: CadDocument): CadDocument {
+    return { ...document, layers: this.snapshot?.layers ?? document.layers, entities: this.snapshot?.entities ?? document.entities };
+  }
+}

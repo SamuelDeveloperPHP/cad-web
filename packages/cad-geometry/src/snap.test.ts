@@ -28,6 +28,16 @@ describe("cad-geometry object snap", () => {
     expect(result.candidate?.type).toBe("insertion");
   });
 
+  it("snaps to the position of a survey point as Node and respects the node toggle", () => {
+    const point: SnapEntity = { id: "pt_a", type: "point", position: { x: 3, y: 4 } };
+    const result = findBestSnap({ x: 3.5, y: 4.2 }, { x: 35, y: 42 }, [point], defaultSettings, viewport);
+
+    expect(result.snapped).toBe(true);
+    expect(result.point).toEqual({ x: 3, y: 4 });
+    expect(result.candidate?.type).toBe("node");
+    expect(findBestSnap({ x: 3.5, y: 4.2 }, { x: 35, y: 42 }, [point], { ...defaultSettings, node: false }, viewport).snapped).toBe(false);
+  });
+
   it("ignores the text insertion point when the insertion snap is off", () => {
     const text: SnapEntity = { id: "text_a", type: "text", position: { x: 3, y: 4 } };
     const result = findBestSnap({ x: 3.5, y: 4.2 }, { x: 35, y: 42 }, [text], { ...defaultSettings, insertion: false }, viewport);

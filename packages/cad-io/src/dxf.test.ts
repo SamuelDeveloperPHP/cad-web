@@ -92,17 +92,25 @@ describe("DXF basics", () => {
     expect(document.entities[2]).toMatchObject({ color: "#00aaff" });
   });
 
+  it("imports POINT as a survey point with the Z coordinate (drawing units) converted to meters", () => {
+    const { document } = importEntities([0, "POINT"], [8, "0"], [10, 5], [20, 3], [30, 12500], [0, "POINT"], [8, "0"], [10, 1], [20, 1]);
+
+    expect(document.entities).toHaveLength(2);
+    expect(document.entities[0]).toMatchObject({ type: "point", position: { x: 5, y: -3 }, elevation: 12.5 });
+    expect((document.entities[1] as { elevation?: number }).elevation).toBeUndefined();
+  });
+
   it("skips paper space, invisible and unsupported entities and reports them", () => {
     const { document, report } = importEntities(
       [0, "LINE"], [8, "0"], [67, 1], [10, 0], [20, 0], [11, 1], [21, 0],
       [0, "LINE"], [8, "0"], [60, 1], [10, 0], [20, 0], [11, 1], [21, 0],
-      [0, "POINT"], [8, "0"], [10, 0], [20, 0],
+      [0, "RAY"], [8, "0"], [10, 0], [20, 0], [11, 1], [21, 0],
       [0, "XLINE"], [8, "0"], [10, 0], [20, 0], [11, 1], [21, 0],
       [0, "LINE"], [8, "0"], [10, 0], [20, 0], [11, 5], [21, 0]
     );
 
     expect(document.entities).toHaveLength(1);
-    expect(report.skipped).toEqual({ "paper space entities": 1, "invisible entities": 1, POINT: 1, XLINE: 1 });
+    expect(report.skipped).toEqual({ "paper space entities": 1, "invisible entities": 1, RAY: 1, XLINE: 1 });
   });
 });
 

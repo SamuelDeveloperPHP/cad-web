@@ -47,6 +47,8 @@ type RectangleShape = Readonly<{ type: "rectangle"; x: number; y: number; width:
 // A janela de layout (viewport) edita-se como um retângulo sem rotação, em mm de papel.
 type ViewportShape = Readonly<{ type: "viewport"; x: number; y: number; width: number; height: number }>;
 type TextShape = Readonly<{ type: "text"; position: Point2D }>;
+// O ponto topográfico tem um só grip: a posição.
+type PointShape = Readonly<{ type: "point"; position: Point2D }>;
 type SplineShape = Readonly<{
   type: "spline";
   controlPoints: ReadonlyArray<Point2D>;
@@ -54,11 +56,11 @@ type SplineShape = Readonly<{
   fitPoints?: ReadonlyArray<Point2D> | undefined;
 }>;
 
-export type GripEntityShape = LineShape | CircleShape | ArcShape | EllipseShape | PolylineShape | RectangleShape | ViewportShape | TextShape | SplineShape;
+export type GripEntityShape = LineShape | CircleShape | ArcShape | EllipseShape | PolylineShape | RectangleShape | ViewportShape | TextShape | PointShape | SplineShape;
 
 export type GripVertexOptions = Readonly<{ canAdd: boolean; canRemove: boolean }>;
 
-const GRIP_TYPES: ReadonlySet<string> = new Set(["line", "circle", "arc", "ellipse", "polyline", "rectangle", "viewport", "text", "spline"]);
+const GRIP_TYPES: ReadonlySet<string> = new Set(["line", "circle", "arc", "ellipse", "polyline", "rectangle", "viewport", "text", "point", "spline"]);
 const HALF_PI = Math.PI / 2;
 const MIN_SIZE = 1e-9;
 
@@ -100,6 +102,7 @@ export function getEntityGripPoints(entity: GripEntityShape): ReadonlyArray<Enti
       ];
     }
     case "text":
+    case "point":
       return [square("insert", entity.position)];
     case "spline":
       return getSplineGripPoints(entity).map((grip) => ({
@@ -145,6 +148,7 @@ function updateShape(entity: GripEntityShape, gripId: string, point: Point2D): P
     case "rectangle":
       return updateRectangle(entity, gripId, point);
     case "text":
+    case "point":
       return gripId === "insert" ? { position: copy(point) } : null;
     case "spline": {
       const update = updateSplineByGrip(entity, gripId, point);

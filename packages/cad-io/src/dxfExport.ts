@@ -7,6 +7,7 @@ import {
   findBlockDefinition,
   hatchPatternFill,
   isAttributeDefinition,
+  pointLabelTexts,
   resolveDimensionStyle,
   type AlignedDimensionDef,
   type AngularDimensionDef,
@@ -303,6 +304,11 @@ function writeEntities(writer: DxfWriter, context: ExportContext, dimensions: Di
   writer.tag(0, "ENDSEC");
 }
 
+// Cota (metros) → unidade do desenho, que é a unidade em que o R12 grava x e y.
+function elevationInDocumentUnits(elevation: number | undefined, context: ExportContext): number {
+  return elevation === undefined ? 0 : convertUnit(elevation, "m", context.document.units);
+}
+
 function layerName(entity: CadEntity, layerNameById: Map<string, string>): string {
   return layerNameById.get(entity.layerId) ?? "0";
 }
@@ -354,6 +360,19 @@ function writeEntity(writer: DxfWriter, entity: CadEntity, context: ExportContex
       writePolyline(writer, entity, layerNameById, rectangleCorners(entity), true);
       break;
     }
+    case "point": {
+      startEntity(writer, "POINT", entity, layerNameById);
+      writer.tag(10, entity.position.x);
+      writer.tag(20, -entity.position.y);
+      writer.tag(30, elevationInDocumentUnits(entity.elevation, context));
+
+      // O rótulo (nome e cota) vai como TEXT ao lado do ponto.
+      for (const label of pointLabelTexts(context.document, entity)) {
+        writeEntity(writer, label, context);
+      }
+
+      break;
+    }
     case "polyline":
       if (entity.filled === true) {
         // Polígono preenchido convexo (seta ou ponto de cota de um bloco): leque de SOLIDs.
@@ -362,14 +381,14 @@ function writeEntity(writer: DxfWriter, entity: CadEntity, context: ExportContex
           writeSolid(writer, entity, layerNameById, first, rest[index]!, rest[index + 1]!);
         }
       } else {
-        writePolyline(writer, entity, layerNameById, entity.points, (entity as PolylineEntity).closed);
+        writePolyline(writer, entity, layerNameById, entity.points, (entity as PolylineEntity).closed, elevationInDocumentUnits(entity.elevation, context));
       }
       break;
     case "ellipse":
       writePolyline(writer, entity, layerNameById, sampleEllipse(entity), isClosedEllipse(entity));
       break;
     case "spline":
-      writePolyline(writer, entity, layerNameById, sampleSpline(entity), (entity as SplineEntity).closed);
+      writePolyline(writer, entity, layerNameById, sampleSpline(entity), (entity as SplineEntity).closed, elevationInDocumentUnits(entity.elevation, context));
       break;
     case "text":
       if (isAttributeDefinition(entity)) {
@@ -497,7 +516,8 @@ function writePolyline(
   entity: CadEntity,
   layerNameById: Map<string, string>,
   points: ReadonlyArray<Point2D>,
-  closed: boolean
+  closed: boolean,
+  elevation = 0
 ): void {
   if (points.length < 2) {
     return;
@@ -513,7 +533,7 @@ function writePolyline(
   writer.tag(66, 1);
   writer.tag(10, 0);
   writer.tag(20, 0);
-  writer.tag(30, 0);
+  writer.tag(30, elevation);
   writer.tag(70, closed ? 1 : 0);
 
   for (const point of points) {
@@ -521,7 +541,7 @@ function writePolyline(
     writer.tag(8, name);
     writer.tag(10, point.x);
     writer.tag(20, -point.y);
-    writer.tag(30, 0);
+    writer.tag(30, elevation);
   }
 
   writer.tag(0, "SEQEND");

@@ -1,9 +1,10 @@
-import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand } from "@cad-web/cad-core";
+import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, modelToUtm, surveyPointsOfDocument } from "@cad-web/cad-core";
 import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useRef, useState } from "react";
 import { useCadStore } from "../../state/useCadStore";
 import { downloadAttributesCsv, downloadCadDocument, downloadSvgDocument, readCadDocumentFile, readDxfDocumentFile, readSvgDocumentFile } from "../../services/cadJsonExport";
 import { DEFAULT_DXF_EXPORT_CHOICES, describeDxfExport, downloadBlob, exportDxfDocument, loadDxfExportChoices, storeDxfExportChoices, type DxfExportChoices } from "../../services/dxfExportService";
+import { downloadSurveyPointsCsv } from "../../services/surveyFiles";
 import { createToolKeyboardEvent } from "../../tools/toolEvents";
 import { CadDxfExportDialog } from "./CadDxfExportDialog";
 import { CadCanvas } from "./CadCanvas";
@@ -20,6 +21,7 @@ import { CadSheetDialog } from "./CadSheetDialog";
 import { CadPlotDialog } from "./CadPlotDialog";
 import { CadSheetListDialog } from "./CadSheetListDialog";
 import { CadLayoutDialog } from "./CadLayoutDialog";
+import { CadSurveyDialogs } from "./CadSurveyDialogs";
 import { CadLayoutTabs } from "./CadLayoutTabs";
 import { CadTemplateDialog, type TemplateDialogMode } from "./CadTemplateDialog";
 
@@ -50,7 +52,7 @@ export function CadEditor() {
   const [sheetList, setSheetList] = useState(false);
   const [plotDialog, setPlotDialog] = useState(false);
   const [layoutDialog, setLayoutDialog] = useState(false);
-  // Depois de inserir uma folha, o desenho é enquadrado quando o documento novo chegar.
+  // Depois de inserir uma folha ou importar pontos, o desenho é enquadrado quando o documento novo chegar.
   const zoomAfterSheet = useRef(false);
   const cad = useCadStore();
   // Controla a abertura do painel de desenhos na nuvem (backend).
@@ -278,6 +280,20 @@ export function CadEditor() {
         onExportDxf={handleOpenDxfExport}
         onPlot={handleOpenPlot}
         onNewLayout={() => setLayoutDialog(true)}
+        onSurvey={(kind) => cad.openSurveyDialog(kind)}
+        onExportSurveyCsv={() => {
+          const selected = cad.selectedEntityIds.length > 0 ? surveyPointsOfDocument(cad.modelDocument, cad.selectedEntityIds) : [];
+          const points = selected.length > 0 ? selected : surveyPointsOfDocument(cad.modelDocument);
+
+          if (points.length === 0) {
+            window.alert("Nenhum ponto topográfico com cota no desenho. Importe pontos antes.");
+          } else if (cad.modelDocument.georeference === undefined) {
+            window.alert("O desenho não tem georreferência: defina-a (Topografia → Georref.) para exportar E/N reais.");
+          } else {
+            downloadSurveyPointsCsv(points);
+          }
+        }}
+        georeferenced={cad.modelDocument.georeference !== undefined}
         activeLayerName={activeLayerName}
         activeLayerVisible={activeLayer?.visible ?? true}
         activeLayerLocked={activeLayer?.locked ?? false}
@@ -343,6 +359,7 @@ export function CadEditor() {
         activeDimStyleName={activeDimStyleName}
         displayUnit={cad.document.displayUnit || cad.document.units}
         documentUnits={cad.document.units}
+        utm={modelToUtm(cad.modelDocument, cad.mouseWorld)}
         onSnapSettingsChange={cad.setSnapSettings}
         onToggleCursorGuides={cad.toggleCursorGuides}
         onToggleAxisLines={cad.toggleAxisLines}
@@ -431,6 +448,7 @@ export function CadEditor() {
         <CadDxfExportDialog
           initialChoices={dxfExportChoices}
           workingUnit={cad.document.displayUnit || cad.document.units}
+          georeferenced={cad.modelDocument.georeference !== undefined}
           busy={dxfExporting}
           onCancel={() => setDxfExportChoices(null)}
           onExport={handleExportDxf}
@@ -447,6 +465,7 @@ export function CadEditor() {
       )}
 
       <CadAttributeDialogs cad={cad} />
+      <CadSurveyDialogs cad={cad} onImported={() => { zoomAfterSheet.current = true; }} />
 
       {layoutDialog && <CadLayoutDialog cad={cad} onClose={() => setLayoutDialog(false)} />}
       {plotDialog && <CadPlotDialog cad={cad} onClose={() => setPlotDialog(false)} />}

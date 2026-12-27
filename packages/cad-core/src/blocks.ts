@@ -180,6 +180,8 @@ export function transformEntityByMatrix(entity: CadEntity, matrix: Matrix2D): Ca
       return transformArc(entity, matrix, linear);
     case "ellipse":
       return transformEllipse(entity, matrix);
+    case "point":
+      return { ...entity, position: map(entity.position) };
     case "text":
       return transformText(entity, matrix, linear);
     case "hatch":

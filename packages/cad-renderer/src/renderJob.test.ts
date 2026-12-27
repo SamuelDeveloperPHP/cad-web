@@ -137,6 +137,25 @@ describe("DocumentRenderJob", () => {
     expect(strokes).toHaveLength(0);
   });
 
+  it("o ponto topográfico tem marcador de tamanho fixo (não vira ponto-pixel) e rótulo só quando legível", () => {
+    const { context, dots, strokes, calls } = createRecordingContext();
+    const point = { id: "pt", layerId: "layer_0", type: "point", position: { x: 100, y: 100 }, elevation: 12.5, name: "P1", label: "both", labelHeight: 10 } as CadEntity;
+    const stats = renderDocument2D(context, documentWith([point]), viewport);
+
+    expect(stats.dotEntities).toBe(0);
+    expect(stats.renderedEntities).toBe(1);
+    expect(dots).toHaveLength(0);
+    // Marcador em cruz: um único stroke de dois traços.
+    expect(strokes.length).toBeGreaterThanOrEqual(1);
+    expect(calls.filter((call) => call === "fillText").length).toBe(2);
+
+    // Longe do zoom, o rótulo (altura 10 → 0,2 px) é omitido, mas o marcador continua visível.
+    const far = createRecordingContext();
+    renderDocument2D(far.context, documentWith([point]), { origin: { x: 0, y: 0 }, scale: 0.02 });
+    expect(far.calls.filter((call) => call === "fillText").length).toBe(0);
+    expect(far.strokes.length).toBeGreaterThanOrEqual(1);
+  });
+
   it("decima vértices de polyline que ficam a menos de meio pixel, preservando o último", () => {
     const wide = Array.from({ length: 1001 }, (_unused, index) => ({ x: index, y: index % 2 === 0 ? 0 : 0.5 }));
     const polyline = { id: "w", layerId: "layer_0", type: "polyline", points: wide, closed: false } as CadEntity;

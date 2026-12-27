@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportScale, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportScale, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
 import { HATCH_PATTERNS, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
 import { workingLengthFormat } from "../../services/workingUnits";
 
@@ -279,6 +279,13 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
     }
   };
   const isText = entity.type === "text";
+  const isPoint = entity.type === "point";
+  // Cota (Z) em metros, a mesma das curvas de nível e dos pontos topográficos.
+  const elevationRow = (current: number | undefined) => (
+    <PropertyRow label="Elevation (m)">
+      <PropertyInput value={current === undefined ? "" : String(current)} readOnly={isLocked} type="number" onChange={val => { const z = val.trim() === "" ? undefined : Number(val.replace(",", ".")); if (z === undefined || Number.isFinite(z)) handleUpdateSingle(entity.id, { elevation: z } as any); }} />
+    </PropertyRow>
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', overflowY: 'auto', opacity: isLocked ? 0.7 : 1 }}>
@@ -311,7 +318,7 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
         />
       </PropertyRow>
 
-      {!isText && <PropertyRow label="Line Type">
+      {!isText && !isPoint && <PropertyRow label="Line Type">
         <select 
           value={(entity as any).lineType ?? ""}
           disabled={isLocked}
@@ -323,7 +330,7 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
         </select>
       </PropertyRow>}
 
-      {!isText && <PropertyRow label="Thickness">
+      {!isText && !isPoint && <PropertyRow label="Thickness">
         <PropertyInput 
           type="number" 
           value={(entity as any).lineThickness ?? cad.document.layers.find(l => l.id === entity.layerId)?.lineThickness ?? 1} 
@@ -368,8 +375,52 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
         </>
       )}
 
+      {entity.type === "point" && (() => {
+        const point = entity;
+        const utm = modelToUtm(cad.modelDocument, point.position);
+        return (
+          <>
+            <PropertyRow label="Name"><PropertyInput value={point.name ?? ""} readOnly={isLocked} onChange={val => handleUpdateSingle(point.id, { name: val === "" ? undefined : val } as any)} /></PropertyRow>
+            <PropertyRow label="Code"><PropertyInput value={point.code ?? ""} readOnly={isLocked} onChange={val => handleUpdateSingle(point.id, { code: val === "" ? undefined : val } as any)} /></PropertyRow>
+            {elevationRow(point.elevation)}
+            <PropertyRow label={unitLabel("Position X")}>
+              <PropertyInput value={len.format(point.position.x)} readOnly={isLocked} type="number" onChange={val => handleUpdateSingle(point.id, { position: { ...point.position, x: len.parse(val, point.position.x) } } as any)} />
+            </PropertyRow>
+            <PropertyRow label={unitLabel("Position Y")}>
+              <PropertyInput value={userY.format(point.position.y)} readOnly={isLocked} type="number" onChange={val => handleUpdateSingle(point.id, { position: { ...point.position, y: userY.parse(val, point.position.y) } } as any)} />
+            </PropertyRow>
+            {utm !== null && (
+              <>
+                <PropertyRow label="Easting (m)"><PropertyInput value={utm.easting.toFixed(3)} readOnly /></PropertyRow>
+                <PropertyRow label="Northing (m)"><PropertyInput value={utm.northing.toFixed(3)} readOnly /></PropertyRow>
+              </>
+            )}
+            <PropertyRow label="Marker">
+              <select value={point.marker ?? "cross"} disabled={isLocked} style={selectStyle(isLocked)} onChange={e => handleUpdateSingle(point.id, { marker: e.target.value } as any)}>
+                <option value="cross">Cross (X)</option>
+                <option value="plus">Plus (+)</option>
+                <option value="dot">Dot</option>
+                <option value="circle">Circle</option>
+              </select>
+            </PropertyRow>
+            <PropertyRow label="Label">
+              <select value={point.label ?? "none"} disabled={isLocked} style={selectStyle(isLocked)} onChange={e => handleUpdateSingle(point.id, { label: e.target.value } as any)}>
+                <option value="none">None</option>
+                <option value="name">Name</option>
+                <option value="elevation">Elevation</option>
+                <option value="both">Name and elevation</option>
+              </select>
+            </PropertyRow>
+            <PropertyRow label={unitLabel("Label Height")}>
+              <PropertyInput value={len.format(pointLabelHeight(cad.modelDocument, point))} readOnly={isLocked} type="number" onChange={val => { const h = len.parse(val, point.labelHeight ?? pointLabelHeight(cad.modelDocument, point)); if (h > 0) handleUpdateSingle(point.id, { labelHeight: h } as any); }} />
+            </PropertyRow>
+          </>
+        );
+      })()}
+
       {entity.type === "polyline" && (
         <>
+          {elevationRow((entity as any).elevation)}
           <PropertyRow label="Closed">
             <select
               value={(entity as any).closed ? "true" : "false"}
@@ -525,6 +576,7 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
         const canRefit = spline.fitPoints !== undefined && spline.fitPoints.length >= (spline.closed ? 2 : 3);
         return (
           <>
+            {elevationRow(spline.elevation)}
             <PropertyRow label="Method">
               {/* Como no AutoCAD, a spline por pontos de ajuste pode virar por vértices de controle (grips nas alças); o inverso não existe. */}
               <select

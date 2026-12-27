@@ -37,3 +37,6 @@ export * from "./splineGrips";
 export * from "./entityGrips";
 export * from "./hatch";
 export * from "./hatchBoundary";
+export * from "./tin";
+export * from "./contours";
+export * from "./utm";

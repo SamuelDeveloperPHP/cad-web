@@ -1,4 +1,4 @@
-import { isLineType, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle } from "@cad-web/cad-core";
+import { isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
 
 export const CAD_IO_APPLICATION = "CAD-WEB";
 export const CAD_IO_SCHEMA_VERSION = "1.0.0";
@@ -31,6 +31,8 @@ export type CadJsonDocument = Readonly<{
   attributeDisplay?: CadDocument["attributeDisplay"];
   // Layouts (espaço de papel); documentos sem layouts não trazem o campo.
   layouts?: ReadonlyArray<CadLayout>;
+  // Georreferência UTM do (0,0) do desenho; ausente = desenho local.
+  georeference?: GeoReference;
   entities: ReadonlyArray<CadEntity>;
 }>;
 
@@ -67,6 +69,7 @@ export function toCadJsonDocument(document: CadDocument, options: CadJsonExportO
     ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {}),
     ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {}),
     ...(document.layouts !== undefined && document.layouts.length > 0 ? { layouts: document.layouts } : {}),
+    ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
     entities: document.entities
   };
 }
@@ -108,6 +111,9 @@ export function* createCadJsonChunks(
   }
   if (nativeDocument.layouts) {
     yield `${indent}"layouts": ${JSON.stringify(nativeDocument.layouts)}${separator}`;
+  }
+  if (nativeDocument.georeference) {
+    yield `${indent}"georeference": ${JSON.stringify(nativeDocument.georeference)}${separator}`;
   }
   yield `${indent}"entities": [${newline}`;
 
@@ -166,7 +172,19 @@ export function validateCadDocument(document: CadDocument): void {
   validateLayerLineStyles(document.layers);
   validateBlockDefinitions(document.blocks);
   validateLayouts(document.layouts);
+  validateGeoReference(document.georeference);
   assertOneOf(document.attributeDisplay, ["normal", "on", "off"], "$.attributeDisplay");
+}
+
+// Georreferência opcional: datum conhecido, fuso 1–60, hemisfério e origem UTM finita.
+function validateGeoReference(reference: unknown): void {
+  if (reference === undefined) {
+    return;
+  }
+
+  if (!isRecord(reference) || !isValidGeoReference(reference as unknown as GeoReference)) {
+    throw new CadIoValidationError("CAD document georeference is invalid", "$.georeference");
+  }
 }
 
 // Layouts são opcionais; se existem, têm id e nome, papel com tamanho positivo e entidades válidas.
@@ -294,6 +312,7 @@ function fromNativeCadJsonDocument(source: Record<string, unknown>): CadDocument
     ...(source.blocks !== undefined ? { blocks: source.blocks as ReadonlyArray<BlockDefinition> } : {}),
     ...(source.attributeDisplay !== undefined ? { attributeDisplay: source.attributeDisplay as NonNullable<CadDocument["attributeDisplay"]> } : {}),
     ...(source.layouts !== undefined ? { layouts: source.layouts as ReadonlyArray<CadLayout> } : {}),
+    ...(source.georeference !== undefined ? { georeference: source.georeference as GeoReference } : {}),
     entities: source.entities as ReadonlyArray<CadEntity>
   };
 
@@ -378,6 +397,11 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
 
   assertString(entity.id, `${path}.id`);
   assertString(entity.layerId, `${path}.layerId`);
+
+  // Cota (m) opcional das curvas de nível.
+  if ((entity.type === "polyline" || entity.type === "spline") && entity.elevation !== undefined) {
+    assertFiniteNumber(entity.elevation, `${path}.elevation`);
+  }
 
   if (entity.type === "line") {
     validatePoint(entity.start, `${path}.start`);
@@ -520,6 +544,29 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
 
   if (entity.type === "hatch") {
     validateHatch(entity as unknown as Record<string, unknown>, path);
+    return;
+  }
+
+  if (entity.type === "point") {
+    validatePoint(entity.position, `${path}.position`);
+
+    if (entity.elevation !== undefined) {
+      assertFiniteNumber(entity.elevation, `${path}.elevation`);
+    }
+
+    for (const field of ["name", "code"] as const) {
+      if (entity[field] !== undefined && typeof entity[field] !== "string") {
+        throw new CadIoValidationError(`Point ${field} must be a string`, `${path}.${field}`);
+      }
+    }
+
+    assertOneOf(entity.marker, ["cross", "plus", "dot", "circle"], `${path}.marker`);
+    assertOneOf(entity.label, ["none", "name", "elevation", "both"], `${path}.label`);
+
+    if (entity.labelHeight !== undefined) {
+      assertPositiveNumber(entity.labelHeight, `${path}.labelHeight`);
+    }
+
     return;
   }
 

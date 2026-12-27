@@ -1,0 +1,651 @@
+import {
+  GenerateContoursCommand,
+  ImportSurveyPointsCommand,
+  SetGeoreferenceCommand,
+  collectTerrainSource,
+  georeferenceFromLatLon,
+  isValidGeoReference,
+  modelToUtm,
+  planContours,
+  planSurveyImport,
+  suggestContourInterval,
+  type ContourPlan,
+  type GeoReference,
+  type PointEntity
+} from "@cad-web/cad-core";
+import { GEODETIC_DATUMS, convertUnit, type GeodeticDatum, type Point2D } from "@cad-web/cad-geometry";
+import { SURVEY_FORMAT_PRESETS, parseSurveyPoints, type SurveyColumn, type SurveyDelimiter } from "@cad-web/cad-io";
+import { useMemo, useState } from "react";
+import { readSurveyTextFile } from "../../services/surveyFiles";
+import type { CadStore } from "../../state/useCadStore";
+import { Modal } from "./CadBlockPanel";
+import { ScaleSelect } from "./CadTemplateDialog";
+
+/**
+ * Janelas da topografia: georreferência (datum, fuso e origem UTM), importar pontos (CSV/TXT com colunas
+ * escolhidas e prévia) e superfície com curvas de nível. A janela só reúne as escolhas; a conversão de
+ * coordenadas, a TIN, as curvas e o desfazer são do kernel (cad-core / cad-geometry).
+ */
+
+// Número digitado com vírgula ou ponto; null quando vazio ou inválido.
+function parseNumber(text: string): number | null {
+  const trimmed = text.trim().replace(",", ".");
+
+  if (trimmed === "") {
+    return null;
+  }
+
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : null;
+}
+
+const DEFAULT_REFERENCE: GeoReference = { datum: "SIRGAS2000", zone: 23, hemisphere: "S", originEasting: 0, originNorthing: 0 };
+
+function DatumFields({ datum, zone, hemisphere, onChange }: {
+  datum: GeodeticDatum;
+  zone: string;
+  hemisphere: "N" | "S";
+  onChange(next: Readonly<{ datum: GeodeticDatum; zone: string; hemisphere: "N" | "S" }>): void;
+}) {
+  return (
+    <div className="cad-modal-grid">
+      <label className="cad-modal-field">
+        <span>Datum</span>
+        <select className="cad-cloud-input" aria-label="Datum" value={datum} onChange={(event) => onChange({ datum: event.target.value as GeodeticDatum, zone, hemisphere })}>
+          {(Object.keys(GEODETIC_DATUMS) as GeodeticDatum[]).map((key) => <option key={key} value={key}>{GEODETIC_DATUMS[key].label}</option>)}
+        </select>
+      </label>
+      <label className="cad-modal-field">
+        <span>Fuso UTM (1–60)</span>
+        <input className="cad-cloud-input" type="number" min={1} max={60} aria-label="Fuso UTM" value={zone} onChange={(event) => onChange({ datum, zone: event.target.value, hemisphere })} />
+      </label>
+      <label className="cad-modal-field">
+        <span>Hemisfério</span>
+        <select className="cad-cloud-input" aria-label="Hemisfério" value={hemisphere} onChange={(event) => onChange({ datum, zone, hemisphere: event.target.value as "N" | "S" })}>
+          <option value="S">Sul</option>
+          <option value="N">Norte</option>
+        </select>
+      </label>
+    </div>
+  );
+}
+
+/** Georreferência: o que o ponto (0,0) do desenho representa no UTM. As entidades não se movem. */
+export function CadGeoreferenceDialog({ cad, onClose }: { cad: CadStore; onClose(): void }) {
+  const current = cad.modelDocument.georeference;
+  const initial = current ?? DEFAULT_REFERENCE;
+  const [datum, setDatum] = useState<GeodeticDatum>(initial.datum);
+  const [zone, setZone] = useState(String(initial.zone));
+  const [hemisphere, setHemisphere] = useState<"N" | "S">(initial.hemisphere);
+  const [easting, setEasting] = useState(String(initial.originEasting));
+  const [northing, setNorthing] = useState(String(initial.originNorthing));
+  const [latitude, setLatitude] = useState("");
+  const [longitude, setLongitude] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const reference = (): GeoReference | null => {
+    const originEasting = parseNumber(easting);
+    const originNorthing = parseNumber(northing);
+    const zoneNumber = Math.round(Number(zone));
+
+    if (originEasting === null || originNorthing === null) {
+      return null;
+    }
+
+    const candidate: GeoReference = { datum, zone: zoneNumber, hemisphere, originEasting, originNorthing };
+    return isValidGeoReference(candidate) ? candidate : null;
+  };
+
+  const fromLatLon = () => {
+    const lat = parseNumber(latitude);
+    const lon = parseNumber(longitude);
+
+    if (lat === null || lon === null || Math.abs(lat) > 84 || Math.abs(lon) > 180) {
+      setError("Latitude (−84 a 84) e longitude (−180 a 180) em graus decimais.");
+      return;
+    }
+
+    const next = georeferenceFromLatLon({ latitude: lat, longitude: lon }, datum);
+
+    setZone(String(next.zone));
+    setHemisphere(next.hemisphere);
+    setEasting(next.originEasting.toFixed(3));
+    setNorthing(next.originNorthing.toFixed(3));
+    setError(null);
+  };
+
+  const submit = () => {
+    const next = reference();
+
+    if (next === null) {
+      setError("Informe fuso de 1 a 60 e a origem E e N em metros.");
+      return;
+    }
+
+    cad.executeCommand(new SetGeoreferenceCommand(next));
+    onClose();
+  };
+
+  return (
+    <Modal
+      title="Georreferência (UTM)"
+      className="cad-template-modal"
+      onCancel={onClose}
+      onSubmit={submit}
+      actions={(
+        <>
+          {current !== undefined && (
+            <button type="button" className="cad-cloud-btn danger" onClick={() => { cad.executeCommand(new SetGeoreferenceCommand(null)); onClose(); }}>Remover</button>
+          )}
+          <button type="button" className="cad-cloud-btn" onClick={onClose}>Cancelar</button>
+          <button type="submit" className="cad-cloud-btn primary">Aplicar</button>
+        </>
+      )}
+    >
+      <div className="cad-template-detail">
+        <DatumFields datum={datum} zone={zone} hemisphere={hemisphere} onChange={(next) => { setDatum(next.datum); setZone(next.zone); setHemisphere(next.hemisphere); }} />
+        <div className="cad-modal-grid">
+          <label className="cad-modal-field">
+            <span>Origem E (m) do ponto 0,0</span>
+            <input className="cad-cloud-input" aria-label="Origem E" data-autofocus inputMode="decimal" value={easting} onChange={(event) => setEasting(event.target.value)} />
+          </label>
+          <label className="cad-modal-field">
+            <span>Origem N (m) do ponto 0,0</span>
+            <input className="cad-cloud-input" aria-label="Origem N" inputMode="decimal" value={northing} onChange={(event) => setNorthing(event.target.value)} />
+          </label>
+        </div>
+
+        <fieldset className="cad-template-options">
+          <legend>Obter pela latitude e longitude</legend>
+          <div className="cad-modal-grid">
+            <label className="cad-modal-field">
+              <span>Latitude (graus)</span>
+              <input className="cad-cloud-input" aria-label="Latitude" inputMode="decimal" placeholder="-23,5505" value={latitude} onChange={(event) => setLatitude(event.target.value)} />
+            </label>
+            <label className="cad-modal-field">
+              <span>Longitude (graus)</span>
+              <input className="cad-cloud-input" aria-label="Longitude" inputMode="decimal" placeholder="-46,6333" value={longitude} onChange={(event) => setLongitude(event.target.value)} />
+            </label>
+            <button type="button" className="cad-cloud-btn" onClick={fromLatLon}>Calcular E e N</button>
+          </div>
+        </fieldset>
+
+        <div className="cad-template-hint">
+          O ponto (0,0) do desenho passa a ser E/N acima; E cresce para a direita e N para cima, na unidade do desenho ({cad.modelDocument.units}).
+          As entidades não são movidas. Cotas (Z) são sempre em metros. O datum só define o elipsoide da conversão (não há transformação entre datums).
+        </div>
+        {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
+      </div>
+    </Modal>
+  );
+}
+
+const DELIMITER_LABELS: ReadonlyArray<Readonly<{ value: SurveyDelimiter | "auto"; label: string }>> = [
+  { value: "auto", label: "Detectar" },
+  { value: ";", label: "Ponto e vírgula ( ; )" },
+  { value: ",", label: "Vírgula ( , )" },
+  { value: "\t", label: "Tabulação" },
+  { value: " ", label: "Espaço" }
+];
+
+const COLUMN_LABELS: Readonly<Record<SurveyColumn, string>> = { name: "Ponto", northing: "N", easting: "E", elevation: "Z (cota)", code: "Descrição", skip: "—" };
+
+/** Importar pontos topográficos de CSV/TXT: formato, delimitador, prévia, georreferência e rótulo. */
+export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadStore; onClose(): void; onImported(): void }) {
+  const document = cad.modelDocument;
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [preset, setPreset] = useState("auto");
+  const [delimiter, setDelimiter] = useState<SurveyDelimiter | "auto">("auto");
+  const [decimal, setDecimal] = useState<"." | "," | "auto">("auto");
+  const [label, setLabel] = useState<NonNullable<PointEntity["label"]>>("elevation");
+  const [marker, setMarker] = useState<NonNullable<PointEntity["marker"]>>("cross");
+  const [labelHeight, setLabelHeight] = useState("1,5");
+  const [datum, setDatum] = useState<GeodeticDatum>("SIRGAS2000");
+  const [zone, setZone] = useState("23");
+  const [hemisphere, setHemisphere] = useState<"N" | "S">("S");
+  const [error, setError] = useState<string | null>(null);
+
+  const parsed = useMemo(() => {
+    if (text.trim() === "") {
+      return null;
+    }
+
+    const columns = SURVEY_FORMAT_PRESETS.find((candidate) => candidate.id === preset)?.columns;
+    return parseSurveyPoints(text, { delimiter, decimal, ...(columns !== undefined ? { columns } : {}) });
+  }, [decimal, delimiter, preset, text]);
+
+  const bounds = useMemo(() => {
+    if (parsed === null || parsed.points.length === 0) {
+      return null;
+    }
+
+    return parsed.points.reduce(
+      (box, point) => ({
+        minE: Math.min(box.minE, point.easting), maxE: Math.max(box.maxE, point.easting),
+        minN: Math.min(box.minN, point.northing), maxN: Math.max(box.maxN, point.northing),
+        minZ: Math.min(box.minZ, point.elevation), maxZ: Math.max(box.maxZ, point.elevation)
+      }),
+      { minE: Infinity, maxE: -Infinity, minN: Infinity, maxN: -Infinity, minZ: Infinity, maxZ: -Infinity }
+    );
+  }, [parsed]);
+
+  const chooseFile = async (file: File | undefined) => {
+    if (file === undefined) {
+      return;
+    }
+
+    try {
+      setText(await readSurveyTextFile(file));
+      setFileName(file.name);
+      setError(null);
+    } catch (readError) {
+      setError(readError instanceof Error ? readError.message : "Não foi possível ler o arquivo.");
+    }
+  };
+
+  const submit = () => {
+    if (parsed === null || parsed.points.length === 0) {
+      setError("Escolha um arquivo (ou cole o texto) com pelo menos um ponto válido.");
+      return;
+    }
+
+    const zoneNumber = Math.round(Number(zone));
+    const height = parseNumber(labelHeight);
+    const fallback: GeoReference = { datum, zone: zoneNumber, hemisphere, originEasting: 0, originNorthing: 0 };
+
+    if (document.georeference === undefined && !isValidGeoReference(fallback)) {
+      setError("Fuso UTM de 1 a 60.");
+      return;
+    }
+
+    const plan = planSurveyImport(document, parsed.points, {
+      idPrefix: `pt_${crypto.randomUUID().slice(0, 8)}_`,
+      georeference: fallback,
+      label,
+      marker,
+      ...(height !== null && height > 0 ? { labelHeight: convertUnit(height, "m", document.units) } : {})
+    });
+
+    cad.executeCommand(new ImportSurveyPointsCommand(plan));
+    // O enquadramento espera o documento novo chegar (o editor reage à mudança do desenho).
+    onImported();
+    onClose();
+  };
+
+  const georeferenced = document.georeference !== undefined;
+
+  return (
+    <Modal
+      title="Importar pontos topográficos"
+      className="cad-template-modal"
+      onCancel={onClose}
+      onSubmit={submit}
+      actions={(
+        <>
+          <button type="button" className="cad-cloud-btn" onClick={onClose}>Cancelar</button>
+          <button type="submit" className="cad-cloud-btn primary" disabled={parsed === null || parsed.points.length === 0}>
+            {parsed === null ? "Importar" : `Importar ${parsed.points.length} pontos`}
+          </button>
+        </>
+      )}
+    >
+      <div className="cad-template-detail">
+        <label className="cad-modal-field">
+          <span>Arquivo de pontos (.csv, .txt, .xyz, .pts)</span>
+          <input className="cad-cloud-input" type="file" aria-label="Arquivo de pontos" data-autofocus accept=".csv,.txt,.xyz,.pts,.dat,.prn,.asc,text/*" onChange={(event) => void chooseFile(event.target.files?.[0])} />
+        </label>
+        <label className="cad-modal-field">
+          <span>…ou cole as linhas aqui{fileName !== null ? ` (lido: ${fileName})` : ""}</span>
+          <textarea className="cad-cloud-input" aria-label="Texto dos pontos" rows={3} value={text} placeholder="P1;7394000,5;333000,25;10,5;ARVORE" onChange={(event) => { setText(event.target.value); setFileName(null); }} />
+        </label>
+
+        <div className="cad-modal-grid">
+          <label className="cad-modal-field">
+            <span>Colunas</span>
+            <select className="cad-cloud-input" aria-label="Formato das colunas" value={preset} onChange={(event) => setPreset(event.target.value)}>
+              <option value="auto">Detectar (cabeçalho e valores)</option>
+              {SURVEY_FORMAT_PRESETS.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.label}</option>)}
+            </select>
+          </label>
+          <label className="cad-modal-field">
+            <span>Delimitador</span>
+            <select className="cad-cloud-input" aria-label="Delimitador" value={delimiter} onChange={(event) => setDelimiter(event.target.value as SurveyDelimiter | "auto")}>
+              {DELIMITER_LABELS.map((candidate) => <option key={candidate.label} value={candidate.value}>{candidate.label}</option>)}
+            </select>
+          </label>
+          <label className="cad-modal-field">
+            <span>Decimal</span>
+            <select className="cad-cloud-input" aria-label="Separador decimal" value={decimal} onChange={(event) => setDecimal(event.target.value as "." | "," | "auto")}>
+              <option value="auto">Detectar</option>
+              <option value=",">Vírgula (10,5)</option>
+              <option value=".">Ponto (10.5)</option>
+            </select>
+          </label>
+        </div>
+
+        {parsed !== null && (
+          <div className="cad-template-hint" role="status">
+            <strong>{parsed.points.length} pontos válidos</strong>
+            {parsed.skippedCount > 0 ? `, ${parsed.skippedCount} linhas ignoradas` : ""} · colunas: {parsed.columns.map((column) => COLUMN_LABELS[column]).join(" | ")}
+            {bounds !== null && (
+              <>
+                <br />E {bounds.minE.toFixed(2)} a {bounds.maxE.toFixed(2)} · N {bounds.minN.toFixed(2)} a {bounds.maxN.toFixed(2)} · Z {bounds.minZ.toFixed(2)} a {bounds.maxZ.toFixed(2)} m
+              </>
+            )}
+            {parsed.previewRows.length > 0 && (
+              <pre className="cad-survey-preview" aria-label="Prévia das primeiras linhas">{parsed.previewRows.slice(0, 6).map((row) => row.join("  |  ")).join("\n")}</pre>
+            )}
+            {parsed.skipped.length > 0 && (
+              <details>
+                <summary>Linhas ignoradas</summary>
+                <pre className="cad-survey-preview">{parsed.skipped.slice(0, 12).map((line) => `linha ${line.line}: ${line.reason}`).join("\n")}</pre>
+              </details>
+            )}
+          </div>
+        )}
+
+        {georeferenced ? (
+          <div className="cad-template-hint">
+            O desenho já está georreferenciado ({document.georeference!.datum}, fuso {document.georeference!.zone}{document.georeference!.hemisphere}): os pontos entram nas posições E/N reais.
+          </div>
+        ) : (
+          <fieldset className="cad-template-options">
+            <legend>Datum e fuso dos dados (o desenho ainda não tem georreferência)</legend>
+            <DatumFields datum={datum} zone={zone} hemisphere={hemisphere} onChange={(next) => { setDatum(next.datum); setZone(next.zone); setHemisphere(next.hemisphere); }} />
+            <span className="cad-template-hint">A origem do desenho será o canto sudoeste dos dados, arredondado a 100 m.</span>
+          </fieldset>
+        )}
+
+        <fieldset className="cad-template-options">
+          <legend>Aparência dos pontos</legend>
+          <div className="cad-modal-grid">
+            <label className="cad-modal-field">
+              <span>Marcador</span>
+              <select className="cad-cloud-input" aria-label="Marcador" value={marker} onChange={(event) => setMarker(event.target.value as NonNullable<PointEntity["marker"]>)}>
+                <option value="cross">Cruz (X)</option>
+                <option value="plus">Mais (+)</option>
+                <option value="dot">Ponto cheio</option>
+                <option value="circle">Círculo</option>
+              </select>
+            </label>
+            <label className="cad-modal-field">
+              <span>Rótulo</span>
+              <select className="cad-cloud-input" aria-label="Rótulo" value={label} onChange={(event) => setLabel(event.target.value as NonNullable<PointEntity["label"]>)}>
+                <option value="none">Sem rótulo</option>
+                <option value="name">Nome</option>
+                <option value="elevation">Cota</option>
+                <option value="both">Nome e cota</option>
+              </select>
+            </label>
+            <label className="cad-modal-field">
+              <span>Altura do texto (m no terreno)</span>
+              <input className="cad-cloud-input" aria-label="Altura do rótulo" inputMode="decimal" value={labelHeight} onChange={(event) => setLabelHeight(event.target.value)} />
+            </label>
+          </div>
+        </fieldset>
+        {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
+      </div>
+    </Modal>
+  );
+}
+
+// Fechamento da polilinha selecionada que serve de limite da superfície (null sem seleção utilizável).
+function selectedBoundary(cad: CadStore): ReadonlyArray<Point2D> | null {
+  for (const entity of cad.modelDocument.entities) {
+    if (!cad.selectedEntityIds.includes(entity.id)) {
+      continue;
+    }
+
+    if (entity.type === "polyline" && entity.closed === true && entity.points.length >= 3) {
+      return entity.points;
+    }
+
+    if (entity.type === "rectangle" && (entity.rotation ?? 0) === 0) {
+      return [
+        { x: entity.x, y: entity.y },
+        { x: entity.x + entity.width, y: entity.y },
+        { x: entity.x + entity.width, y: entity.y + entity.height },
+        { x: entity.x, y: entity.y + entity.height }
+      ];
+    }
+  }
+
+  return null;
+}
+
+/** Superfície (TIN) e curvas de nível a partir dos pontos com cota. */
+export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): void }) {
+  const document = cad.modelDocument;
+  const selectedPoints = useMemo(
+    () => collectTerrainSource(document, cad.selectedEntityIds).vertices.length,
+    [cad.selectedEntityIds, document]
+  );
+  const allSource = useMemo(() => collectTerrainSource(document), [document]);
+  const range = useMemo(() => {
+    const zs = allSource.vertices.map((vertex) => vertex.z);
+    return zs.length === 0 ? null : { min: Math.min(...zs), max: Math.max(...zs) };
+  }, [allSource]);
+  const boundary = selectedBoundary(cad);
+
+  const [scope, setScope] = useState<"all" | "selected">(selectedPoints >= 3 ? "selected" : "all");
+  const [interval, setIntervalText] = useState(() => String(range === null ? 1 : suggestContourInterval(range.min, range.max)).replace(".", ","));
+  const [majorEvery, setMajorEvery] = useState("5");
+  const [smoothing, setSmoothing] = useState<"polyline" | "spline">("spline");
+  const [simplify, setSimplify] = useState("0,05");
+  const [maxEdge, setMaxEdge] = useState("");
+  const [minAngle, setMinAngle] = useState("");
+  const [useBoundary, setUseBoundary] = useState(false);
+  const [labelsOn, setLabelsOn] = useState(true);
+  const [onlyMajor, setOnlyMajor] = useState(true);
+  const [decimals, setDecimals] = useState("0");
+  const [plotScale, setPlotScale] = useState(1000);
+  const [drawTin, setDrawTin] = useState(false);
+  const [replace, setReplace] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<ContourPlan | null>(null);
+
+  const sourceCount = scope === "selected" ? selectedPoints : allSource.vertices.length;
+  const toDrawing = (meters: number): number => convertUnit(meters, "m", document.units);
+
+  const submit = () => {
+    const step = parseNumber(interval);
+    const every = parseNumber(majorEvery);
+
+    if (step === null || step <= 0) {
+      setError("Informe a equidistância das curvas em metros (maior que zero).");
+      return;
+    }
+
+    if (sourceCount < 3) {
+      setError("São precisos pelo menos 3 pontos com cota. Importe pontos ou selecione-os.");
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+
+    // Cede o quadro ao navegador para mostrar "Gerando…" antes do cálculo (a TIN de dezenas de milhares de pontos leva segundos).
+    window.setTimeout(() => {
+      try {
+        const source = collectTerrainSource(document, scope === "selected" ? cad.selectedEntityIds : undefined);
+        const tolerance = parseNumber(simplify);
+        const edge = parseNumber(maxEdge);
+        const angle = parseNumber(minAngle);
+        // Texto de 2,5 mm de papel e um rótulo a cada 100 mm de papel, na escala de plotagem escolhida.
+        const textHeight = convertUnit(2.5 * plotScale, "mm", document.units);
+        const spacing = convertUnit(100 * plotScale, "mm", document.units);
+        const plan = planContours(document, source, {
+          interval: step,
+          majorEvery: every !== null && every >= 0 ? Math.round(every) : 0,
+          smoothing,
+          simplifyTolerance: tolerance !== null && tolerance > 0 ? toDrawing(tolerance) : 0,
+          ...(edge !== null && edge > 0 ? { maxEdgeLength: toDrawing(edge) } : {}),
+          ...(angle !== null && angle > 0 ? { minAngleDegrees: angle } : {}),
+          ...(useBoundary && boundary !== null ? { boundary } : {}),
+          labels: { enabled: labelsOn, textHeight, spacing, decimals: Math.max(0, Math.min(4, Math.round(Number(decimals) || 0))), onlyMajor },
+          drawTin,
+          idPrefix: `ct_${crypto.randomUUID().slice(0, 8)}_`
+        });
+
+        if (plan.entities.length === 0) {
+          setError(plan.warnings[0] ?? "Nenhuma curva de nível gerada com estas opções.");
+        } else {
+          cad.executeCommand(new GenerateContoursCommand(plan, replace));
+          setResult(plan);
+        }
+      } catch (planError) {
+        setError(planError instanceof Error ? planError.message : "Não foi possível gerar as curvas.");
+      } finally {
+        setBusy(false);
+      }
+    }, 30);
+  };
+
+  if (result !== null) {
+    const { stats } = result;
+
+    return (
+      <Modal
+        title="Curvas de nível geradas"
+        className="cad-template-modal"
+        onCancel={onClose}
+        onSubmit={onClose}
+        actions={<button type="submit" className="cad-cloud-btn primary" data-autofocus>Fechar</button>}
+      >
+        <div className="cad-template-detail" role="status">
+          <p>
+            <strong>{stats.contours} curvas</strong> ({stats.majorContours} mestras) e {stats.labels} rótulos, sobre {stats.triangles} triângulos de {stats.sourcePoints} pontos
+            {stats.duplicatePoints > 0 ? ` (${stats.duplicatePoints} duplicados ignorados)` : ""}.
+          </p>
+          {stats.minElevation !== null && stats.maxElevation !== null && <p>Cotas de {stats.minElevation.toFixed(2)} a {stats.maxElevation.toFixed(2)} m. Um único desfazer remove tudo.</p>}
+          {result.warnings.map((warning) => <p key={warning} className="cad-template-hint">{warning}</p>)}
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal
+      title="Superfície e curvas de nível"
+      className="cad-template-modal"
+      onCancel={onClose}
+      onSubmit={submit}
+      actions={(
+        <>
+          <button type="button" className="cad-cloud-btn" onClick={onClose} disabled={busy}>Cancelar</button>
+          <button type="submit" className="cad-cloud-btn primary" disabled={busy || sourceCount < 3}>{busy ? "Gerando…" : "Gerar curvas"}</button>
+        </>
+      )}
+    >
+      <div className="cad-template-detail">
+        <div className="cad-template-hint">
+          {allSource.vertices.length} pontos com cota no desenho{range !== null ? ` (Z de ${range.min.toFixed(2)} a ${range.max.toFixed(2)} m)` : ""}.
+          {allSource.vertices.length < 3 ? " Importe pontos topográficos (aba Topografia) antes de gerar." : ""}
+        </div>
+
+        <div className="cad-modal-grid">
+          <label className="cad-modal-field">
+            <span>Pontos usados</span>
+            <select className="cad-cloud-input" aria-label="Pontos usados" value={scope} onChange={(event) => setScope(event.target.value as "all" | "selected")}>
+              <option value="all">Todos ({allSource.vertices.length})</option>
+              <option value="selected" disabled={selectedPoints < 3}>Selecionados ({selectedPoints})</option>
+            </select>
+          </label>
+          <label className="cad-modal-field">
+            <span>Equidistância (m)</span>
+            <input className="cad-cloud-input" aria-label="Equidistância" data-autofocus inputMode="decimal" value={interval} onChange={(event) => setIntervalText(event.target.value)} />
+          </label>
+          <label className="cad-modal-field">
+            <span>Mestra a cada N curvas (0 = nenhuma)</span>
+            <input className="cad-cloud-input" aria-label="Curva mestra a cada" type="number" min={0} value={majorEvery} onChange={(event) => setMajorEvery(event.target.value)} />
+          </label>
+          <label className="cad-modal-field">
+            <span>Traçado das curvas</span>
+            <select className="cad-cloud-input" aria-label="Traçado" value={smoothing} onChange={(event) => setSmoothing(event.target.value as "polyline" | "spline")}>
+              <option value="spline">Suave (spline)</option>
+              <option value="polyline">Segmentos (polilinha)</option>
+            </select>
+          </label>
+          <label className="cad-modal-field">
+            <span>Simplificar até (m, 0 = não)</span>
+            <input className="cad-cloud-input" aria-label="Simplificação" inputMode="decimal" value={simplify} onChange={(event) => setSimplify(event.target.value)} />
+          </label>
+        </div>
+
+        <fieldset className="cad-template-options">
+          <legend>Limites da malha (evitam triângulos falsos nas bordas)</legend>
+          <div className="cad-modal-grid">
+            <label className="cad-modal-field">
+              <span>Aresta máxima (m, vazio = sem limite)</span>
+              <input className="cad-cloud-input" aria-label="Aresta máxima" inputMode="decimal" value={maxEdge} onChange={(event) => setMaxEdge(event.target.value)} />
+            </label>
+            <label className="cad-modal-field">
+              <span>Ângulo mínimo (°, vazio = sem limite)</span>
+              <input className="cad-cloud-input" aria-label="Ângulo mínimo" inputMode="decimal" value={minAngle} onChange={(event) => setMinAngle(event.target.value)} />
+            </label>
+          </div>
+          <label className="cad-template-check">
+            <input type="checkbox" aria-label="Limitar pelo contorno selecionado" disabled={boundary === null} checked={useBoundary && boundary !== null} onChange={(event) => setUseBoundary(event.target.checked)} />
+            Limitar ao contorno da polilinha fechada (ou retângulo) selecionada {boundary === null ? "— selecione uma antes de abrir esta janela" : ""}
+          </label>
+        </fieldset>
+
+        <fieldset className="cad-template-options">
+          <legend>Rótulos das cotas</legend>
+          <label className="cad-template-check">
+            <input type="checkbox" aria-label="Rotular as curvas" checked={labelsOn} onChange={(event) => setLabelsOn(event.target.checked)} /> Rotular as curvas (o traço abre um vão para o texto)
+          </label>
+          {labelsOn && (
+            <div className="cad-modal-grid">
+              <label className="cad-modal-field">
+                <span>Escala de plotagem (texto de 2,5 mm)</span>
+                <ScaleSelect label="Escala dos rótulos" value={plotScale} onChange={setPlotScale} />
+              </label>
+              <label className="cad-modal-field">
+                <span>Casas decimais</span>
+                <input className="cad-cloud-input" aria-label="Casas decimais" type="number" min={0} max={4} value={decimals} onChange={(event) => setDecimals(event.target.value)} />
+              </label>
+              <label className="cad-template-check">
+                <input type="checkbox" aria-label="Só as mestras" checked={onlyMajor} onChange={(event) => setOnlyMajor(event.target.checked)} /> Só as curvas mestras
+              </label>
+            </div>
+          )}
+        </fieldset>
+
+        <label className="cad-template-check">
+          <input type="checkbox" aria-label="Desenhar a TIN" checked={drawTin} onChange={(event) => setDrawTin(event.target.checked)} /> Desenhar também as arestas da malha de triângulos (camada TIN)
+        </label>
+        <label className="cad-template-check">
+          <input type="checkbox" aria-label="Substituir as curvas anteriores" checked={replace} onChange={(event) => setReplace(event.target.checked)} /> Substituir as curvas geradas antes (camadas CURVAS_*, TIN)
+        </label>
+        {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
+      </div>
+    </Modal>
+  );
+}
+
+/** Ponto de entrada: mostra a janela da topografia pedida pelo store. */
+export function CadSurveyDialogs({ cad, onImported }: { cad: CadStore; onImported(): void }) {
+  if (cad.surveyDialog === null) {
+    return null;
+  }
+
+  const close = cad.closeSurveyDialog;
+
+  switch (cad.surveyDialog) {
+    case "georeference":
+      return <CadGeoreferenceDialog cad={cad} onClose={close} />;
+    case "import":
+      return <CadSurveyImportDialog cad={cad} onClose={close} onImported={onImported} />;
+    case "surface":
+      return <CadSurfaceDialog cad={cad} onClose={close} />;
+  }
+}
+
+// Exportada para a barra de status e o painel: E/N do ponto do desenho, ou null sem georreferência.
+export function formatUtm(document: CadStore["document"], point: Point2D): string | null {
+  const utm = modelToUtm(document, point);
+  return utm === null ? null : `E ${utm.easting.toFixed(3)}  N ${utm.northing.toFixed(3)}`;
+}

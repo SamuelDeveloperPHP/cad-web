@@ -1,4 +1,4 @@
-import { addVector, boundingBoxContainsPoint, fitPointsToBezierChain, reflectAngleAcrossAxis, reflectionMatrix, rotationMatrix, scaleMatrix, transformPoint, type BoundingBox, type DimensionArrowType, type HatchFamily, type HatchIslandStyle, type HatchLoop, type Point2D, type TextHorizontalAlign, type TextVerticalAlign } from "@cad-web/cad-geometry";
+import { addVector, boundingBoxContainsPoint, type GeodeticDatum, fitPointsToBezierChain, reflectAngleAcrossAxis, reflectionMatrix, rotationMatrix, scaleMatrix, transformPoint, type BoundingBox, type DimensionArrowType, type HatchFamily, type HatchIslandStyle, type HatchLoop, type Point2D, type TextHorizontalAlign, type TextVerticalAlign } from "@cad-web/cad-geometry";
 import type { LineType } from "./lineTypes";
 import { createDimensionStyleFromPreset, getDimensionStylePresetById } from "./dimensionStylePresets";
 import { mirrorBlockReference } from "./blocks";
@@ -66,6 +66,8 @@ export type PolylineEntity = BaseEntity & Readonly<{
   closed: boolean;
   // Polígono preenchido (setas e pontos de cota que passam por dentro de um bloco).
   filled?: boolean;
+  // Cota (m) quando a polilinha é uma curva de nível ou outra linha com elevação (grupo 38 do DXF).
+  elevation?: number;
 }>;
 
 export type SplineEntity = BaseEntity & Readonly<{
@@ -77,6 +79,26 @@ export type SplineEntity = BaseEntity & Readonly<{
   // Pontos de ajuste (spline criada por pontos): a curva passa por eles; ausentes em splines importadas
   // ou aparadas, que ficam só com os pontos de controle, como no AutoCAD.
   fitPoints?: ReadonlyArray<Point2D>;
+  // Cota (m) quando a spline é uma curva de nível.
+  elevation?: number;
+}>;
+
+// Ponto topográfico: posição no desenho, cota Z em metros, número/nome e descrição (código) do levantamento.
+export type PointMarker = "cross" | "plus" | "dot" | "circle";
+export type PointLabelMode = "none" | "name" | "elevation" | "both";
+
+export type PointEntity = BaseEntity & Readonly<{
+  type: "point";
+  position: Point2D;
+  // Cota em metros (independe da unidade do desenho); ausente = ponto sem elevação.
+  elevation?: number;
+  name?: string;
+  code?: string;
+  marker?: PointMarker;
+  // Rótulo desenhado ao lado do marcador; ausente = "none".
+  label?: PointLabelMode;
+  // Altura do texto do rótulo em unidades do desenho; ausente = padrão do kernel (`pointLabelHeight`).
+  labelHeight?: number;
 }>;
 
 export type TextEntity = BaseEntity & Readonly<{
@@ -259,7 +281,7 @@ export type ViewportEntity = BaseEntity & Readonly<{
   showFrame?: boolean;
 }>;
 
-export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity | HatchEntity | ViewportEntity;
+export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity | HatchEntity | ViewportEntity | PointEntity;
 
 // Tamanho do papel de um layout em mm; `format`/`orientation` só informam (o tamanho manda).
 export type LayoutPaper = Readonly<{
@@ -309,9 +331,22 @@ export type CadDocument = Readonly<{
   attributeDisplay?: AttributeDisplayMode;
   // Layouts (espaço de papel); ausente em documentos anteriores (nenhum layout).
   layouts?: ReadonlyArray<CadLayout>;
+  // Georreferência: que coordenadas UTM o ponto (0,0) do desenho representa; ausente = desenho local.
+  georeference?: GeoReference;
+}>;
+
+// O ponto (0,0) do desenho está em (originEasting, originNorthing) do fuso `zone`, em metros, no datum indicado.
+// Easting = originEasting + x; Northing = originNorthing − y (o mundo tem Y para baixo).
+export type GeoReference = Readonly<{
+  datum: GeodeticDatum;
+  zone: number;
+  hemisphere: "N" | "S";
+  originEasting: number;
+  originNorthing: number;
 }>;
 
 export * from "./lineTypes";
+export * from "./survey";
 export * from "./documentTemplate";
 export * from "./templateCatalog";
 export * from "./sheet";
@@ -1624,6 +1659,10 @@ export function moveEntity(entity: CadEntity, displacement: Point2D): CadEntity 
     return transformSpline(entity, (point) => addVector(point, displacement));
   }
 
+  if (entity.type === "point") {
+    return { ...entity, position: addVector(entity.position, displacement) };
+  }
+
   if (entity.type === "text") {
     // O move desloca o ponto de inserção; altura, rotação e alinhamentos não mudam.
     return { ...entity, position: addVector(entity.position, displacement) };
@@ -1783,6 +1822,10 @@ export function rotateEntity(entity: CadEntity, pivot: Point2D, angleRadians: nu
     return rotateViewport(entity, pivot, angleRadians);
   }
 
+  if (entity.type === "point") {
+    return { ...entity, position: transformPoint(entity.position, rotationMatrix(angleRadians, pivot)) };
+  }
+
   if (entity.type === "text") {
     // O rotate gira o ponto de inserção pelo pivô e soma o ângulo à linha de base.
     const matrix = rotationMatrix(angleRadians, pivot);
@@ -1892,6 +1935,15 @@ export function scaleEntity(entity: CadEntity, pivot: Point2D, factor: number): 
     return scaleViewport(entity, pivot, factor);
   }
 
+  if (entity.type === "point") {
+    // O ponto só muda de lugar; o rótulo acompanha a escala (altura própria, quando definida).
+    return {
+      ...entity,
+      position: transformPoint(entity.position, matrix),
+      ...(entity.labelHeight !== undefined ? { labelHeight: entity.labelHeight * Math.abs(factor) } : {})
+    };
+  }
+
   if (entity.type === "text") {
     // O scale move o ponto de inserção e multiplica a altura; a rotação se mantém.
     return {
@@ -1973,6 +2025,10 @@ export function mirrorEntity(entity: CadEntity, axisStart: Point2D, axisEnd: Poi
       ...entity,
       points: entity.points.map((point) => transformPoint(point, matrix))
     };
+  }
+
+  if (entity.type === "point") {
+    return { ...entity, position: transformPoint(entity.position, matrix) };
   }
 
   if (entity.type === "text") {
@@ -2127,6 +2183,12 @@ export function stretchEntity(entity: CadEntity, window: BoundingBox, displaceme
 
     return entity.controlPoints.some((point) => boundingBoxContainsPoint(window, point))
       ? { ...entity, controlPoints: entity.controlPoints.map(move) }
+      : entity;
+  }
+
+  if (entity.type === "point") {
+    return boundingBoxContainsPoint(window, entity.position)
+      ? { ...entity, position: move(entity.position) }
       : entity;
   }
 
