@@ -1,7 +1,8 @@
 import type { CadDocument } from "./index";
 
 // Delta de documento: a diferença entre dois estados do desenho em termos de itens de coleção (entidades,
-// camadas, estilos de cota, blocos, layouts) e de campos simples. É a base da sincronização ao vivo:
+// camadas, estilos de cota, blocos, layouts,
+// alinhamentos) e de campos simples. É a base da sincronização ao vivo:
 // cada comando vira um delta pequeno que viaja pela rede e é aplicado, na mesma ordem, por todos os
 // participantes. Tudo aqui é puro (sem React, rede ou estado) e opera sobre estruturas JSON.
 //
@@ -45,7 +46,9 @@ const COLLECTIONS: ReadonlyArray<readonly [name: string, key: "id" | "name"]> = 
   ["layers", "id"],
   ["dimensionStyles", "id"],
   ["blocks", "name"],
-  ["layouts", "id"]
+  ["layouts", "id"],
+  // O alinhamento inteiro é uma unidade (traçado, greide e seção-tipo).
+  ["alignments", "id"]
 ];
 const COLLECTION_NAMES = new Set(COLLECTIONS.map(([name]) => name));
 

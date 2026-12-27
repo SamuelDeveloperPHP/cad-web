@@ -1,4 +1,5 @@
 import type { BlockDefinition, CadDocument, CadEntity, CadLayer, CadLayout } from "./index";
+import type { CadAlignment } from "./roadway";
 import { stableStringify } from "./jsonStable";
 
 /** Tipo de conflito encontrado ao mesclar duas versoes de um documento. */
@@ -14,6 +15,8 @@ export type MergeConflict = Readonly<{
   theirs?: CadEntity;
   // Conflito num layout inteiro (o layout é a unidade de merge: as entidades dele não se mesclam uma a uma).
   layout?: Readonly<{ base?: CadLayout; ours?: CadLayout; theirs?: CadLayout }>;
+  // Conflito num alinhamento inteiro.
+  alignment?: Readonly<{ base?: CadAlignment; ours?: CadAlignment; theirs?: CadAlignment }>;
 }>;
 
 /** Resultado do merge: documento mesclado (ou null quando ha conflitos). */
@@ -124,6 +127,8 @@ export function mergeDocuments(
 
   const layoutMerge = mergeLayouts(base.layouts ?? [], ours.layouts ?? [], theirs.layouts ?? []);
   conflicts.push(...layoutMerge.conflicts);
+  const alignmentMerge = mergeAlignments(base.alignments ?? [], ours.alignments ?? [], theirs.alignments ?? []);
+  conflicts.push(...alignmentMerge.conflicts);
 
   if (conflicts.length > 0) {
     return { merged: null, conflicts };
@@ -149,7 +154,9 @@ export function mergeDocuments(
 
   const mergedLayers = unionBy<CadLayer>(ours.layers, theirs.layers, (layer) => layer.id);
   const withoutLayouts: CadDocument = { ...ours, layers: mergedLayers, entities: mergedEntities };
-  const merged: CadDocument = ours.layouts === undefined && theirs.layouts === undefined ? withoutLayouts : { ...withoutLayouts, layouts: layoutMerge.layouts };
+  const withLayouts: CadDocument = ours.layouts === undefined && theirs.layouts === undefined ? withoutLayouts : { ...withoutLayouts, layouts: layoutMerge.layouts };
+  const { alignments: _alignments, ...withoutAlignments } = withLayouts;
+  const merged: CadDocument = alignmentMerge.alignments.length === 0 ? withoutAlignments : { ...withoutAlignments, alignments: alignmentMerge.alignments };
 
   if (ours.blocks !== undefined || theirs.blocks !== undefined) {
     const mergedBlocks = unionBy<BlockDefinition>(
@@ -161,6 +168,41 @@ export function mergeDocuments(
   }
 
   return { merged, conflicts: [] };
+}
+
+/** Merge 3-vias dos alinhamentos por id, cada um como unidade (mesma regra dos layouts). */
+function mergeAlignments(
+  base: ReadonlyArray<CadAlignment>,
+  ours: ReadonlyArray<CadAlignment>,
+  theirs: ReadonlyArray<CadAlignment>
+): Readonly<{ alignments: ReadonlyArray<CadAlignment>; conflicts: ReadonlyArray<MergeConflict> }> {
+  const baseMap = new Map(base.map((item) => [item.id, item]));
+  const oursMap = new Map(ours.map((item) => [item.id, item]));
+  const theirsMap = new Map(theirs.map((item) => [item.id, item]));
+  const alignments: CadAlignment[] = [];
+  const conflicts: MergeConflict[] = [];
+
+  for (const id of new Set([...oursMap.keys(), ...theirsMap.keys()])) {
+    const be = baseMap.get(id);
+    const oe = oursMap.get(id);
+    const te = theirsMap.get(id);
+
+    if (oe !== undefined && te !== undefined) {
+      if (equal(oe, te)) alignments.push(oe);
+      else if (be === undefined) conflicts.push({ entityId: id, kind: "added-both", alignment: { ours: oe, theirs: te } });
+      else if (equal(be, oe)) alignments.push(te);
+      else if (equal(be, te)) alignments.push(oe);
+      else conflicts.push({ entityId: id, kind: "modified-both", alignment: { base: be, ours: oe, theirs: te } });
+      continue;
+    }
+
+    const only = (oe ?? te)!;
+
+    if (be === undefined) alignments.push(only);
+    else if (!equal(be, only)) conflicts.push({ entityId: id, kind: "modified-deleted", alignment: { base: be, ...(oe !== undefined ? { ours: oe } : { theirs: te! }) } });
+  }
+
+  return { alignments, conflicts };
 }
 
 /**
