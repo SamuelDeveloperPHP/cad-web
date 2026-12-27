@@ -186,12 +186,18 @@ function profileRange(alignment: CadAlignment, analysis: AlignmentAnalysis, step
   return { datum: Math.floor(min / step - 1) * step, top: Math.ceil(max / step + 1) * step };
 }
 
+/** Escala vertical e faixa de cotas do perfil. */
+function profileFrame(document: CadDocument, alignment: CadAlignment, analysis: AlignmentAnalysis, textHeight: number) {
+  const vertical = convertUnit(1, "m", document.units) * alignment.drawing.verticalExaggeration;
+  const step = elevationStep((3 * textHeight) / vertical);
+
+  return { vertical, step, ...profileRange(alignment, analysis, step) };
+}
+
 function drawProfile(sheet: Sheet, document: CadDocument, alignment: CadAlignment, analysis: AlignmentAnalysis, origin: Point2D): number {
   const perMeter = convertUnit(1, "m", document.units);
   const h = sheet.textHeight;
-  const vertical = perMeter * alignment.drawing.verticalExaggeration;
-  const step = elevationStep((3 * h) / vertical);
-  const { datum, top } = profileRange(alignment, analysis, step);
+  const { vertical, step, datum, top } = profileFrame(document, alignment, analysis, h);
   const x = (station: number): number => origin.x + (station - analysis.startStation) * perMeter;
   const y = (z: number): number => origin.y - (z - datum) * vertical;
   const right = x(analysis.endStation);
@@ -428,8 +434,8 @@ export function alignmentDrawnGroups(document: CadDocument, alignmentId: string)
   return ALIGNMENT_DRAWING_GROUPS.filter((group) => document.entities.some((entity) => entity.id.startsWith(`${groupPrefix(alignmentId, group)}:`)));
 }
 
-/** Posição inicial: abaixo do levantamento e do eixo. */
-function defaultOrigin(document: CadDocument, alignment: CadAlignment, textHeight: number): Point2D {
+/** Posição inicial: todo o perfil (que cresce para cima da origem) fica abaixo do levantamento e do eixo. */
+function defaultOrigin(document: CadDocument, alignment: CadAlignment, analysis: AlignmentAnalysis, textHeight: number): Point2D {
   const points = [
     ...collectTerrainSource(document).vertices,
     ...Array.from({ length: 21 }, (_, k) => alignmentPointAt(alignment.segments, (alignmentLength(alignment.segments) * k) / 20).point)
@@ -442,7 +448,10 @@ function defaultOrigin(document: CadDocument, alignment: CadAlignment, textHeigh
     maxY = Math.max(maxY, point.y);
   }
 
-  return { x: minX + 30 * textHeight, y: maxY + 20 * textHeight };
+  const { vertical, datum, top } = profileFrame(document, alignment, analysis, textHeight);
+
+  // 20 alturas de texto cobrem o título do perfil e a folga.
+  return { x: minX + 30 * textHeight, y: maxY + (top - datum) * vertical + 20 * textHeight };
 }
 
 /** Calcula os desenhos pedidos sem alterar o documento. */
@@ -478,7 +487,7 @@ export function planAlignmentDrawing(document: CadDocument, alignment: CadAlignm
     collect("plan", sheet);
   }
 
-  const profileOrigin = anchorOrigin(document, alignment.id, "profile", drawing.profileOrigin) ?? defaultOrigin(document, alignment, profileText);
+  const profileOrigin = anchorOrigin(document, alignment.id, "profile", drawing.profileOrigin) ?? defaultOrigin(document, alignment, analysis, profileText);
 
   if (groups.includes("profile")) {
     const sheet = new Sheet(groupPrefix(alignment.id, "profile"), layerIds, profileText);

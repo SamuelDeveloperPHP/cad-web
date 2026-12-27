@@ -134,6 +134,22 @@ describe("roadway", () => {
     expect(history.currentDocument.alignments).toHaveLength(1);
   });
 
+  it("places a tall profile entirely below the survey", () => {
+    const document = terrain();
+    // Greide 30 m acima do terreno: com exagero 10 o perfil fica bem mais alto que o levantamento.
+    const alignment = { ...alignmentFor(document), grade: [{ station: 0, elevation: 130, curveLength: 0 }, { station: 100, elevation: 130, curveLength: 0 }] };
+    const entities = planAlignmentDrawing(document, alignment, ["profile"]).groups.profile!;
+    const ys = entities.flatMap((entity) =>
+      entity.type === "line" ? [entity.start.y, entity.end.y]
+        : entity.type === "polyline" ? entity.points.map((point) => point.y)
+          : entity.type === "text" ? [entity.position.y]
+            : entity.type === "circle" ? [entity.center.y - entity.radius]
+              : []
+    );
+
+    expect(Math.min(...ys)).toBeGreaterThan(100000);
+  });
+
   it("travels in deltas and merges as a unit", () => {
     const base = terrain();
     const withAlignment: CadDocument = { ...base, alignments: [alignmentFor(base)] };
