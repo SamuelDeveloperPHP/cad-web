@@ -265,6 +265,8 @@ export type CadStore = Readonly<{
   setCloudDrawing(info: CloudDrawingInfo | null): void;
   // Guarda do histórico principal (bloqueio de entidades de outras pessoas); null remove.
   setCommandGuard(guard: CommandGuard | null): void;
+  // Ponte da sincronização ao vivo: o histórico do desenho e a entrega de mudanças que vieram de outras pessoas.
+  live: LiveBridge;
   // Mostra um aviso curto na linha de comando.
   notify(message: string): void;
   // Tira ids da seleção (ex.: entidades que outra pessoa bloqueou).
@@ -321,6 +323,13 @@ function initialViewport(size: ScreenSize, document: CadDocument): Viewport {
   const scale = clamp(size.width / targetUnits, MIN_VIEWPORT_SCALE, MAX_VIEWPORT_SCALE);
 
   return viewportCenteredOnOrigin(size, scale);
+}
+
+// O que a sincronização ao vivo precisa do store: o histórico do desenho (nunca o de um bloco em edição) e como
+// mostrar na tela um documento que mudou por causa de outra pessoa (o histórico já o recebeu por `applyExternal`).
+export interface LiveBridge {
+  readonly history: CommandHistory;
+  publish(document: CadDocument): void;
 }
 
 export function useCadStore(): CadStore {
@@ -1223,12 +1232,21 @@ export function useCadStore(): CadStore {
     const parent = editStackRef.current[editStackRef.current.length - 2]?.history ?? history;
 
     if (changed) {
-      parent.execute(new RedefineBlockCommand(level.name, editDocument));
+      try {
+        parent.execute(new RedefineBlockCommand(level.name, editDocument));
+      } catch (error) {
+        // Recusado pelo guarda do histórico (somente leitura, sem conexão...): a edição do bloco continua aberta.
+        if (reportRejected(error)) {
+          return;
+        }
+
+        throw error;
+      }
     }
 
     closeBlockEditorLevel(level);
     showMessage(changed ? `Bloco "${level.name}" salvo.` : `Bloco "${level.name}" fechado sem alterações.`);
-  }, [closeBlockEditorLevel, history, showMessage]);
+  }, [closeBlockEditorLevel, history, reportRejected, showMessage]);
 
   const cancelBlockEditor = useCallback(() => {
     const level = editStackRef.current[editStackRef.current.length - 1];
@@ -1370,6 +1388,36 @@ export function useCadStore(): CadStore {
     },
     [history]
   );
+
+  // Documento que mudou por causa de outra pessoa: aparece na tela, a seleção perde o que foi apagado e o layout
+  // aberto que sumiu fecha. Com um bloco em edição nada muda na tela (o desenho de cima aparece ao fechar a edição).
+  const publishLive = useCallback((nextDocument: CadDocument) => {
+    if (editStackRef.current.length > 0) {
+      return;
+    }
+
+    const layoutId = activeLayoutRef.current;
+
+    if (layoutId !== null && !(nextDocument.layouts ?? []).some((layout) => layout.id === layoutId)) {
+      leaveLayout();
+    }
+
+    publishDocument(nextDocument);
+    setSelectedEntityIds((current) => {
+      if (current.length === 0) {
+        return current;
+      }
+
+      const alive = new Set<string>(nextDocument.entities.map((entity) => entity.id));
+      (nextDocument.layouts ?? []).forEach((layout) => layout.entities.forEach((entity) => alive.add(entity.id)));
+      const kept = current.filter((id) => alive.has(id));
+
+      return kept.length === current.length ? current : kept;
+    });
+  }, [leaveLayout, publishDocument]);
+  const publishLiveRef = useRef(publishLive);
+  publishLiveRef.current = publishLive;
+  const liveBridge = useMemo<LiveBridge>(() => ({ history, publish: (nextDocument) => publishLiveRef.current(nextDocument) }), [history]);
 
   const deselectEntities = useCallback((ids: ReadonlySet<string>) => {
     setSelectedEntityIds((current) => (current.some((id) => ids.has(id)) ? current.filter((id) => !ids.has(id)) : current));
@@ -1724,6 +1772,7 @@ export function useCadStore(): CadStore {
       cloudDrawing,
       setCloudDrawing,
       setCommandGuard,
+      live: liveBridge,
       notify: showMessage,
       deselectEntities,
       surveyDialog,
@@ -1771,6 +1820,7 @@ export function useCadStore(): CadStore {
       cloudDrawing,
       setCloudDrawing,
       setCommandGuard,
+      liveBridge,
       showMessage,
       deselectEntities,
       surveyDialog,

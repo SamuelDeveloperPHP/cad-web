@@ -724,3 +724,42 @@
   padding: 2px 6px;
   font-size: 11px;
 }
+
+/* Estado da sincronização ao vivo do desenho (faixa de colaboração). */
+.cad-collab-sync.synced {
+  color: #8fd19e;
+}
+
+.cad-collab-sync.syncing,
+.cad-collab-sync.connecting {
+  color: #f5c46b;
+}
+
+.cad-collab-sync.offline,
+.cad-collab-sync.error {
+  border-color: #8a3a3a;
+  color: #ff9b9b;
+}
+
+.cad-collab-readonly {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: #3a4452;
+  color: #d7dde5;
+}
+
+.cad-collab-spin {
+  animation: cad-collab-rotate 1s linear infinite;
+}
+
+@keyframes cad-collab-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cad-collab-spin {
+    animation: none;
+  }
+}

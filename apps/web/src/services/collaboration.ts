@@ -1,6 +1,8 @@
-// Cliente da colaboração em tempo real (canal WebSocket da API): presença, cursores e bloqueio de entidades.
-// Sem React: a sessão guarda o estado, avisa os interessados (subscribe) e reconecta sozinha. O protocolo
-// espelha apps/api/src/modules/realtime/protocol.ts (o front não importa o backend; os tipos são repetidos aqui).
+// Cliente da colaboração em tempo real (canal WebSocket da API): presença, cursores, bloqueio de entidades e o
+// transporte da sincronização ao vivo do desenho (retrato, operações, confirmações). Sem React: a sessão guarda o
+// estado, avisa os interessados (subscribe) e reconecta sozinha. O protocolo espelha
+// apps/api/src/modules/realtime/protocol.ts (o front não importa o backend; os tipos são repetidos aqui).
+import type { DocumentDelta } from "@cad-web/cad-core";
 
 export type LockKind = "selection" | "manual";
 
@@ -20,7 +22,40 @@ export interface CollabLock {
   kind: LockKind;
 }
 
+// O que mudou no desenho: commit e merge chegam como aviso; salvar por fora e checkout trocam o documento ao vivo.
 export type DrawingUpdateKind = "saved" | "commit" | "checkout" | "merged";
+
+export type NackReason = "locked" | "forbidden" | "invalid" | "too-large" | "not-ready";
+
+export interface LiveState {
+  rev: number;
+  lastRef: number;
+}
+
+export interface SnapshotBegin {
+  reason: "join" | "reset";
+  rev: number;
+  lastRef: number;
+  cause?: "saved" | "checkout";
+  by?: { userId: string; email: string };
+  at?: string;
+}
+
+// Quem recebe a sincronização ao vivo (o motor em liveSync.ts): a sessão só transporta.
+export interface LiveHandler {
+  // Conexão aceita (depois do welcome); o retrato chega em seguida.
+  onWelcome(live: LiveState, canEdit: boolean): void;
+  // Retrato completo do desenho (entrada ou troca do documento inteiro), já remontado.
+  onSnapshot(begin: SnapshotBegin, text: string): void;
+  onRemoteOp(message: { rev: number; by: string; delta: DocumentDelta }): void;
+  onAck(message: { ref: number; rev: number }): void;
+  onNack(message: { ref: number; reason: NackReason; message: string; ids?: string[] }): void;
+  onSaved(message: { ref?: number; at: string; rev: number }): void;
+  // A pessoa passou a (não) poder editar (mudança de papel).
+  onPermission(canEdit: boolean): void;
+  // A conexão caiu (a sessão reconecta sozinha) ou a sessão terminou.
+  onDisconnected(): void;
+}
 
 export interface DrawingUpdateNotice {
   kind: DrawingUpdateKind;
@@ -31,7 +66,13 @@ export interface DrawingUpdateNotice {
 export type CollabStatus = "idle" | "connecting" | "online" | "reconnecting" | "closed" | "error";
 
 type ServerMessage =
-  | { t: "welcome"; v: number; you: CollabPeer; peers: CollabPeer[]; locks: CollabLock[] }
+  | { t: "welcome"; v: number; you: CollabPeer; peers: CollabPeer[]; locks: CollabLock[]; live: LiveState }
+  | ({ t: "snapshot-begin"; parts: number } & SnapshotBegin)
+  | { t: "snapshot"; seq: number; data: string }
+  | { t: "remote-op"; rev: number; by: string; delta: DocumentDelta }
+  | { t: "ack"; ref: number; rev: number }
+  | { t: "nack"; ref: number; reason: NackReason; message: string; ids?: string[] }
+  | { t: "saved"; ref?: number; at: string; rev: number }
   | { t: "peer-joined"; peer: CollabPeer }
   | { t: "peer-left"; sessionId: string }
   | { t: "peer-updated"; sessionId: string; canEdit: boolean }
@@ -61,6 +102,8 @@ export interface CollaborationOptions {
   // Lido a cada (re)conexão, para usar o token mais recente.
   getToken(): string | null;
   createSocket?(url: string): CollabSocket;
+  // Identifica este navegador entre reconexões (o servidor descarta operações repetidas depois de uma queda).
+  clientId?: string;
   // Intervalo mínimo entre cursores enviados.
   cursorIntervalMs?: number;
   // Cursor sem atualização por mais que isto some da tela.
@@ -69,6 +112,15 @@ export interface CollaborationOptions {
 }
 
 const SOCKET_OPEN = 1;
+
+// O retrato é entregue em pedaços; este limite protege contra um servidor que anuncie partes demais.
+const MAX_SNAPSHOT_PARTS = 4096;
+
+function newClientId(): string {
+  const bytes = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(bytes);
+  return `c-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
 
 // Códigos de fechamento em que reconectar não adianta (token, acesso, protocolo, limite).
 const FATAL_CLOSE_CODES = new Set([4400, 4401, 4403, 4404, 4429]);
@@ -128,8 +180,70 @@ export class CollaborationSession {
   private denialListener: ((ids: ReadonlyArray<string>) => void) | null = null;
   private lastDenied: ReadonlyArray<CollabLock> = [];
   private lastLockReason: "forbidden" | "limit" | null = null;
+  private liveHandler: LiveHandler | null = null;
+  private incoming: { begin: SnapshotBegin; parts: number; chunks: string[] } | null = null;
+  readonly clientId: string;
 
-  constructor(private readonly options: CollaborationOptions) {}
+  constructor(private readonly options: CollaborationOptions) {
+    this.clientId = options.clientId ?? newClientId();
+  }
+
+  // O motor de sincronização ao vivo (opcional: sem ele a sessão só faz presença e bloqueios).
+  setLiveHandler(handler: LiveHandler | null): void {
+    this.liveHandler = handler;
+  }
+
+  get live(): LiveHandler | null {
+    return this.liveHandler;
+  }
+
+  // Avisa a interface de uma mudança que não veio do servidor (estado do motor, por exemplo).
+  notifyChange(): void {
+    this.bump();
+  }
+
+  get isOnline(): boolean {
+    return this.statusValue === "online" && this.socket !== null && this.socket.readyState === SOCKET_OPEN;
+  }
+
+  // Envia uma operação (delta do documento); false quando não há conexão.
+  sendOp(ref: number, delta: DocumentDelta): boolean {
+    return this.send({ t: "op", ref, delta });
+  }
+
+  // Pede ao servidor que grave o documento ao vivo agora.
+  sendSave(ref: number): boolean {
+    return this.send({ t: "save", ref });
+  }
+
+  // Fecha a conexão e abre outra na hora (para sincronizar do zero depois de uma divergência).
+  reconnectNow(): void {
+    if (this.stopped || this.socket === null) {
+      return;
+    }
+
+    const socket = this.socket;
+    socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+    socket.close(4000, "resync");
+    this.dropConnection();
+    this.attempts = 0;
+    this.statusValue = "reconnecting";
+    this.bump();
+    this.open("reconnecting");
+  }
+
+  // Limpa o que depende da conexão (participantes, bloqueios, retrato em andamento).
+  private dropConnection(): void {
+    this.socket = null;
+    this.clearTimers();
+    this.peersMap.clear();
+    this.locksMap.clear();
+    this.held.clear();
+    this.youValue = null;
+    this.incoming = null;
+    this.rebuildOthers();
+    this.liveHandler?.onDisconnected();
+  }
 
   // --- Leitura (para a interface) ---
 
@@ -240,7 +354,9 @@ export class CollaborationSession {
     this.peersMap.clear();
     this.locksMap.clear();
     this.held.clear();
+    this.incoming = null;
     this.rebuildOthers();
+    this.liveHandler?.onDisconnected();
     this.bump();
   }
 
@@ -261,7 +377,7 @@ export class CollaborationSession {
     this.socket = socket;
 
     socket.onopen = () => {
-      socket.send(JSON.stringify({ t: "join", token, drawingId: this.options.drawingId }));
+      socket.send(JSON.stringify({ t: "join", token, drawingId: this.options.drawingId, clientId: this.clientId }));
     };
     socket.onmessage = (event) => {
       if (typeof event.data !== "string") {
@@ -279,13 +395,7 @@ export class CollaborationSession {
         return;
       }
 
-      this.socket = null;
-      this.clearTimers();
-      this.peersMap.clear();
-      this.locksMap.clear();
-      this.held.clear();
-      this.youValue = null;
-      this.rebuildOthers();
+      this.dropConnection();
 
       if (this.stopped) {
         return;
@@ -357,8 +467,48 @@ export class CollaborationSession {
         this.pingTimer = setInterval(() => this.send({ t: "ping" }), PING_INTERVAL_MS);
         // Depois de reconectar, pede de novo o que o usuário queria bloqueado.
         this.syncLocks();
+        this.liveHandler?.onWelcome(message.live, message.you.canEdit);
         break;
       }
+      case "snapshot-begin": {
+        const { t: _t, parts, ...begin } = message;
+
+        if (parts > MAX_SNAPSHOT_PARTS) {
+          this.reconnectNow();
+          return;
+        }
+
+        this.incoming = { begin, parts, chunks: [] };
+
+        if (parts === 0) {
+          this.finishSnapshot();
+        }
+
+        break;
+      }
+      case "snapshot": {
+        if (this.incoming !== null && message.seq === this.incoming.chunks.length && typeof message.data === "string") {
+          this.incoming.chunks.push(message.data);
+
+          if (this.incoming.chunks.length >= this.incoming.parts) {
+            this.finishSnapshot();
+          }
+        }
+
+        break;
+      }
+      case "remote-op":
+        this.liveHandler?.onRemoteOp(message);
+        break;
+      case "ack":
+        this.liveHandler?.onAck(message);
+        break;
+      case "nack":
+        this.liveHandler?.onNack(message);
+        break;
+      case "saved":
+        this.liveHandler?.onSaved(message);
+        break;
       case "peer-joined":
         this.setPeer(message.peer);
         break;
@@ -376,6 +526,8 @@ export class CollaborationSession {
           } else {
             this.syncLocks();
           }
+
+          this.liveHandler?.onPermission(message.canEdit);
         }
 
         const peer = this.peersMap.get(message.sessionId);
@@ -469,6 +621,24 @@ export class CollaborationSession {
     }
 
     this.bump();
+  }
+
+  // Junta os pedaços do retrato e entrega ao motor; a troca do documento por outra pessoa também vira aviso.
+  private finishSnapshot(): void {
+    const incoming = this.incoming;
+    this.incoming = null;
+
+    if (incoming === null) {
+      return;
+    }
+
+    const { begin } = incoming;
+
+    if (begin.reason === "reset" && begin.cause !== undefined && begin.by !== undefined && begin.by.userId !== this.youValue?.userId) {
+      this.noticeValue = { kind: begin.cause, at: begin.at ?? new Date().toISOString(), by: begin.by };
+    }
+
+    this.liveHandler?.onSnapshot(begin, incoming.chunks.join(""));
   }
 
   private setPeer(peer: CollabPeer): void {

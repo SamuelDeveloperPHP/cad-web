@@ -211,6 +211,22 @@ export class RoomRegistry {
     return { ...outcome, forbidden: false, limited };
   }
 
+  /** Dos ids informados, os que estao bloqueados por outra sessao (a sessao `sessionId` nao conta). */
+  lockedByOthers(sessionId: string, ids: Iterable<string>): string[] {
+    const room = this.roomOf(sessionId);
+    if (!room || room.locks.size === 0) {
+      return [];
+    }
+    const blocked: string[] = [];
+    for (const id of ids) {
+      const lock = room.locks.get(id);
+      if (lock && lock.sessionId !== sessionId) {
+        blocked.push(id);
+      }
+    }
+    return blocked;
+  }
+
   /**
    * Libera bloqueios da propria sessao (todos, se `ids` for omitido). Com `force`,
    * libera tambem os de outras sessoes — quem chama ja checou a permissao.

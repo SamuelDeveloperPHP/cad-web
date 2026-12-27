@@ -61,11 +61,11 @@ describe("CollaborationSession", () => {
       ...extra
     });
 
-  const goOnline = (session: CollaborationSession, peers: CollabPeer[] = [], locks: unknown[] = []): FakeSocket => {
+  const goOnline = (session: CollaborationSession, peers: CollabPeer[] = [], locks: unknown[] = [], live = { rev: 0, lastRef: 0 }): FakeSocket => {
     session.connect();
     const socket = sockets[sockets.length - 1]!;
     socket.open();
-    socket.receive({ t: "welcome", v: 1, you: me, peers, locks });
+    socket.receive({ t: "welcome", v: 2, you: me, peers, locks, live });
     return socket;
   };
 
@@ -85,8 +85,8 @@ describe("CollaborationSession", () => {
     session.connect();
     expect(session.status).toBe("connecting");
     sockets[0]!.open();
-    expect(sockets[0]!.sent[0]).toEqual({ t: "join", token: "tok", drawingId: "d1" });
-    sockets[0]!.receive({ t: "welcome", v: 1, you: me, peers: [ana], locks: [] });
+    expect(sockets[0]!.sent[0]).toEqual({ t: "join", token: "tok", drawingId: "d1", clientId: expect.stringMatching(/^c-[0-9a-f]{24}$/) });
+    sockets[0]!.receive({ t: "welcome", v: 2, you: me, peers: [ana], locks: [], live: { rev: 0, lastRef: 0 } });
     expect(session.status).toBe("online");
     expect(session.you?.email).toBe("eu@x.com");
     expect(session.peers.map((peer) => peer.email)).toEqual(["ana@x.com"]);
@@ -203,7 +203,7 @@ describe("CollaborationSession", () => {
     session.connect();
     const socket = sockets[0]!;
     socket.open();
-    socket.receive({ t: "welcome", v: 1, you: { ...me, canEdit: false }, peers: [], locks: [] });
+    socket.receive({ t: "welcome", v: 2, you: { ...me, canEdit: false }, peers: [], locks: [], live: { rev: 0, lastRef: 0 } });
     session.setSelection(["e1"]);
     expect(socket.sentOfType("lock")).toHaveLength(0);
     // Ao ganhar permissão, o que já estava selecionado é bloqueado.
@@ -230,7 +230,7 @@ describe("CollaborationSession", () => {
     expect(sockets).toHaveLength(3);
 
     sockets[2]!.open();
-    sockets[2]!.receive({ t: "welcome", v: 1, you: me, peers: [], locks: [] });
+    sockets[2]!.receive({ t: "welcome", v: 2, you: me, peers: [], locks: [], live: { rev: 0, lastRef: 0 } });
     expect(session.status).toBe("online");
     expect(sockets[2]!.sentOfType("lock")[0]).toMatchObject({ ids: ["m1"], kind: "manual" });
   });
@@ -265,6 +265,119 @@ describe("CollaborationSession", () => {
     expect(session.notice).toMatchObject({ kind: "saved", by: { email: "ana@x.com" } });
     session.dismissNotice();
     expect(session.notice).toBeNull();
+  });
+
+  it("o clientId é estável entre reconexões e pode ser fixado", () => {
+    const session = make({ clientId: "cliente-fixo-1" });
+    session.connect();
+    sockets[0]!.open();
+    sockets[0]!.drop(1006);
+    vi.advanceTimersByTime(1000);
+    sockets[1]!.open();
+
+    expect(sockets[0]!.sent[0]).toMatchObject({ t: "join", clientId: "cliente-fixo-1" });
+    expect(sockets[1]!.sent[0]).toMatchObject({ t: "join", clientId: "cliente-fixo-1" });
+    expect(make().clientId).not.toBe(make().clientId);
+  });
+
+  it("entrega ao motor o retrato remontado, as operações, confirmações e recusas", () => {
+    const calls: unknown[] = [];
+    const handler = {
+      onWelcome: (live: unknown, canEdit: unknown) => calls.push(["welcome", live, canEdit]),
+      onSnapshot: (begin: unknown, text: unknown) => calls.push(["snapshot", begin, text]),
+      onRemoteOp: (message: unknown) => calls.push(["remote", message]),
+      onAck: (message: unknown) => calls.push(["ack", message]),
+      onNack: (message: unknown) => calls.push(["nack", message]),
+      onSaved: (message: unknown) => calls.push(["saved", message]),
+      onPermission: (canEdit: unknown) => calls.push(["permission", canEdit]),
+      onDisconnected: () => calls.push(["disconnected"])
+    };
+    const session = make();
+    session.setLiveHandler(handler);
+    const socket = goOnline(session, [], [], { rev: 4, lastRef: 2 });
+
+    socket.receive({ t: "snapshot-begin", reason: "join", rev: 4, lastRef: 2, parts: 2 });
+    socket.receive({ t: "snapshot", seq: 0, data: '{"a":' });
+    expect(calls.filter((call) => (call as unknown[])[0] === "snapshot")).toHaveLength(0);
+    socket.receive({ t: "snapshot", seq: 1, data: "1}" });
+    socket.receive({ t: "remote-op", rev: 5, by: "s2", delta: { fields: { x: 1 } } });
+    socket.receive({ t: "ack", ref: 1, rev: 6 });
+    socket.receive({ t: "nack", ref: 2, reason: "locked", message: "m", ids: ["e1"] });
+    socket.receive({ t: "saved", ref: 3, at: "t", rev: 6 });
+    socket.receive({ t: "peer-updated", sessionId: "me", canEdit: false });
+
+    expect(calls).toEqual([
+      ["welcome", { rev: 4, lastRef: 2 }, true],
+      ["snapshot", { reason: "join", rev: 4, lastRef: 2 }, '{"a":1}'],
+      ["remote", { t: "remote-op", rev: 5, by: "s2", delta: { fields: { x: 1 } } }],
+      ["ack", { t: "ack", ref: 1, rev: 6 }],
+      ["nack", { t: "nack", ref: 2, reason: "locked", message: "m", ids: ["e1"] }],
+      ["saved", { t: "saved", ref: 3, at: "t", rev: 6 }],
+      ["permission", false]
+    ]);
+
+    socket.drop(1006);
+    expect(calls[calls.length - 1]).toEqual(["disconnected"]);
+  });
+
+  it("ignora retrato com partes fora de ordem e pede conexão nova quando anuncia partes demais", () => {
+    const calls: unknown[] = [];
+    const session = make();
+    session.setLiveHandler({
+      onWelcome: () => undefined,
+      onSnapshot: (_begin, text) => calls.push(text),
+      onRemoteOp: () => undefined,
+      onAck: () => undefined,
+      onNack: () => undefined,
+      onSaved: () => undefined,
+      onPermission: () => undefined,
+      onDisconnected: () => undefined
+    });
+    const socket = goOnline(session);
+
+    socket.receive({ t: "snapshot-begin", reason: "join", rev: 0, lastRef: 0, parts: 2 });
+    socket.receive({ t: "snapshot", seq: 1, data: "b" });
+    socket.receive({ t: "snapshot", seq: 0, data: "a" });
+    socket.receive({ t: "snapshot", seq: 1, data: "b" });
+    expect(calls).toEqual(["ab"]);
+
+    socket.receive({ t: "snapshot-begin", reason: "join", rev: 0, lastRef: 0, parts: 100000 });
+    expect(socket.closedWith).toBe(4000);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it("troca do documento por outra pessoa vira aviso (e a própria troca, não)", () => {
+    const session = make();
+    session.setLiveHandler({
+      onWelcome: () => undefined,
+      onSnapshot: () => undefined,
+      onRemoteOp: () => undefined,
+      onAck: () => undefined,
+      onNack: () => undefined,
+      onSaved: () => undefined,
+      onPermission: () => undefined,
+      onDisconnected: () => undefined
+    });
+    const socket = goOnline(session);
+    const by = { userId: "u-ana", email: "ana@x.com" };
+
+    socket.receive({ t: "snapshot-begin", reason: "reset", cause: "checkout", by: { userId: "u-me", email: "eu@x.com" }, at: "2026-01-01T00:00:00Z", rev: 1, lastRef: 0, parts: 1 });
+    socket.receive({ t: "snapshot", seq: 0, data: "{}" });
+    expect(session.notice).toBeNull();
+
+    socket.receive({ t: "snapshot-begin", reason: "reset", cause: "saved", by, at: "2026-01-01T00:00:00Z", rev: 2, lastRef: 0, parts: 1 });
+    socket.receive({ t: "snapshot", seq: 0, data: "{}" });
+    expect(session.notice).toMatchObject({ kind: "saved", by });
+  });
+
+  it("envia operações e pedidos de salvar só com a conexão aberta", () => {
+    const session = make();
+    expect(session.sendOp(1, {})).toBe(false);
+    const socket = goOnline(session);
+
+    expect(session.sendOp(1, { fields: { a: 1 } })).toBe(true);
+    expect(session.sendSave(7)).toBe(true);
+    expect(socket.sent.slice(-2)).toEqual([{ t: "op", ref: 1, delta: { fields: { a: 1 } } }, { t: "save", ref: 7 }]);
   });
 
   it("avisa os inscritos a cada mudança", () => {

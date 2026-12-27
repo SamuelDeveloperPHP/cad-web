@@ -3,101 +3,7 @@ import { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeTestApp, type TestApp } from '../../test/makeTestApp.js';
 import { addUserAndLogin, createProject, registerAndLogin } from '../../test/helpers.js';
-import type { ServerMessage } from './protocol.js';
-
-/** Cliente de teste: guarda as mensagens e deixa esperar por uma delas. */
-class Client {
-  readonly messages: ServerMessage[] = [];
-  closeCode: number | null = null;
-  private waiters: Array<() => void> = [];
-
-  private constructor(readonly ws: WebSocket) {
-    ws.on('message', (raw) => {
-      this.messages.push(JSON.parse(raw.toString()) as ServerMessage);
-      this.wake();
-    });
-    ws.on('close', (code) => {
-      this.closeCode = code;
-      this.wake();
-    });
-  }
-
-  static async open(url: string, origin?: string): Promise<Client> {
-    const ws = new WebSocket(url, origin ? { origin } : undefined);
-    const client = new Client(ws);
-    await new Promise<void>((resolve) => {
-      ws.once('open', () => resolve());
-      ws.once('error', () => resolve());
-      ws.once('unexpected-response', () => resolve());
-    });
-    return client;
-  }
-
-  send(message: unknown): void {
-    this.ws.send(JSON.stringify(message));
-  }
-
-  private wake(): void {
-    const waiters = this.waiters;
-    this.waiters = [];
-    waiters.forEach((resolve) => resolve());
-  }
-
-  /** Espera por uma mensagem do tipo (ainda nao consumida), com limite de tempo. */
-  async next<T extends ServerMessage['t']>(
-    type: T,
-    predicate: (message: Extract<ServerMessage, { t: T }>) => boolean = () => true,
-  ): Promise<Extract<ServerMessage, { t: T }>> {
-    const deadline = Date.now() + 3000;
-    for (;;) {
-      const index = this.messages.findIndex(
-        (message) => message.t === type && predicate(message as Extract<ServerMessage, { t: T }>),
-      );
-      if (index >= 0) {
-        return this.messages.splice(index, 1)[0] as Extract<ServerMessage, { t: T }>;
-      }
-      if (Date.now() > deadline) {
-        throw new Error(`Mensagem ${type} nao chegou; recebidas: ${JSON.stringify(this.messages)}`);
-      }
-      await new Promise<void>((resolve) => {
-        this.waiters.push(resolve);
-        setTimeout(resolve, 50);
-      });
-    }
-  }
-
-  async closed(): Promise<number> {
-    const deadline = Date.now() + 3000;
-    while (this.closeCode === null) {
-      if (Date.now() > deadline) {
-        throw new Error('Socket nao fechou');
-      }
-      await new Promise<void>((resolve) => {
-        this.waiters.push(resolve);
-        setTimeout(resolve, 50);
-      });
-    }
-    return this.closeCode;
-  }
-
-  /** Garante que nenhuma mensagem do tipo chega nos proximos instantes. */
-  async expectNone(type: ServerMessage['t'], waitMs = 150): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
-    expect(this.messages.filter((message) => message.t === type)).toEqual([]);
-  }
-
-  close(): void {
-    this.ws.close();
-  }
-}
-
-async function createDrawing(app: TestApp['app'], token: string, projectId: string, name = 'Planta'): Promise<string> {
-  const res = await request(app)
-    .post(`/api/v1/projects/${projectId}/drawings`)
-    .set('Authorization', `Bearer ${token}`)
-    .send({ name, document: { schemaVersion: '1.0.0', entities: [] } });
-  return res.body.drawing.id as string;
-}
+import { Client, createDrawing } from '../../test/wsClient.js';
 
 describe('colaboracao em tempo real (WebSocket)', () => {
   let ctx: TestApp;
@@ -110,7 +16,7 @@ describe('colaboracao em tempo real (WebSocket)', () => {
   const connect = async (token: string, drawing = drawingId, origin?: string): Promise<Client> => {
     const client = await Client.open(wsUrl, origin);
     open.push(client);
-    client.send({ t: 'join', token, drawingId: drawing });
+    client.send({ t: 'join', token, drawingId: drawing, clientId: `c-${Math.random().toString(36).slice(2)}-test` });
     return client;
   };
 
@@ -195,7 +101,7 @@ describe('colaboracao em tempo real (WebSocket)', () => {
       for (let i = 0; i < 3; i += 1) {
         const client = await Client.open(url);
         open.push(client);
-        client.send({ t: 'join', token, drawingId: drawing });
+        client.send({ t: 'join', token, drawingId: drawing, clientId: `c-${Math.random().toString(36).slice(2)}-test` });
         clients.push(client);
         if (i < 2) {
           await client.next('welcome');
@@ -226,7 +132,7 @@ describe('colaboracao em tempo real (WebSocket)', () => {
       const drawing = await createDrawing(strict.app, token, project);
       const good = await Client.open(url, 'https://cad.exemplo.com');
       open.push(good);
-      good.send({ t: 'join', token, drawingId: drawing });
+      good.send({ t: 'join', token, drawingId: drawing, clientId: 'c-good-test-1' });
       await good.next('welcome');
     } finally {
       await strict.close();
@@ -381,22 +287,28 @@ describe('colaboracao em tempo real (WebSocket)', () => {
     expect(notice.unlocked).toEqual(['e1']);
   });
 
-  it('avisa a sala quando o desenho e salvo, tem commit ou checkout', async () => {
+  it('avisa a sala de commits e merges; salvar por fora e checkout trocam o documento ao vivo (retrato novo)', async () => {
     const editor = await addUserAndLogin(ctx.app, admin, 'ed@acme.com', 'member');
     const otherDrawing = await createDrawing(ctx.app, admin, projectId, 'Outra planta');
     const watcher = await connect(editor.token);
     await watcher.next('welcome');
+    await watcher.next('snapshot-begin');
+    await watcher.next('snapshot');
     const bystander = await connect(editor.token, otherDrawing);
     await bystander.next('welcome');
+    await bystander.next('snapshot-begin');
+    await bystander.next('snapshot');
 
     const put = await request(ctx.app)
       .put(`/api/v1/drawings/${drawingId}`)
       .set('Authorization', `Bearer ${admin}`)
       .send({ document: { schemaVersion: '1.0.0', entities: [{ id: 'z' }] } });
     expect(put.status).toBe(200);
-    const saved = await watcher.next('drawing-updated');
-    expect(saved).toMatchObject({ kind: 'saved', by: { email: 'admin@acme.com' } });
-    expect(Date.parse(saved.at)).not.toBeNaN();
+    const reset = await watcher.next('snapshot-begin', (message) => message.reason === 'reset');
+    expect(reset).toMatchObject({ cause: 'saved', by: { email: 'admin@acme.com' } });
+    expect(Date.parse(reset.at!)).not.toBeNaN();
+    const part = await watcher.next('snapshot');
+    expect(JSON.parse(part.data)).toEqual({ schemaVersion: '1.0.0', entities: [{ id: 'z' }] });
 
     const branches = await request(ctx.app)
       .get(`/api/v1/drawings/${drawingId}/branches`)
@@ -415,10 +327,11 @@ describe('colaboracao em tempo real (WebSocket)', () => {
       .post(`/api/v1/drawings/${drawingId}/checkout`)
       .set('Authorization', `Bearer ${admin}`)
       .send({ commitId: commits.body.commits[0].id });
-    expect((await watcher.next('drawing-updated')).kind).toBe('checkout');
+    expect(await watcher.next('snapshot-begin', (message) => message.reason === 'reset')).toMatchObject({ cause: 'checkout' });
 
     // Quem esta em outro desenho nao recebe nada.
     await bystander.expectNone('drawing-updated');
+    await bystander.expectNone('snapshot-begin');
   });
 
   it('rebaixar o papel libera os bloqueios e remover o acesso encerra a sessao', async () => {
@@ -436,11 +349,11 @@ describe('colaboracao em tempo real (WebSocket)', () => {
 
       const watcher = await Client.open(url);
       open.push(watcher);
-      watcher.send({ t: 'join', token: adminToken, drawingId: drawing });
+      watcher.send({ t: 'join', token: adminToken, drawingId: drawing, clientId: 'c-watch-test-1' });
       await watcher.next('welcome');
       const ed = await Client.open(url);
       open.push(ed);
-      ed.send({ t: 'join', token: editor.token, drawingId: drawing });
+      ed.send({ t: 'join', token: editor.token, drawingId: drawing, clientId: 'c-ed-test-1' });
       const edWelcome = await ed.next('welcome');
       expect(edWelcome.you.canEdit).toBe(true);
       ed.send({ t: 'lock', ids: ['e1'], kind: 'manual' });
@@ -479,7 +392,7 @@ describe('colaboracao em tempo real (WebSocket)', () => {
     expect((await a.next('error')).code).toBe('invalid-message');
     a.send({ t: 'cursor', x: 'a', y: 1, space: null });
     expect((await a.next('error')).code).toBe('invalid-message');
-    a.send({ t: 'join', token: admin, drawingId });
+    a.send({ t: 'join', token: admin, drawingId, clientId: 'c-a-test-1' });
     expect((await a.next('error')).code).toBe('already-joined');
     a.send({ t: 'ping' });
     await a.next('pong');

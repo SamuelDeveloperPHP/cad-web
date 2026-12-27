@@ -3,6 +3,15 @@ import type { LineType } from "./lineTypes";
 import { createDimensionStyleFromPreset, getDimensionStylePresetById } from "./dimensionStylePresets";
 import { mirrorBlockReference } from "./blocks";
 import { CommandRejectedError, type CommandRejection } from "./entityLocks";
+import {
+  applyDocumentDelta,
+  diffDocumentDelta,
+  footprintOfDelta,
+  mergeFootprints,
+  restrictDeltaToFootprint,
+  type DeltaFootprint,
+  type DocumentDelta
+} from "./documentDelta";
 import { mirrorHatch, moveHatch, rotateHatch, scaleHatch, stretchHatch } from "./hatchEntity";
 import { mirrorViewport, moveViewport, rotateViewport, scaleViewport, stretchViewport } from "./viewport";
 
@@ -407,11 +416,38 @@ export function createEmptyDocument(id: string): CadDocument {
 // (ou null para permitir). Usado para impedir alterações em entidades bloqueadas por outras pessoas.
 export type CommandGuard = (before: CadDocument, after: CadDocument, command: CadCommand) => CommandRejection | null;
 
+export type HistoryChangeKind = "execute" | "undo" | "redo" | "replace";
+
+// Mudança do documento feita pelo próprio histórico (comando, desfazer, refazer ou substituição). Alterações
+// vindas de outras pessoas entram por `applyExternal` e não geram evento.
+export interface HistoryChange {
+  readonly kind: HistoryChangeKind;
+  readonly before: CadDocument;
+  readonly after: CadDocument;
+  readonly command?: CadCommand;
+  // Diferença before → after (sem os campos de sessão); calculada sob demanda, uma única vez.
+  readonly delta: DocumentDelta;
+}
+
+export type HistoryListener = (change: HistoryChange) => void;
+
+export interface HistoryTrackingOptions {
+  // Campos simples do documento que são preferência de cada pessoa (não entram no delta nem no escopo).
+  readonly excludeFields?: ReadonlyArray<string>;
+}
+
 export class CommandHistory {
   private document: CadDocument;
   private readonly undoStack: CadCommand[] = [];
   private readonly redoStack: CadCommand[] = [];
   private guard: CommandGuard | null = null;
+  private readonly listeners = new Set<HistoryListener>();
+  // Quando ligado (edição colaborativa), cada comando guarda o que tocou e o desfazer/refazer só mexe nisso.
+  private tracking: HistoryTrackingOptions | null = null;
+  private footprints = new WeakMap<CadCommand, DeltaFootprint>();
+  private epochs = new WeakMap<CadCommand, number>();
+  // Conta as alterações externas: um comando executado em época anterior pode ter sido atropelado.
+  private epoch = 0;
 
   constructor(initialDocument: CadDocument) {
     this.document = initialDocument;
@@ -439,6 +475,45 @@ export class CommandHistory {
     this.guard = guard;
   }
 
+  // Avisa a cada mudança feita pelo histórico; devolve a função que cancela a inscrição.
+  subscribe(listener: HistoryListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  // Liga (ou desliga, com null) o rastreio da pegada dos comandos. Só vale para comandos executados depois.
+  trackExternalChanges(options: HistoryTrackingOptions | null): void {
+    this.tracking = options;
+
+    if (options === null) {
+      this.footprints = new WeakMap();
+      this.epochs = new WeakMap();
+    }
+  }
+
+  // Tira um comando das pilhas de desfazer/refazer sem mexer no documento: usado quando o servidor recusou a
+  // alteração que ele fez (desfazê-lo depois aplicaria a inversa de algo que nunca valeu).
+  forget(command: CadCommand): void {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      const index = stack.lastIndexOf(command);
+
+      if (index >= 0) {
+        stack.splice(index, 1);
+      }
+    }
+
+    this.footprints.delete(command);
+    this.epochs.delete(command);
+  }
+
+  // Troca o documento por um estado que veio de fora (alteração de outra pessoa) sem mexer nas pilhas.
+  applyExternal(document: CadDocument): void {
+    this.document = document;
+    this.epoch += 1;
+  }
+
   // Aplica o guarda; lança CommandRejectedError e deixa o documento intacto quando rejeita.
   private accept(before: CadDocument, after: CadDocument, command: CadCommand): CadDocument {
     const rejection = this.guard?.(before, after, command) ?? null;
@@ -450,10 +525,67 @@ export class CommandHistory {
     return after;
   }
 
+  // Desfazer/refazer de um comando antigo, depois de alterações externas, só altera o que o comando tocou:
+  // comandos que restauram retratos inteiros não podem apagar o trabalho dos outros.
+  private scoped(command: CadCommand, current: CadDocument, raw: CadDocument): CadDocument {
+    if (this.tracking === null || this.epochs.get(command) === this.epoch) {
+      return raw;
+    }
+
+    const footprint = this.footprints.get(command);
+
+    if (footprint === undefined) {
+      return raw;
+    }
+
+    const own: DeltaFootprint = {
+      ...footprint,
+      fields: new Set([...footprint.fields, ...(this.tracking.excludeFields ?? [])])
+    };
+
+    return applyDocumentDelta(current, restrictDeltaToFootprint(diffDocumentDelta(current, raw), own));
+  }
+
+  private noteChange(kind: HistoryChangeKind, before: CadDocument, after: CadDocument, command: CadCommand | undefined): void {
+    if (this.listeners.size === 0 && this.tracking === null) {
+      return;
+    }
+
+    const options = this.tracking ?? {};
+    let cached: DocumentDelta | undefined;
+    const change: HistoryChange = {
+      kind,
+      before,
+      after,
+      ...(command !== undefined ? { command } : {}),
+      get delta(): DocumentDelta {
+        return (cached ??= diffDocumentDelta(before, after, options));
+      }
+    };
+
+    if (this.tracking !== null && command !== undefined) {
+      const touched = footprintOfDelta(change.delta);
+      const known = this.footprints.get(command);
+      this.footprints.set(command, known === undefined ? touched : mergeFootprints(known, touched));
+
+      // A época só é registrada na execução: um comando que já passou por alteração externa continua com
+      // escopo mesmo depois de desfeito (o refazer de um retrato inteiro também atropelaria os outros).
+      if (kind === "execute") {
+        this.epochs.set(command, this.epoch);
+      }
+    }
+
+    for (const listener of [...this.listeners]) {
+      listener(change);
+    }
+  }
+
   execute(command: CadCommand): CadDocument {
-    this.document = this.accept(this.document, command.execute(this.document), command);
+    const before = this.document;
+    this.document = this.accept(before, command.execute(before), command);
     this.undoStack.push(command);
     this.redoStack.length = 0;
+    this.noteChange("execute", before, this.document, command);
 
     return this.document;
   }
@@ -465,14 +597,17 @@ export class CommandHistory {
       return this.document;
     }
 
+    const before = this.document;
+
     try {
-      this.document = this.accept(this.document, command.undo(this.document), command);
+      this.document = this.accept(before, this.scoped(command, before, command.undo(before)), command);
     } catch (error) {
       this.undoStack.push(command);
       throw error;
     }
 
     this.redoStack.push(command);
+    this.noteChange("undo", before, this.document, command);
 
     return this.document;
   }
@@ -484,21 +619,26 @@ export class CommandHistory {
       return this.document;
     }
 
+    const before = this.document;
+
     try {
-      this.document = this.accept(this.document, command.execute(this.document), command);
+      this.document = this.accept(before, this.scoped(command, before, command.execute(before)), command);
     } catch (error) {
       this.redoStack.push(command);
       throw error;
     }
 
     this.undoStack.push(command);
+    this.noteChange("redo", before, this.document, command);
 
     return this.document;
   }
 
   replaceDocument(document: CadDocument): void {
+    const before = this.document;
     this.document = document;
     this.clear();
+    this.noteChange("replace", before, document, undefined);
   }
 
   clear(): void {
@@ -2835,3 +2975,4 @@ export { hatchArea, hatchBoundingBox, hatchFamilies, hatchFillLoopIndexes, hatch
 export * from "./viewport";
 export * from "./layouts";
 export * from "./entityLocks";
+export * from "./documentDelta";

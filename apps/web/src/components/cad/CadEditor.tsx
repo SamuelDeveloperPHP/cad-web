@@ -1,7 +1,8 @@
 import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, modelToUtm, surveyPointsOfDocument } from "@cad-web/cad-core";
 import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useCadStore } from "../../state/useCadStore";
+import { LiveSync } from "../../services/liveSync";
 import { downloadAttributesCsv, downloadCadDocument, downloadSvgDocument, readCadDocumentFile, readDxfDocumentFile, readSvgDocumentFile } from "../../services/cadJsonExport";
 import { DEFAULT_DXF_EXPORT_CHOICES, describeDxfExport, downloadBlob, exportDxfDocument, loadDxfExportChoices, storeDxfExportChoices, type DxfExportChoices } from "../../services/dxfExportService";
 import { downloadSurveyPointsCsv } from "../../services/surveyFiles";
@@ -59,6 +60,9 @@ export function CadEditor() {
   const zoomAfterSheet = useRef(false);
   const cad = useCadStore();
   const collab = useCollaboration(cad);
+  // Com um desenho da nuvem aberto, salvar e commitar falam com o motor de sincronização ao vivo.
+  const liveSync = collab?.live instanceof LiveSync ? collab.live : null;
+  const liveControl = useMemo(() => (liveSync === null ? null : { save: () => liveSync.save(), whenSynced: () => liveSync.whenSynced() }), [liveSync]);
   // Controla a abertura do painel de desenhos na nuvem (backend).
   // Abre o painel Nuvem direto quando a página veio de um link de convite ou de redefinição de senha.
   const [cloudOpen, setCloudOpen] = useState(initialAccessLink !== null);
@@ -502,7 +506,7 @@ export function CadEditor() {
         />
       )}
 
-      <CadCloudPanel cad={cad} accessLink={initialAccessLink} open={cloudOpen && cad.blockEdit === null} onClose={() => setCloudOpen(false)} />
+      <CadCloudPanel cad={cad} live={liveControl} accessLink={initialAccessLink} open={cloudOpen && cad.blockEdit === null} onClose={() => setCloudOpen(false)} />
     </section>
   );
 }

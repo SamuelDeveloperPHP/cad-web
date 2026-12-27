@@ -11,6 +11,8 @@ type CadHistorySectionProps = Readonly<{
   drawingId: string;
   // Permissoes do usuario no projeto do desenho (version:write habilita branch e commit).
   permissions: readonly string[];
+  // Antes de commitar: espera o servidor confirmar o que foi editado ao vivo (o commit tira o retrato do servidor).
+  beforeCommit?: (() => Promise<void>) | undefined;
   onError(message: string): void;
   onNotice(message: string): void;
 }>;
@@ -36,7 +38,7 @@ function formatTime(iso: string): string {
 }
 
 /** Secao de historico (branches e commits) de um desenho aberto na nuvem. */
-export function CadHistorySection({ cad, drawingId, permissions, onError, onNotice }: CadHistorySectionProps) {
+export function CadHistorySection({ cad, drawingId, permissions, beforeCommit, onError, onNotice }: CadHistorySectionProps) {
   const canWrite = permissions.includes("version:write");
   const [branches, setBranches] = useState<ApiBranch[]>([]);
   const [branchId, setBranchId] = useState<string | null>(null);
@@ -110,6 +112,7 @@ export function CadHistorySection({ cad, drawingId, permissions, onError, onNoti
     }
     setBusy(true);
     try {
+      await beforeCommit?.();
       await api.createCommit(drawingId, branchId, message);
       const { branches: list } = await api.listBranches(drawingId);
       setBranches(list);
