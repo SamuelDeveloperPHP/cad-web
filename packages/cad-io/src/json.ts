@@ -390,6 +390,26 @@ function createFallbackDimensionStyle(): DimensionStyle {
   };
 }
 
+/** Confere uma entidade avulsa com as mesmas regras do documento inteiro (para quem recebe itens soltos). */
+export function validateCadEntityItem(entity: unknown, path = "$"): void {
+  validateCadEntity(entity as CadEntity | undefined, path);
+}
+
+/** Confere uma definição de bloco avulsa (nome, ponto base e entidades). */
+export function validateBlockDefinitionItem(block: unknown): void {
+  validateBlockDefinitions([block]);
+}
+
+/** Confere um layout avulso (papel e entidades; as entidades podem faltar quando vão em sub-delta). */
+export function validateLayoutItem(layout: unknown): void {
+  validateLayouts([isRecord(layout) && layout.entities === undefined ? { ...layout, entities: [] } : layout]);
+}
+
+/** Confere o estilo de linha de uma camada avulsa. */
+export function validateLayerItem(layer: unknown): void {
+  validateLayerLineStyles([layer]);
+}
+
 function validateCadEntity(entity: CadEntity | undefined, path: string): void {
   if (!isRecord(entity)) {
     throw new CadIoValidationError("CAD entity must be an object", path);

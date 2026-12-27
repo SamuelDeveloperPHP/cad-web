@@ -493,6 +493,21 @@ export class CommandHistory {
     }
   }
 
+  // Tira um comando das pilhas de desfazer/refazer sem mexer no documento: usado quando o servidor recusou a
+  // alteração que ele fez (desfazê-lo depois aplicaria a inversa de algo que nunca valeu).
+  forget(command: CadCommand): void {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      const index = stack.lastIndexOf(command);
+
+      if (index >= 0) {
+        stack.splice(index, 1);
+      }
+    }
+
+    this.footprints.delete(command);
+    this.epochs.delete(command);
+  }
+
   // Troca o documento por um estado que veio de fora (alteração de outra pessoa) sem mexer nas pilhas.
   applyExternal(document: CadDocument): void {
     this.document = document;

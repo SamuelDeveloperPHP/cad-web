@@ -159,3 +159,30 @@ describe("desfazer e refazer com alterações externas", () => {
     expect(history.currentDocument.entities).toEqual(original.entities);
   });
 });
+
+describe("CommandHistory.forget", () => {
+  it("tira o comando das duas pilhas sem alterar o documento", () => {
+    const history = new CommandHistory(doc(["a"]));
+    const first = new CreateEntityCommand(line("b"));
+    const second = new CreateEntityCommand(line("c"));
+    history.execute(first);
+    history.execute(second);
+    history.undo();
+
+    history.forget(first);
+    history.forget(second);
+
+    expect(history.canUndo).toBe(false);
+    expect(history.canRedo).toBe(false);
+    expect(idsOf(history.currentDocument)).toEqual(["a", "b"]);
+  });
+
+  it("ignora comando que não está nas pilhas", () => {
+    const history = new CommandHistory(doc(["a"]));
+    history.execute(new CreateEntityCommand(line("b")));
+
+    history.forget(new CreateEntityCommand(line("x")));
+
+    expect(history.canUndo).toBe(true);
+  });
+});

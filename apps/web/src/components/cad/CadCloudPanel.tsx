@@ -33,8 +33,16 @@ export interface CloudPanelCad {
   setCloudDrawing(info: CloudDrawingInfo | null): void;
 }
 
+// Controle da sincronização ao vivo do desenho aberto (null sem sessão): salvar e esperar o servidor confirmar.
+export interface CloudLiveControl {
+  save(): Promise<unknown>;
+  whenSynced(): Promise<void>;
+}
+
 type CadCloudPanelProps = Readonly<{
   cad: CloudPanelCad;
+  // Quando o desenho aberto é editado ao vivo, salvar e commitar passam por aqui (nunca sobrescrevem o desenho dos outros).
+  live?: CloudLiveControl | null;
   // Link de convite / redefinição aberto pelo e-mail (consumido uma vez).
   accessLink?: AccessLink | null;
   open: boolean;
@@ -51,7 +59,7 @@ function payloadToDocument(payload: Record<string, unknown>): CadDocument {
   return parseCadDocument(JSON.stringify(payload));
 }
 
-export function CadCloudPanel({ cad, accessLink = null, open, onClose }: CadCloudPanelProps) {
+export function CadCloudPanel({ cad, live = null, accessLink = null, open, onClose }: CadCloudPanelProps) {
   const [mode, setMode] = useState<"login" | "register" | "forgot">(accessLink?.kind === "forgot" ? "forgot" : "login");
   // Convite ou redefinição em andamento: tem prioridade sobre o resto do painel.
   const [link, setLink] = useState<AccessLink | null>(accessLink !== null && accessLink.kind !== "forgot" ? accessLink : null);
@@ -246,7 +254,13 @@ export function CadCloudPanel({ cad, accessLink = null, open, onClose }: CadClou
     setBusy(true);
     setError(null);
     try {
-      await api.saveDrawing(currentDrawing.id, currentDrawing.name, documentToPayload(cad.modelDocument));
+      if (live !== null) {
+        // Edição ao vivo: o servidor já tem todas as alterações; salvar só grava o documento ao vivo no banco.
+        await live.save();
+      } else {
+        await api.saveDrawing(currentDrawing.id, currentDrawing.name, documentToPayload(cad.modelDocument));
+      }
+
       setNotice(`Desenho "${currentDrawing.name}" atualizado.`);
     } catch (err) {
       fail(err);
@@ -484,6 +498,7 @@ export function CadCloudPanel({ cad, accessLink = null, open, onClose }: CadClou
                   cad={cad}
                   drawingId={currentDrawing.id}
                   permissions={currentDrawing.permissions}
+                  beforeCommit={live === null ? undefined : live.whenSynced}
                   onError={setError}
                   onNotice={setNotice}
                 />

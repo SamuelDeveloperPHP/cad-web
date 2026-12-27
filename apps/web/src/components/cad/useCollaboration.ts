@@ -1,17 +1,23 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createEntityLockGuard } from "@cad-web/cad-core";
 import { getToken, onTokenChange, realtimeUrl } from "../../services/apiClient";
 import { CollaborationSession } from "../../services/collaboration";
+import { LiveSync } from "../../services/liveSync";
 import type { CadStore } from "../../state/useCadStore";
 
 const NO_SUBSCRIBE = (): (() => void) => () => undefined;
 
-// Liga o editor à colaboração em tempo real quando há um desenho da nuvem aberto: cria a sessão, envia o cursor,
-// transforma a seleção em bloqueio, tira da seleção o que é de outra pessoa e instala o guarda do histórico.
+// Liga o editor à colaboração em tempo real quando há um desenho da nuvem aberto: cria a sessão e o motor de
+// sincronização ao vivo do desenho, envia o cursor, transforma a seleção em bloqueio, tira da seleção o que é de
+// outra pessoa e instala o guarda do histórico (bloqueios de outras pessoas, leitura somente, fila cheia).
 export function useCollaboration(cad: CadStore): CollaborationSession | null {
   const drawingId = cad.cloudDrawing?.id ?? null;
   const [token, setTokenState] = useState(() => getToken());
   const [session, setSession] = useState<CollaborationSession | null>(null);
+  // O store e o aviso podem mudar de identidade a cada render; a sessão não deve reiniciar por isso.
+  const liveBridge = cad.live;
+  const notifyRef = useRef(cad.notify);
+  notifyRef.current = cad.notify;
 
   useEffect(() => onTokenChange(() => setTokenState(getToken())), []);
 
@@ -22,36 +28,52 @@ export function useCollaboration(cad: CadStore): CollaborationSession | null {
     }
 
     const next = new CollaborationSession({ url: realtimeUrl(), drawingId, getToken });
+    const live = new LiveSync({
+      history: liveBridge.history,
+      transport: next,
+      onDocument: (document) => liveBridge.publish(document),
+      onNotice: (message) => notifyRef.current(message),
+      onChange: () => next.notifyChange()
+    });
+    next.setLiveHandler(live);
+    live.attach();
     next.connect();
     setSession(next);
 
     return () => {
       next.disconnect();
+      live.detach();
+      next.setLiveHandler(null);
       setSession((current) => (current === next ? null : current));
     };
-  }, [drawingId, token]);
+  }, [drawingId, token, liveBridge]);
 
   // Reage a qualquer mudança de presença ou bloqueio.
   useSyncExternalStore(session?.subscribe ?? NO_SUBSCRIBE, session?.getVersion ?? (() => 0));
 
   const { setCommandGuard, deselectEntities, notify } = cad;
 
-  // Nenhum comando (nem desfazer/refazer) pode alterar entidade bloqueada por outra pessoa.
+  // Nenhum comando (nem desfazer/refazer) pode alterar entidade bloqueada por outra pessoa, nem valer sem a
+  // sincronização pronta (carregando, somente leitura, fila de envio cheia).
   useEffect(() => {
     if (session === null) {
       return undefined;
     }
 
-    setCommandGuard(
-      createEntityLockGuard(
-        () => session.lockedByOthers,
-        (ids) => {
-          const owner = session.lockedByOthers.get(ids[0]!);
-          const email = owner === undefined ? "outra pessoa" : session.peerBySession(owner.sessionId)?.email ?? "outra pessoa";
-          return ids.length === 1 ? `Entidade bloqueada por ${email}.` : `${ids.length} entidades bloqueadas por outras pessoas (${email}...).`;
-        }
-      )
+    const live = session.live instanceof LiveSync ? session.live : null;
+    const lockGuard = createEntityLockGuard(
+      () => session.lockedByOthers,
+      (ids) => {
+        const owner = session.lockedByOthers.get(ids[0]!);
+        const email = owner === undefined ? "outra pessoa" : session.peerBySession(owner.sessionId)?.email ?? "outra pessoa";
+        return ids.length === 1 ? `Entidade bloqueada por ${email}.` : `${ids.length} entidades bloqueadas por outras pessoas (${email}...).`;
+      }
     );
+
+    setCommandGuard((before, after) => {
+      const blocked = live?.writeBlock() ?? null;
+      return blocked === null ? lockGuard(before, after) : { message: blocked, ids: [] };
+    });
 
     return () => setCommandGuard(null);
   }, [session, setCommandGuard]);
