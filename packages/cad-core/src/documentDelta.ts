@@ -422,6 +422,19 @@ export function diffCollection(
     return buildCollectionDelta({ key, remove: [], update, insert: [], after: {}, nested, preserve: hooks.preserve });
   }
 
+  // Caminho rápido: só houve acréscimos no fim (criar entidades) e os itens de antes são os mesmos objetos.
+  if (after.length > before.length) {
+    let appendOnly = true;
+
+    for (let position = 0; appendOnly && position < before.length; position += 1) {
+      appendOnly = before[position] === after[position];
+    }
+
+    if (appendOnly) {
+      return buildCollectionDelta({ key, remove: [], update: [], insert: after.slice(before.length), after: {}, nested: {}, preserve: hooks.preserve });
+    }
+  }
+
   const previousIndex = new Map<string, number>();
   before.forEach((item, position) => previousIndex.set(keyOf(item, key), position));
   const nextKeys = new Set<string>();

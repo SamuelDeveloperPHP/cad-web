@@ -332,4 +332,18 @@ describe("diffCollection", () => {
     expect(diffCollection(items, items, "id")).toBeNull();
     expect(diffCollection(undefined, undefined, "id")).toBeNull();
   });
+
+  it("acréscimo no fim (mesmos objetos antes) vira só inserção, sem âncoras", () => {
+    const before = [line("a"), line("b")] as unknown as DeltaItem[];
+    const after = [...before, line("c") as unknown as DeltaItem, line("d") as unknown as DeltaItem];
+
+    expect(diffCollection(before, after, "id")).toEqual({ key: "id", insert: [after[2], after[3]] });
+  });
+
+  it("acréscimo no fim com um item de antes trocado segue pelo caminho geral e reproduz o resultado", () => {
+    const before = [line("a"), line("b")];
+    const changed = [line("a"), line("b", 5), line("c")];
+
+    roundTrip({ ...doc([]), entities: before }, { ...doc([]), entities: changed });
+  });
 });

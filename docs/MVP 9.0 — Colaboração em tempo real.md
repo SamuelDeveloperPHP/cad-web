@@ -33,7 +33,7 @@ Presença, cursores e **bloqueio de entidades por usuário** em um desenho da nu
 
 ## Limites conhecidos
 
-- **Não há sincronização ao vivo do conteúdo**: os desenhos de cada pessoa só se encontram por salvar/commit/merge (o aviso diz que alguém salvou; **Recarregar** descarta o local). O bloqueio evita que duas pessoas mexam na mesma entidade, mas salvar sobre o desenho da nuvem continua sendo "último a salvar vence" — para trabalho paralelo use branches e merge requests.
+- **(Resolvido no MVP 9.1 — Sincronização ao vivo.)** ~~Não há sincronização ao vivo do conteúdo~~: os desenhos de cada pessoa só se encontram por salvar/commit/merge (o aviso diz que alguém salvou; **Recarregar** descarta o local). O bloqueio evita que duas pessoas mexam na mesma entidade, mas salvar sobre o desenho da nuvem continua sendo "último a salvar vence" — para trabalho paralelo use branches e merge requests.
 - O estado fica em memória de **uma instância** da API (sem Redis/pub-sub): com mais de uma instância atrás do balanceador, as pessoas precisam cair na mesma (afinidade por conexão).
 - O bloqueio é por entidade (inclusive em layouts); alterar a definição de um bloco, camadas ou estilos não é bloqueado.
 - Bloqueio e guarda só valem enquanto há conexão: sem rede o usuário edita localmente sem proteção até reconectar.
