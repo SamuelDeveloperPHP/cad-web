@@ -1,4 +1,4 @@
-import type { BlockDefinition, CadDocument, CadEntity, CadLayer } from "./index";
+import type { BlockDefinition, CadDocument, CadEntity, CadLayer, CadLayout } from "./index";
 import { stableStringify } from "./jsonStable";
 
 /** Tipo de conflito encontrado ao mesclar duas versoes de um documento. */
@@ -6,11 +6,14 @@ export type MergeConflictKind = "modified-both" | "modified-deleted" | "added-bo
 
 /** Um conflito em uma entidade (por id), com as versoes envolvidas. */
 export type MergeConflict = Readonly<{
+  // Id da entidade; num conflito de layout (`layout` presente) é o id do layout.
   entityId: string;
   kind: MergeConflictKind;
   base?: CadEntity;
   ours?: CadEntity;
   theirs?: CadEntity;
+  // Conflito num layout inteiro (o layout é a unidade de merge: as entidades dele não se mesclam uma a uma).
+  layout?: Readonly<{ base?: CadLayout; ours?: CadLayout; theirs?: CadLayout }>;
 }>;
 
 /** Resultado do merge: documento mesclado (ou null quando ha conflitos). */
@@ -119,6 +122,9 @@ export function mergeDocuments(
     // Ausente dos dois -> removida de ambos.
   }
 
+  const layoutMerge = mergeLayouts(base.layouts ?? [], ours.layouts ?? [], theirs.layouts ?? []);
+  conflicts.push(...layoutMerge.conflicts);
+
   if (conflicts.length > 0) {
     return { merged: null, conflicts };
   }
@@ -142,7 +148,8 @@ export function mergeDocuments(
   }
 
   const mergedLayers = unionBy<CadLayer>(ours.layers, theirs.layers, (layer) => layer.id);
-  const merged: CadDocument = { ...ours, layers: mergedLayers, entities: mergedEntities };
+  const withoutLayouts: CadDocument = { ...ours, layers: mergedLayers, entities: mergedEntities };
+  const merged: CadDocument = ours.layouts === undefined && theirs.layouts === undefined ? withoutLayouts : { ...withoutLayouts, layouts: layoutMerge.layouts };
 
   if (ours.blocks !== undefined || theirs.blocks !== undefined) {
     const mergedBlocks = unionBy<BlockDefinition>(
@@ -154,4 +161,58 @@ export function mergeDocuments(
   }
 
   return { merged, conflicts: [] };
+}
+
+/**
+ * Merge 3-vias dos layouts por id, com o layout inteiro como unidade: alterado de um lado só fica a alteração,
+ * igual dos dois lados fica, diferente dos dois ou alterado × removido é conflito. A ordem das abas é a de `ours`
+ * seguida dos layouts novos de `theirs`.
+ */
+function mergeLayouts(base: ReadonlyArray<CadLayout>, ours: ReadonlyArray<CadLayout>, theirs: ReadonlyArray<CadLayout>): Readonly<{ layouts: ReadonlyArray<CadLayout>; conflicts: ReadonlyArray<MergeConflict> }> {
+  const baseMap = new Map(base.map((layout) => [layout.id, layout]));
+  const oursMap = new Map(ours.map((layout) => [layout.id, layout]));
+  const theirsMap = new Map(theirs.map((layout) => [layout.id, layout]));
+  const resolution = new Map<string, CadLayout>();
+  const conflicts: MergeConflict[] = [];
+
+  for (const id of new Set([...oursMap.keys(), ...theirsMap.keys(), ...baseMap.keys()])) {
+    const be = baseMap.get(id);
+    const oe = oursMap.get(id);
+    const te = theirsMap.get(id);
+
+    if (oe !== undefined && te !== undefined) {
+      if (be === undefined) {
+        if (equal(oe, te)) resolution.set(id, oe);
+        else conflicts.push({ entityId: id, kind: "added-both", layout: { ours: oe, theirs: te } });
+        continue;
+      }
+
+      const oursChanged = !equal(be, oe);
+      const theirsChanged = !equal(be, te);
+
+      if (oursChanged && theirsChanged && !equal(oe, te)) {
+        conflicts.push({ entityId: id, kind: "modified-both", layout: { base: be, ours: oe, theirs: te } });
+      } else {
+        resolution.set(id, theirsChanged && !oursChanged ? te : oe);
+      }
+    } else if (oe !== undefined) {
+      if (be === undefined) resolution.set(id, oe);
+      else if (!equal(be, oe)) conflicts.push({ entityId: id, kind: "modified-deleted", layout: { base: be, ours: oe } });
+    } else if (te !== undefined) {
+      if (be === undefined) resolution.set(id, te);
+      else if (!equal(be, te)) conflicts.push({ entityId: id, kind: "modified-deleted", layout: { base: be, theirs: te } });
+    }
+  }
+
+  const ordered: CadLayout[] = [];
+
+  for (const layout of [...ours, ...theirs]) {
+    const resolved = resolution.get(layout.id);
+
+    if (resolved !== undefined && !ordered.some((entry) => entry.id === layout.id)) {
+      ordered.push(resolved);
+    }
+  }
+
+  return { layouts: ordered, conflicts };
 }

@@ -640,6 +640,11 @@ function calculateEntityBounds(entity: CadEntity, document?: CadDocument): SvgBo
     return bounds ?? { minX: entity.position.x, minY: entity.position.y, maxX: entity.position.x, maxY: entity.position.y };
   }
 
+  // As janelas de layout não são exportadas no SVG do modelo; a caixa é o próprio retângulo.
+  if (entity.type === "viewport") {
+    return { minX: entity.x, minY: entity.y, maxX: entity.x + entity.width, maxY: entity.y + entity.height };
+  }
+
   return {
     minX: entity.center.x - entity.radius,
     minY: entity.center.y - entity.radius,

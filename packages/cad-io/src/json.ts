@@ -1,4 +1,4 @@
-import { isLineType, type BlockDefinition, type CadDocument, type CadEntity, type DimensionStyle } from "@cad-web/cad-core";
+import { isLineType, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle } from "@cad-web/cad-core";
 
 export const CAD_IO_APPLICATION = "CAD-WEB";
 export const CAD_IO_SCHEMA_VERSION = "1.0.0";
@@ -29,6 +29,8 @@ export type CadJsonDocument = Readonly<{
   blocks?: ReadonlyArray<BlockDefinition>;
   // Exibição dos atributos (ATTDISP); ausente = "normal".
   attributeDisplay?: CadDocument["attributeDisplay"];
+  // Layouts (espaço de papel); documentos sem layouts não trazem o campo.
+  layouts?: ReadonlyArray<CadLayout>;
   entities: ReadonlyArray<CadEntity>;
 }>;
 
@@ -64,6 +66,7 @@ export function toCadJsonDocument(document: CadDocument, options: CadJsonExportO
     activeDimensionStyleId: document.activeDimensionStyleId,
     ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {}),
     ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {}),
+    ...(document.layouts !== undefined && document.layouts.length > 0 ? { layouts: document.layouts } : {}),
     entities: document.entities
   };
 }
@@ -102,6 +105,9 @@ export function* createCadJsonChunks(
   }
   if (nativeDocument.attributeDisplay) {
     yield `${indent}"attributeDisplay": ${JSON.stringify(nativeDocument.attributeDisplay)}${separator}`;
+  }
+  if (nativeDocument.layouts) {
+    yield `${indent}"layouts": ${JSON.stringify(nativeDocument.layouts)}${separator}`;
   }
   yield `${indent}"entities": [${newline}`;
 
@@ -159,7 +165,51 @@ export function validateCadDocument(document: CadDocument): void {
 
   validateLayerLineStyles(document.layers);
   validateBlockDefinitions(document.blocks);
+  validateLayouts(document.layouts);
   assertOneOf(document.attributeDisplay, ["normal", "on", "off"], "$.attributeDisplay");
+}
+
+// Layouts são opcionais; se existem, têm id e nome, papel com tamanho positivo e entidades válidas.
+function validateLayouts(layouts: unknown): void {
+  if (layouts === undefined) {
+    return;
+  }
+
+  if (!Array.isArray(layouts)) {
+    throw new CadIoValidationError("CAD document layouts must be an array", "$.layouts");
+  }
+
+  const ids = new Set<string>();
+
+  layouts.forEach((layout: unknown, index: number) => {
+    const path = `$.layouts[${index}]`;
+
+    if (!isRecord(layout)) {
+      throw new CadIoValidationError("Layout must be an object", path);
+    }
+
+    assertString(layout.id, `${path}.id`);
+    assertString(layout.name, `${path}.name`);
+
+    if (ids.has(layout.id)) {
+      throw new CadIoValidationError("Layout ids must be unique", `${path}.id`);
+    }
+
+    ids.add(layout.id);
+
+    if (!isRecord(layout.paper)) {
+      throw new CadIoValidationError("Layout paper must be an object", `${path}.paper`);
+    }
+
+    assertPositiveNumber(layout.paper.widthMm, `${path}.paper.widthMm`);
+    assertPositiveNumber(layout.paper.heightMm, `${path}.paper.heightMm`);
+
+    if (!Array.isArray(layout.entities)) {
+      throw new CadIoValidationError("Layout entities must be an array", `${path}.entities`);
+    }
+
+    layout.entities.forEach((entity: CadEntity, entityIndex: number) => validateCadEntity(entity, `${path}.entities[${entityIndex}]`));
+  });
 }
 
 // Tipo e espessura de linha da camada são opcionais (documentos antigos não os têm), mas, se existem, precisam valer.
@@ -243,6 +293,7 @@ function fromNativeCadJsonDocument(source: Record<string, unknown>): CadDocument
     activeDimensionStyleId: (source.activeDimensionStyleId as string) ?? "dimstyle_standard",
     ...(source.blocks !== undefined ? { blocks: source.blocks as ReadonlyArray<BlockDefinition> } : {}),
     ...(source.attributeDisplay !== undefined ? { attributeDisplay: source.attributeDisplay as NonNullable<CadDocument["attributeDisplay"]> } : {}),
+    ...(source.layouts !== undefined ? { layouts: source.layouts as ReadonlyArray<CadLayout> } : {}),
     entities: source.entities as ReadonlyArray<CadEntity>
   };
 
@@ -469,6 +520,29 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
 
   if (entity.type === "hatch") {
     validateHatch(entity as unknown as Record<string, unknown>, path);
+    return;
+  }
+
+  if (entity.type === "viewport") {
+    assertFiniteNumber(entity.x, `${path}.x`);
+    assertFiniteNumber(entity.y, `${path}.y`);
+    assertPositiveNumber(entity.width, `${path}.width`);
+    assertPositiveNumber(entity.height, `${path}.height`);
+    validatePoint(entity.center, `${path}.center`);
+    assertPositiveNumber(entity.scale, `${path}.scale`);
+
+    if (entity.locked !== undefined && typeof entity.locked !== "boolean") {
+      throw new CadIoValidationError("Viewport locked must be a boolean", `${path}.locked`);
+    }
+
+    if (entity.showFrame !== undefined && typeof entity.showFrame !== "boolean") {
+      throw new CadIoValidationError("Viewport showFrame must be a boolean", `${path}.showFrame`);
+    }
+
+    if (entity.frozenLayerIds !== undefined && (!Array.isArray(entity.frozenLayerIds) || entity.frozenLayerIds.some((layerId: unknown) => typeof layerId !== "string"))) {
+      throw new CadIoValidationError("Viewport frozenLayerIds must be an array of strings", `${path}.frozenLayerIds`);
+    }
+
     return;
   }
 

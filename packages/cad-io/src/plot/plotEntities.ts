@@ -91,8 +91,14 @@ function intersects(a: BoundingBox, b: BoundingBox): boolean {
   return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
 }
 
+export type PagePainterOptions = Readonly<{
+  // Camadas congeladas só nesta página (as janelas de layout podem congelar camadas do modelo).
+  hiddenLayerIds?: ReadonlySet<string>;
+}>;
+
 export class PagePainter {
   private readonly layers: ReadonlyMap<string, CadLayer>;
+  private readonly hiddenLayerIds: ReadonlySet<string>;
   private readonly commands: Command[] = [];
   readonly counters: PlotCounters = { entities: 0, skipped: 0, missingGlyphs: 0 };
   private readonly visibleWindow: BoundingBox;
@@ -101,9 +107,11 @@ export class PagePainter {
     private readonly document: CadDocument,
     private readonly page: PlotPage,
     private readonly pdf: PdfPage,
-    private readonly style: PlotStyle
+    private readonly style: PlotStyle,
+    options: PagePainterOptions = {}
   ) {
     this.layers = new Map(document.layers.map((layer) => [layer.id, layer]));
+    this.hiddenLayerIds = options.hiddenLayerIds ?? new Set();
     // A janela visível cobre a área recortada (em escala fixa com ladrilhos o recorte pode ser menor que a janela).
     const { clip, scale, offsetX, offsetY, window } = page;
     this.visibleWindow = {
@@ -249,7 +257,7 @@ export class PagePainter {
   addEntity(entity: CadEntity, inherited: Inherited = {}): void {
     const layer = this.layers.get(entity.layerId);
 
-    if (layer?.visible === false) {
+    if (layer?.visible === false || this.hiddenLayerIds.has(entity.layerId)) {
       return;
     }
 
@@ -350,6 +358,7 @@ export class PagePainter {
         break;
       }
       default:
+        // As janelas de layout são desenhadas por `createPlotPdf` (conteúdo recortado e moldura), não aqui.
         this.counters.skipped += 1;
     }
   }
