@@ -5,6 +5,8 @@ type CadDxfExportDialogProps = Readonly<{
   initialChoices: DxfExportChoices;
   // Unidade de trabalho do desenho: é o que "Automática" vai gravar.
   workingUnit: string;
+  // O desenho tem georreferência: oferece gravar as coordenadas UTM reais.
+  georeferenced?: boolean;
   busy: boolean;
   onCancel(): void;
   onExport(choices: DxfExportChoices): void;
@@ -74,6 +76,13 @@ export function CadDxfExportDialog(props: CadDxfExportDialogProps) {
             <option value="exploded">Explodidas (linhas, setas e texto soltos)</option>
           </select>
         </label>
+
+        {props.georeferenced === true && (
+          <label className="cad-dialog-check">
+            <input type="checkbox" aria-label="Coordenadas UTM" checked={choices.utm === true} onChange={(event) => setChoices({ ...choices, utm: event.target.checked })} />
+            <span>Gravar em coordenadas UTM reais (E, N); a origem do desenho sai de (0,0). Use unidade metros para ler direto no topográfico.</span>
+          </label>
+        )}
 
         <p className="cad-dialog-hint">
           Y para cima, camadas, blocos com atributos, estilos de texto e de cota são gravados. A espessura de linha da tela não é gravada.

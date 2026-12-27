@@ -87,6 +87,9 @@ export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "view
 
 // Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
 // definição ou dos atributos de uma inserção.
+// Janelas da topografia: georreferência, importar pontos, superfície (curvas de nível) e lista de pontos.
+export type SurveyDialogKind = "georeference" | "import" | "surface";
+
 export type AttributeDialog =
   | Readonly<{ kind: "values"; request: AttributeValuesRequest }>
   | Readonly<{ kind: "define"; request: AttributeDefinitionRequest }>
@@ -247,6 +250,10 @@ export type CadStore = Readonly<{
   replaceDocument(document: CadDocument): boolean;
   blockEdit: BlockEditState | null;
   openBlockEditor(name: string): void;
+  surveyDialog: SurveyDialogKind | null;
+  // Abre uma janela da topografia; false (com aviso) quando há um bloco em edição ou o desenho é um layout.
+  openSurveyDialog(kind: SurveyDialogKind): boolean;
+  closeSurveyDialog(): void;
   attributeDialog: AttributeDialog | null;
   // Abre a janela da definição de atributo ou dos atributos da inserção; false quando a entidade não tem.
   openAttributeEditor(entityId: string): boolean;
@@ -333,6 +340,7 @@ export function useCadStore(): CadStore {
   const viewportHistoryRef = useRef<Viewport[]>([]);
   const [activeTool, setActiveToolState] = useState<ActiveCadTool>("select");
   const [attributeDialog, setAttributeDialog] = useState<AttributeDialog | null>(null);
+  const [surveyDialog, setSurveyDialog] = useState<SurveyDialogKind | null>(null);
   const [mouseWorld, setMouseWorld] = useState<Point2D>({ x: 0, y: 0 });
   const [selectedEntityIds, setSelectedEntityIds] = useState<ReadonlyArray<string>>([]);
   const [preview, setPreview] = useState<CadPreview | null>(null);
@@ -1291,6 +1299,19 @@ export function useCadStore(): CadStore {
 
   const closeAttributeDialog = useCallback(() => setAttributeDialog(null), []);
 
+  const closeSurveyDialog = useCallback(() => setSurveyDialog(null), []);
+
+  // A topografia trabalha no modelo: a janela abre no espaço do modelo e espera o fim da edição de bloco.
+  const openSurveyDialog = useCallback((kind: SurveyDialogKind) => {
+    if (isBlockedByBlockEdit()) {
+      return false;
+    }
+
+    openLayout(null);
+    setSurveyDialog(kind);
+    return true;
+  }, [isBlockedByBlockEdit, openLayout]);
+
   const openAttributeEditor = useCallback((entityId: string) => {
     const entity = document.entities.find((candidate) => candidate.id === entityId);
     const isDefinition = entity?.type === "text" && entity.attribute !== undefined;
@@ -1427,6 +1448,19 @@ export function useCadStore(): CadStore {
         return;
       }
 
+      // Topografia: GEOREF (georreferência), PONTOS (importar pontos) e CURVAS (superfície e curvas de nível).
+      const surveyCommands: Readonly<Record<string, SurveyDialogKind>> = {
+        georef: "georeference", georreferencia: "georeference", georreferenciar: "georeference",
+        pontos: "import", importpts: "import", importarpontos: "import",
+        curvas: "surface", curvasdenivel: "surface", contour: "surface", contours: "surface", superficie: "surface"
+      };
+      const surveyKind = surveyCommands[normalizedCommand];
+
+      if (surveyKind !== undefined) {
+        openSurveyDialog(surveyKind);
+        return;
+      }
+
       if (normalizedCommand === "bsave") {
         saveBlockEditor();
         return;
@@ -1525,7 +1559,7 @@ export function useCadStore(): CadStore {
         processToolResult(toolRegistry.resolve(activeTool)?.onCommandInput(command, context) ?? { type: "none" });
       }
     },
-    [activeTool, cancelBlockEditor, modelDocument.layouts, openLayout, openBlockEditor, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
+    [activeTool, cancelBlockEditor, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
   );
 
   const getActiveToolContextMenu = useCallback((): ReadonlyArray<ToolMenuItem> | null => {
@@ -1614,6 +1648,9 @@ export function useCadStore(): CadStore {
       attributeDialog,
       openAttributeEditor,
       closeAttributeDialog,
+      surveyDialog,
+      openSurveyDialog,
+      closeSurveyDialog,
       isBlockedByBlockEdit,
       cancelInteraction,
       runCommandLine,
@@ -1653,6 +1690,9 @@ export function useCadStore(): CadStore {
       replaceDocument,
       blockEdit,
       openBlockEditor,
+      surveyDialog,
+      openSurveyDialog,
+      closeSurveyDialog,
       saveBlockEditor,
       cancelBlockEditor,
       attributeDialog,

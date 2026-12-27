@@ -49,10 +49,13 @@ import {
   type LucideIcon,
   Tag,
   Ungroup,
-  SquarePen
+  SquarePen,
+  Globe,
+  MapPin,
+  Mountain
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { ActiveCadTool } from "../../state/useCadStore";
+import type { ActiveCadTool, SurveyDialogKind } from "../../state/useCadStore";
 
 type CadRibbonProps = Readonly<{
   activeTool: ActiveCadTool;
@@ -67,6 +70,10 @@ type CadRibbonProps = Readonly<{
   // Abre a janela de layout novo (espaço de papel).
   onNewLayout(): void;
   onExportCsv(): void;
+  // Topografia: abre a janela de georreferência, importar pontos ou superfície/curvas; exporta os pontos em CSV.
+  onSurvey(kind: SurveyDialogKind): void;
+  onExportSurveyCsv(): void;
+  georeferenced: boolean;
   attributeDisplay: "normal" | "on" | "off";
   onAttributeDisplayChange(mode: "normal" | "on" | "off"): void;
   onEditAttributes(): void;
@@ -98,12 +105,13 @@ type RibbonAction = Readonly<{
   title?: string;
 }>;
 
-type RibbonTabId = "inicio" | "anotar" | "inserir" | "precisao" | "arquivo";
+type RibbonTabId = "inicio" | "anotar" | "inserir" | "topografia" | "precisao" | "arquivo";
 
 const ribbonTabs: ReadonlyArray<Readonly<{ id: RibbonTabId; label: string }>> = [
   { id: "inicio", label: "Início" },
   { id: "anotar", label: "Anotar" },
   { id: "inserir", label: "Inserir" },
+  { id: "topografia", label: "Topografia" },
   { id: "precisao", label: "Precisão" },
   { id: "arquivo", label: "Arquivo" }
 ];
@@ -293,6 +301,33 @@ export function CadRibbon(props: CadRibbonProps) {
                 <span>Editar</span>
               </button>
               <RibbonActionMenu label="Exibir" icon={Eye} actions={displayActions} />
+            </RibbonGroup>
+          </>
+        )}
+
+        {activeTab === "topografia" && (
+          <>
+            <RibbonGroup title="Georreferência">
+              <button className={`cad-ribbon-btn ${props.georeferenced ? "active" : ""}`} type="button" onClick={() => props.onSurvey("georeference")} title="Georreferência UTM (GEOREF): o que o ponto 0,0 representa em E/N">
+                <Globe size={20} />
+                <span>Georref.</span>
+              </button>
+            </RibbonGroup>
+            <RibbonGroup title="Pontos">
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("import")} title="Importar pontos topográficos de CSV/TXT (PONTOS)">
+                <MapPin size={20} />
+                <span>Importar</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" onClick={props.onExportSurveyCsv} title="Exportar os pontos (os selecionados, ou todos) em CSV">
+                <Upload size={20} />
+                <span>Exportar</span>
+              </button>
+            </RibbonGroup>
+            <RibbonGroup title="Superfície">
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("surface")} title="Superfície (TIN) e curvas de nível (CURVAS)">
+                <Mountain size={20} />
+                <span>Curvas</span>
+              </button>
             </RibbonGroup>
           </>
         )}

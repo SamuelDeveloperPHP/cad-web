@@ -474,6 +474,19 @@ export type ContourPlan = Readonly<{
 const EMPTY_STATS: ContourPlan["stats"] = { sourcePoints: 0, duplicatePoints: 0, triangles: 0, contours: 0, majorContours: 0, labels: 0, minElevation: null, maxElevation: null, tinEdges: 0 };
 
 /** Superfície TIN (já filtrada) a partir dos pontos do desenho. */
+const CONTOUR_INTERVALS = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100];
+
+/** Equidistância "redonda" (m) que dá cerca de 10 a 30 curvas entre as cotas mínima e máxima. */
+export function suggestContourInterval(minElevation: number, maxElevation: number): number {
+  const range = maxElevation - minElevation;
+
+  if (!Number.isFinite(range) || range <= 0) {
+    return 1;
+  }
+
+  return CONTOUR_INTERVALS.find((candidate) => range / candidate <= 30) ?? CONTOUR_INTERVALS[CONTOUR_INTERVALS.length - 1]!;
+}
+
 export function buildTerrainSurface(source: TerrainSource, options: Pick<ContourPlanOptions, "maxEdgeLength" | "minAngleDegrees" | "boundary">): TinSurface {
   const tin = buildTin(source.vertices, { duplicateTolerance: 1e-6 });
 

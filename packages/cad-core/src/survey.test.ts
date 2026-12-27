@@ -13,6 +13,7 @@ import {
   planSurveyImport,
   pointLabelTexts,
   surveyPointsOfDocument,
+  suggestContourInterval,
   translateDocumentToUtm,
   utmToModel,
   type ContourPlanOptions,
@@ -258,5 +259,15 @@ describe("curvas de nível", () => {
     history.undo();
     expect(history.currentDocument.entities.length).toBe(441);
     expect(history.currentDocument.layers.map((layer) => layer.name)).not.toContain("CURVAS_MESTRAS");
+  });
+});
+
+describe("equidistância sugerida", () => {
+  it("escolhe um valor redondo com até 30 curvas", () => {
+    expect(suggestContourInterval(100, 112)).toBe(0.5);
+    expect(suggestContourInterval(0, 30)).toBe(1);
+    expect(suggestContourInterval(720, 790)).toBe(5);
+    expect(suggestContourInterval(10, 10)).toBe(1);
+    expect(suggestContourInterval(0, 100000)).toBe(100);
   });
 });
