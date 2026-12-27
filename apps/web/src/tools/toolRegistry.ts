@@ -11,6 +11,7 @@ import {
   EllipseArcTool,
   TextTool,
   HatchTool,
+  GradeLineTool,
   SplineTool,
   InsertTool,
   BlockTool,
@@ -46,6 +47,7 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new PolylineTool());
   registry.register(new RectangleTool());
   registry.register(new ViewportTool());
+  registry.register(new GradeLineTool());
   registry.register(new CircleTool());
   registry.register(new ArcTool());
   registry.register(new EllipseTool());

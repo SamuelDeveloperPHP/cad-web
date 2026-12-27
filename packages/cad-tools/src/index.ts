@@ -18,6 +18,7 @@ export * from "./draw/TextTool";
 export * from "./draw/SplineTool";
 export * from "./draw/InsertTool";
 export * from "./draw/HatchTool";
+export * from "./draw/GradeLineTool";
 export * from "./modify/BlockTool";
 export { userOffsetToWorld, userPointToWorld } from "./draw/directInput";
 export * from "./modify/EraseTool";

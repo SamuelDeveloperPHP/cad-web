@@ -19,6 +19,7 @@ import { useMemo, useState } from "react";
 import { readSurveyTextFile } from "../../services/surveyFiles";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { CadAlignmentDialog } from "./CadAlignmentDialog";
 import { ScaleSelect } from "./CadTemplateDialog";
 
 /**
@@ -541,7 +542,8 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
     >
       <div className="cad-template-detail">
         <div className="cad-template-hint">
-          {allSource.vertices.length} pontos com cota no desenho{range !== null ? ` (Z de ${range.min.toFixed(2)} a ${range.max.toFixed(2)} m)` : ""}.
+          {allSource.vertices.length} pontos com cota no desenho{range !== null ? ` (Z de ${range.min.toFixed(2)} a ${range.max.toFixed(2)} m)` : ""}
+          {(allSource.breaklines?.length ?? 0) > 0 ? ` e ${allSource.breaklines!.length} linha(s) de quebra` : ""}.
           {allSource.vertices.length < 3 ? " Importe pontos topográficos (aba Topografia) antes de gerar." : ""}
         </div>
 
@@ -641,6 +643,8 @@ export function CadSurveyDialogs({ cad, onImported }: { cad: CadStore; onImporte
       return <CadSurveyImportDialog cad={cad} onClose={close} onImported={onImported} />;
     case "surface":
       return <CadSurfaceDialog cad={cad} onClose={close} />;
+    case "alignment":
+      return <CadAlignmentDialog cad={cad} onClose={close} onDrawn={onImported} />;
   }
 }
 

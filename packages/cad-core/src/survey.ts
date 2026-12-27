@@ -426,21 +426,27 @@ export function collectTerrainSource(document: CadDocument, entityIds?: Readonly
   const wanted = entityIds === undefined ? null : new Set(entityIds);
   const vertices: SurveyVertex[] = [];
   const ids: string[] = [];
+  // Todos os pontos servem para dar cota às linhas de quebra, mesmo fora da seleção.
+  const allPoints: SurveyVertex[] = [];
 
   for (const entity of document.entities) {
     if (entity.type !== "point" || entity.elevation === undefined || !Number.isFinite(entity.elevation)) {
       continue;
     }
 
+    const vertex = { x: entity.position.x, y: entity.position.y, z: entity.elevation };
+    allPoints.push(vertex);
+
     if (wanted !== null && !wanted.has(entity.id)) {
       continue;
     }
 
-    vertices.push({ x: entity.position.x, y: entity.position.y, z: entity.elevation });
+    vertices.push(vertex);
     ids.push(entity.id);
   }
 
-  const { breaklines, incomplete } = collectBreaklines(document, vertices);
+  // Com seleção, valem só as linhas de quebra selecionadas.
+  const { breaklines, incomplete } = collectBreaklines(document, allPoints, wanted);
 
   return { vertices, entityIds: ids, breaklines, incompleteBreaklines: incomplete };
 }
@@ -481,7 +487,8 @@ function breaklinePath(entity: CadEntity, tolerance: number): ReadonlyArray<Poin
  */
 export function collectBreaklines(
   document: CadDocument,
-  points: ReadonlyArray<SurveyVertex>
+  points: ReadonlyArray<SurveyVertex>,
+  wanted: ReadonlySet<string> | null = null
 ): Readonly<{ breaklines: SurveyVertex[][]; incomplete: number }> {
   const layers = breaklineLayerIds(document);
   const breaklines: SurveyVertex[][] = [];
@@ -513,7 +520,7 @@ export function collectBreaklines(
   };
 
   for (const entity of document.entities) {
-    if (!layers.has(entity.layerId)) continue;
+    if (!layers.has(entity.layerId) || (wanted !== null && !wanted.has(entity.id))) continue;
 
     const path = breaklinePath(entity, convertUnit(5, "cm", document.units));
 

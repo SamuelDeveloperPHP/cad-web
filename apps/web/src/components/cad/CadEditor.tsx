@@ -289,6 +289,7 @@ export function CadEditor() {
         onPlot={handleOpenPlot}
         onNewLayout={() => setLayoutDialog(true)}
         onSurvey={(kind) => cad.openSurveyDialog(kind)}
+        onMarkBreaklines={cad.markBreaklines}
         onExportSurveyCsv={() => {
           const selected = cad.selectedEntityIds.length > 0 ? surveyPointsOfDocument(cad.modelDocument, cad.selectedEntityIds) : [];
           const points = selected.length > 0 ? selected : surveyPointsOfDocument(cad.modelDocument);

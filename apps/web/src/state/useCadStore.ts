@@ -19,6 +19,7 @@ import {
   viewportModelWindow,
   ReplaceDocumentCommand,
   CommandHistory,
+  MarkBreaklinesCommand,
   type CommandGuard,
   RedefineBlockCommand,
   SetAttributeDisplayCommand,
@@ -52,6 +53,7 @@ import {
 } from "@cad-web/cad-renderer";
 import {
   InsertTool,
+  type GradeLineTool,
   ObjectSnapService,
   type AttributeDefinitionRequest,
   type HatchSettingsRequest,
@@ -85,7 +87,7 @@ import {
 import { createWebToolRegistry } from "../tools/toolRegistry";
 import { downloadAttributesCsv } from "../services/cadJsonExport";
 
-export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular";
+export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular";
 
 // Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
 // definição ou dos atributos de uma inserção.
@@ -97,7 +99,7 @@ export interface CloudDrawingInfo {
   permissions: string[];
 }
 
-export type SurveyDialogKind = "georeference" | "import" | "surface";
+export type SurveyDialogKind = "georeference" | "import" | "surface" | "alignment";
 
 export type AttributeDialog =
   | Readonly<{ kind: "values"; request: AttributeValuesRequest }>
@@ -110,6 +112,7 @@ const ACTIVE_CAD_TOOLS: ReadonlySet<string> = new Set<ActiveCadTool>([
   "viewport",
   "burst",
   "attdef",
+  "grade",
   "select",
   "line",
   "polyline",
@@ -274,6 +277,10 @@ export type CadStore = Readonly<{
   surveyDialog: SurveyDialogKind | null;
   // Abre uma janela da topografia; false (com aviso) quando há um bloco em edição ou o desenho é um layout.
   openSurveyDialog(kind: SurveyDialogKind): boolean;
+  // Passa as linhas e polilinhas selecionadas para a camada de linhas de quebra.
+  markBreaklines(): void;
+  // Ativa a ferramenta que desenha o greide clicando no perfil.
+  startGradeLine(alignmentId: string): void;
   closeSurveyDialog(): void;
   attributeDialog: AttributeDialog | null;
   // Abre a janela da definição de atributo ou dos atributos da inserção; false quando a entidade não tem.
@@ -1433,6 +1440,54 @@ export function useCadStore(): CadStore {
     return true;
   }, [isBlockedByBlockEdit, openLayout]);
 
+  const markBreaklines = useCallback(() => {
+    if (isBlockedByBlockEdit()) {
+      return;
+    }
+
+    if (activeLayoutRef.current !== null) {
+      showMessage("Linhas de quebra são marcadas no espaço do modelo.");
+      return;
+    }
+
+    const wanted = new Set(selectedEntityIds);
+    const ids = activeHistory().currentDocument.entities.filter((entity) => wanted.has(entity.id) && MarkBreaklinesCommand.accepts(entity)).map((entity) => entity.id);
+
+    if (ids.length === 0) {
+      showMessage("Selecione linhas, polilinhas, arcos ou splines para marcar como linha de quebra.");
+      return;
+    }
+
+    applyCommand(new MarkBreaklinesCommand(ids));
+    showMessage(`${ids.length} linha(s) de quebra na camada LINHAS_QUEBRA.`);
+  }, [activeHistory, applyCommand, isBlockedByBlockEdit, selectedEntityIds, showMessage]);
+
+  // Como na inserção da biblioteca, a ferramenta só é ativada depois que o desenho salvo pela janela chegou ao render.
+  const [pendingGradeLine, setPendingGradeLine] = useState<string | null>(null);
+
+  const startGradeLine = useCallback((alignmentId: string) => {
+    if (isBlockedByBlockEdit()) {
+      return;
+    }
+
+    openLayout(null);
+    setPendingGradeLine(alignmentId);
+  }, [isBlockedByBlockEdit, openLayout]);
+
+  useEffect(() => {
+    if (pendingGradeLine === null) {
+      return;
+    }
+
+    const tool = toolRegistry.resolve("grade");
+    setPendingGradeLine(null);
+
+    if (tool !== null && "presetAlignment" in tool) {
+      (tool as GradeLineTool).presetAlignment(pendingGradeLine);
+      setActiveTool("grade");
+    }
+  }, [pendingGradeLine, setActiveTool, toolRegistry]);
+
   const openAttributeEditor = useCallback((entityId: string) => {
     const entity = document.entities.find((candidate) => candidate.id === entityId);
     const isDefinition = entity?.type === "text" && entity.attribute !== undefined;
@@ -1573,12 +1628,18 @@ export function useCadStore(): CadStore {
       const surveyCommands: Readonly<Record<string, SurveyDialogKind>> = {
         georef: "georeference", georreferencia: "georeference", georreferenciar: "georeference",
         pontos: "import", importpts: "import", importarpontos: "import",
-        curvas: "surface", curvasdenivel: "surface", contour: "surface", contours: "surface", superficie: "surface"
+        curvas: "surface", curvasdenivel: "surface", contour: "surface", contours: "surface", superficie: "surface",
+        alinhamento: "alignment", eixo: "alignment", alignment: "alignment", perfil: "alignment", secoes: "alignment", "seções": "alignment", greide: "alignment"
       };
       const surveyKind = surveyCommands[normalizedCommand];
 
       if (surveyKind !== undefined) {
         openSurveyDialog(surveyKind);
+        return;
+      }
+
+      if (["quebra", "breakline", "linhadequebra"].includes(normalizedCommand)) {
+        markBreaklines();
         return;
       }
 
@@ -1680,7 +1741,7 @@ export function useCadStore(): CadStore {
         processToolResult(toolRegistry.resolve(activeTool)?.onCommandInput(command, context) ?? { type: "none" });
       }
     },
-    [activeTool, cancelBlockEditor, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
+    [activeTool, cancelBlockEditor, markBreaklines, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
   );
 
   const getActiveToolContextMenu = useCallback((): ReadonlyArray<ToolMenuItem> | null => {
@@ -1777,6 +1838,8 @@ export function useCadStore(): CadStore {
       deselectEntities,
       surveyDialog,
       openSurveyDialog,
+      markBreaklines,
+      startGradeLine,
       closeSurveyDialog,
       isBlockedByBlockEdit,
       cancelInteraction,
@@ -1825,6 +1888,8 @@ export function useCadStore(): CadStore {
       deselectEntities,
       surveyDialog,
       openSurveyDialog,
+      markBreaklines,
+      startGradeLine,
       closeSurveyDialog,
       saveBlockEditor,
       cancelBlockEditor,

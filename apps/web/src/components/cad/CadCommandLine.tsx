@@ -45,6 +45,7 @@ const toolPrompts: Record<ActiveCadTool, string> = {
   explode: "[Explode] Select objects",
   burst: "[Burst] Select block inserts",
   attdef: "[Attdef] Define the attribute",
+  grade: "[Greide] Clique os PIVs no perfil",
   erase: "[Erase] Select objects or press Delete",
   pan: "[Pan] Drag to pan view",
   zoomWindow: "[Zoom Window] Drag a rectangle to zoom",
