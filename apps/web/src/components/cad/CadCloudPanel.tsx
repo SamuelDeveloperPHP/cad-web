@@ -23,7 +23,8 @@ import { projectRoleLabel } from "./cloudRoles";
 
 // Parte do store usada pelo painel: ler o documento atual e carregar outro.
 export interface CloudPanelCad {
-  document: CadDocument;
+  // O desenho inteiro (modelo, layouts, camadas...): é o que se salva e se abre na nuvem.
+  modelDocument: CadDocument;
   importDocument(document: CadDocument, options?: Readonly<{ zoomToFit?: boolean }>): void;
 }
 
@@ -219,7 +220,7 @@ export function CadCloudPanel({ cad, accessLink = null, open, onClose }: CadClou
       const { drawing } = await api.createDrawing(
         selectedProjectId,
         name,
-        documentToPayload(cad.document),
+        documentToPayload(cad.modelDocument),
       );
       setCurrentDrawing({ id: drawing.id, name: drawing.name, permissions: selectedProject?.permissions ?? [] });
       await loadDrawings(selectedProjectId);
@@ -238,7 +239,7 @@ export function CadCloudPanel({ cad, accessLink = null, open, onClose }: CadClou
     setBusy(true);
     setError(null);
     try {
-      await api.saveDrawing(currentDrawing.id, currentDrawing.name, documentToPayload(cad.document));
+      await api.saveDrawing(currentDrawing.id, currentDrawing.name, documentToPayload(cad.modelDocument));
       setNotice(`Desenho "${currentDrawing.name}" atualizado.`);
     } catch (err) {
       fail(err);

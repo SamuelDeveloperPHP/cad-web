@@ -11,6 +11,8 @@ import {
   Copy,
   FlipHorizontal2,
   Frame,
+  LayoutPanelTop,
+  AppWindow,
   Hand,
   Download,
   Grid3X3,
@@ -62,6 +64,8 @@ type CadRibbonProps = Readonly<{
   onExportSvg(): void;
   onExportDxf(): void;
   onPlot(): void;
+  // Abre a janela de layout novo (espaço de papel).
+  onNewLayout(): void;
   onExportCsv(): void;
   attributeDisplay: "normal" | "on" | "off";
   onAttributeDisplayChange(mode: "normal" | "on" | "off"): void;
@@ -272,6 +276,13 @@ export function CadRibbon(props: CadRibbonProps) {
               {blockTools.map((tool) => (
                 <RibbonToolButton key={tool.id} tool={tool} activeTool={props.activeTool} onToolChange={props.onToolChange} />
               ))}
+            </RibbonGroup>
+            <RibbonGroup title="Layout">
+              <button className="cad-ribbon-btn" type="button" onClick={props.onNewLayout} title="Novo layout: prancha em mm de papel com janelas sobre o modelo">
+                <LayoutPanelTop size={20} />
+                <span>Novo layout</span>
+              </button>
+              <RibbonToolButton tool={{ id: "viewport", label: "Janela", icon: AppWindow }} activeTool={props.activeTool} onToolChange={props.onToolChange} />
             </RibbonGroup>
             <RibbonGroup title="Atributos">
               {attributeTools.map((tool) => (

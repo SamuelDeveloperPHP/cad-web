@@ -11,12 +11,14 @@ import { yieldToMain } from "./cadDocumentStorage";
 const SETTINGS_KEY = "cad-web.plot-settings";
 const STYLES_KEY = "cad-web.plot-styles";
 
-export type PlotAreaChoice = "sheets" | "extents" | "view" | "selection";
+export type PlotAreaChoice = "sheets" | "layouts" | "extents" | "view" | "selection";
 
 export type PlotSettings = Readonly<{
   area: PlotAreaChoice;
   // Folhas escolhidas; `null` = todas.
   sheetIds: ReadonlyArray<string> | null;
+  // Layouts escolhidos; `null` = todos.
+  layoutIds: ReadonlyArray<string> | null;
   paperFormat: PlotPaperFormat;
   orientation: "auto" | "landscape" | "portrait";
   scaleMode: "fit" | "ratio";
@@ -31,6 +33,7 @@ export type PlotSettings = Readonly<{
 export const DEFAULT_PLOT_SETTINGS: PlotSettings = {
   area: "sheets",
   sheetIds: null,
+  layoutIds: null,
   paperFormat: "A3",
   orientation: "auto",
   scaleMode: "fit",
@@ -58,8 +61,9 @@ export function loadPlotSettings(): PlotSettings {
       typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 
     return {
-      area: raw.area === "extents" || raw.area === "view" || raw.area === "selection" ? raw.area : "sheets",
+      area: raw.area === "extents" || raw.area === "view" || raw.area === "selection" || raw.area === "layouts" ? raw.area : "sheets",
       sheetIds: null,
+      layoutIds: null,
       paperFormat: PLOT_PAPER_FORMATS.find((format) => format === raw.paperFormat) ?? DEFAULT_PLOT_SETTINGS.paperFormat,
       orientation: raw.orientation === "landscape" || raw.orientation === "portrait" ? raw.orientation : "auto",
       scaleMode: raw.scaleMode === "ratio" ? "ratio" : "fit",
@@ -76,7 +80,7 @@ export function loadPlotSettings(): PlotSettings {
 
 export function storePlotSettings(settings: PlotSettings): void {
   try {
-    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...settings, sheetIds: null }));
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...settings, sheetIds: null, layoutIds: null }));
   } catch {
     // Lembrar as opções é conveniência: sem armazenamento, a plotagem segue normalmente.
   }
@@ -124,6 +128,10 @@ export type PlotWorld = Readonly<{
 export function resolvePlotArea(document: CadDocument, settings: PlotSettings, world: PlotWorld): Readonly<{ area: PlotArea; bounds: BoundingBox | null }> {
   if (settings.area === "sheets") {
     return { area: { kind: "sheets", ...(settings.sheetIds !== null ? { ids: settings.sheetIds } : {}), order: "position" }, bounds: null };
+  }
+
+  if (settings.area === "layouts") {
+    return { area: { kind: "layouts", ...(settings.layoutIds !== null ? { ids: settings.layoutIds } : {}) }, bounds: null };
   }
 
   if (settings.area === "extents") {

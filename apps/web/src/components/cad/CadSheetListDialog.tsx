@@ -102,6 +102,19 @@ export function CadSheetListDialog({ cad, onClose }: { cad: CadStore; onClose():
                     <button
                       type="button"
                       className="cad-cloud-btn"
+                      aria-label={`Criar layout da folha ${row.number}`}
+                      title="Cria um layout (prancha) com a mesma folha, campos e uma janela sobre este trecho do modelo"
+                      onClick={() => {
+                        if (cad.createLayoutFromSheet(row.id, row.title === "" ? `Folha ${row.number}` : row.title, numbering) !== null) {
+                          onClose();
+                        }
+                      }}
+                    >
+                      Layout
+                    </button>
+                    <button
+                      type="button"
+                      className="cad-cloud-btn"
                       disabled={row.bounds === null}
                       aria-label={`Ir para a folha ${row.number}`}
                       onClick={() => {

@@ -307,16 +307,23 @@ export function createLayout(document: CadDocument, options: CreateLayoutOptions
   const sheet = options.sheet === false || options.sheet === undefined || options.format === "custom" ? null : options.sheet;
 
   const withViewport = options.viewport === undefined ? true : options.viewport !== false;
+  const request = options.viewport === undefined || options.viewport === false ? { id: `${options.id}~janela` } : options.viewport;
+  const bounds = documentBoundingBox(document);
 
   if (sheet !== null && options.format !== "custom") {
     const format: SheetFormat = options.format;
     const frame = sheetFrameArea({ format, orientation: options.orientation });
     const reserved = reservedBottom(sheet.revisionRows ?? 0);
     area = { x: frame.left, y: sheetFormatSpec(format).margin, width: frame.width, height: Math.max(VIEWPORT_MIN_SIZE_MM, frame.height - reserved) };
+  }
 
+  // A escala da janela: a pedida, ou a maior da lista em que o modelo cabe no retângulo (1:100 sem modelo).
+  const ratio = request.ratio ?? (bounds === null ? 1 / 100 : fitViewportScale(area.width, area.height, bounds, document.units));
+
+  if (sheet !== null && options.format !== "custom") {
+    const format: SheetFormat = options.format;
     // A folha é desenhada em mm de papel; o documento temporário usa mm para inseri-la na escala 1.
     const temporary: CadDocument = { ...working, units: "mm", entities: [], layouts: [] };
-    const viewportRatio = options.viewport !== undefined && options.viewport !== false ? options.viewport.ratio : undefined;
     const inserted = addSheetToDocument(temporary, {
       id: `${options.id}~folha`,
       format,
@@ -326,7 +333,7 @@ export function createLayout(document: CadDocument, options: CreateLayoutOptions
       numbering: false,
       ...(sheet.fold !== undefined ? { fold: sheet.fold } : {}),
       ...(sheet.revisionRows !== undefined ? { revisionRows: sheet.revisionRows } : {}),
-      fields: { ...(withViewport && viewportRatio !== undefined && sheet.fields?.ESCALA === undefined ? { ESCALA: viewportScaleLabel(viewportRatio) } : {}), ...(sheet.fields ?? {}) }
+      fields: { ...(withViewport && sheet.fields?.ESCALA === undefined ? { ESCALA: viewportScaleLabel(ratio) } : {}), ...(sheet.fields ?? {}) }
     });
     working = { ...working, layers: inserted.document.layers, ...(inserted.document.blocks !== undefined ? { blocks: inserted.document.blocks } : {}) };
     entities.push(...inserted.document.entities);
@@ -335,10 +342,7 @@ export function createLayout(document: CadDocument, options: CreateLayoutOptions
   if (withViewport) {
     const withLayer = ensureViewportLayer(working);
     working = withLayer.document;
-    const request = options.viewport === undefined || options.viewport === false ? { id: `${options.id}~janela` } : options.viewport;
-    const bounds = documentBoundingBox(document);
     const center = request.center ?? (bounds === null ? { x: 0, y: 0 } : { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 });
-    const ratio = request.ratio ?? (bounds === null ? 1 / 100 : fitViewportScale(area.width, area.height, bounds, document.units));
     entities.push({ id: request.id, type: "viewport", layerId: withLayer.layerId, ...area, center, scale: ratio });
   }
 
@@ -503,4 +507,71 @@ export function layoutViewports(layout: CadLayout): ReadonlyArray<ViewportEntity
 /** Caixa envolvente do papel do layout em mm. */
 export function layoutPaperBounds(layout: CadLayout): BoundingBox {
   return { minX: 0, minY: 0, maxX: layout.paper.widthMm, maxY: layout.paper.heightMm };
+}
+
+/** Cria uma janela no layout e, se faltar, a camada VIEWPORTS; um único desfazer remove os dois. */
+export class CreateViewportCommand implements CadCommand {
+  readonly type = "CreateViewportCommand";
+  readonly description = "Creates a layout viewport.";
+  private layersBefore: CadDocument["layers"] | null = null;
+
+  constructor(readonly viewport: ViewportEntity) {}
+
+  get id(): string {
+    return `cmd_create_viewport_${this.viewport.id}`;
+  }
+
+  execute(document: CadDocument): CadDocument {
+    this.layersBefore = document.layers;
+    const { document: prepared, layerId } = ensureViewportLayer(document);
+    const entity: ViewportEntity = { ...this.viewport, layerId };
+    return { ...prepared, entities: [...prepared.entities, entity] };
+  }
+
+  undo(document: CadDocument): CadDocument {
+    return { ...document, layers: this.layersBefore ?? document.layers, entities: document.entities.filter((entity) => entity.id !== this.viewport.id) };
+  }
+}
+
+/** Muda a posição do layout na ordem das abas (desfazer volta à posição anterior). */
+export class MoveLayoutCommand implements CadCommand {
+  readonly type = "MoveLayoutCommand";
+  readonly description = "Reorders the layout tabs.";
+  private previousIndex = -1;
+
+  constructor(readonly layoutId: string, readonly toIndex: number) {}
+
+  get id(): string {
+    return `cmd_move_layout_${this.layoutId}`;
+  }
+
+  execute(document: CadDocument): CadDocument {
+    const layouts = [...(document.layouts ?? [])];
+    this.previousIndex = layouts.findIndex((layout) => layout.id === this.layoutId);
+
+    if (this.previousIndex < 0) {
+      return document;
+    }
+
+    const [layout] = layouts.splice(this.previousIndex, 1);
+    layouts.splice(Math.max(0, Math.min(layouts.length, this.toIndex)), 0, layout!);
+    return { ...document, layouts };
+  }
+
+  undo(document: CadDocument): CadDocument {
+    if (this.previousIndex < 0) {
+      return document;
+    }
+
+    const layouts = [...(document.layouts ?? [])];
+    const current = layouts.findIndex((layout) => layout.id === this.layoutId);
+
+    if (current < 0) {
+      return document;
+    }
+
+    const [layout] = layouts.splice(current, 1);
+    layouts.splice(this.previousIndex, 0, layout!);
+    return { ...document, layouts };
+  }
 }

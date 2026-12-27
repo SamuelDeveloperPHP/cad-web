@@ -1,6 +1,21 @@
 import {
   AddBlockDefinitionsCommand,
+  AddLayoutCommand,
   ClearDocumentCommand,
+  LayoutScopedCommand,
+  MoveLayoutCommand,
+  NumberLayoutsCommand,
+  RemoveLayoutCommand,
+  RenameLayoutCommand,
+  SetLayoutPaperCommand,
+  createLayout,
+  createLayoutFromSheet,
+  duplicateLayout,
+  findLayout,
+  layoutWorkingDocument,
+  numberLayoutSheets,
+  uniqueLayoutName,
+  viewportModelWindow,
   ReplaceDocumentCommand,
   CommandHistory,
   RedefineBlockCommand,
@@ -14,7 +29,12 @@ import {
   findBlockDefinition,
   type CadCommand,
   type CadDocument,
-  type CadEntity
+  type CadEntity,
+  type CadLayout,
+  type CreateLayoutOptions,
+  type LayoutPaper,
+  type SheetNumbering,
+  type ViewportEntity
 } from "@cad-web/cad-core";
 import { clamp, convertUnit, type Point2D, type SnapResult, type SnapSettings } from "@cad-web/cad-geometry";
 import { planLibraryImport, type ImportConflictStrategy, type LibraryBlock, type LibraryImportPlan } from "@cad-web/cad-library";
@@ -63,7 +83,7 @@ import {
 import { createWebToolRegistry } from "../tools/toolRegistry";
 import { downloadAttributesCsv } from "../services/cadJsonExport";
 
-export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular";
+export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular";
 
 // Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
 // definição ou dos atributos de uma inserção.
@@ -75,6 +95,7 @@ export type AttributeDialog =
   | Readonly<{ kind: "hatch"; request: HatchSettingsRequest }>;
 
 const ACTIVE_CAD_TOOLS: ReadonlySet<string> = new Set<ActiveCadTool>([
+  "viewport",
   "burst",
   "attdef",
   "select",
@@ -139,8 +160,40 @@ export type BlockEditState = Readonly<{
   outerEntities: ReadonlyArray<CadEntity>;
 }>;
 
+// Dados para criar um layout pelo app: o `id` e a janela principal (id e escala) são resolvidos pelo store.
+export type NewLayoutRequest = Readonly<{
+  name: string;
+  format: CreateLayoutOptions["format"];
+  orientation: CreateLayoutOptions["orientation"];
+  custom?: CreateLayoutOptions["custom"];
+  sheet?: CreateLayoutOptions["sheet"];
+  // false = layout sem janela principal.
+  viewport?: boolean;
+  // Numera as folhas dos layouts (FOLHA n/N e Desenho nº) junto, no mesmo desfazer.
+  numbering?: SheetNumbering | false;
+}>;
+
 export type CadStore = Readonly<{
+  // O que a tela edita: o desenho (Modelo) ou, com um layout aberto, o desenho com as entidades e a unidade (mm de
+  // papel) do layout. Camadas, blocos e estilos são sempre os do desenho.
   document: CadDocument;
+  // O desenho inteiro (modelo, layouts, camadas...), para exportar, plotar, salvar e criar folhas/templates.
+  modelDocument: CadDocument;
+  // Layout aberto (espaço de papel); null = Modelo.
+  activeLayoutId: string | null;
+  openLayout(id: string | null): void;
+  createLayout(request: NewLayoutRequest): string | null;
+  createLayoutFromSheet(sheetId: string, name?: string, numbering?: SheetNumbering | false): string | null;
+  removeLayout(id: string): void;
+  renameLayout(id: string, name: string): void;
+  duplicateLayout(id: string): void;
+  moveLayout(id: string, toIndex: number): void;
+  setLayoutPaper(id: string, paper: LayoutPaper): void;
+  numberLayouts(numbering?: SheetNumbering): Readonly<{ count: number; changed: number }> | null;
+  // Abre o Modelo enquadrando o trecho que a janela mostra.
+  goToViewportModel(viewport: ViewportEntity): void;
+  // Executa no desenho inteiro (sem o escopo do layout aberto): layouts, folhas, templates.
+  executeModelCommand(command: CadCommand): void;
   viewport: Viewport;
   screenSize: ScreenSize;
   activeTool: ActiveCadTool;
@@ -246,8 +299,18 @@ function initialViewport(size: ScreenSize, document: CadDocument): Viewport {
 
 export function useCadStore(): CadStore {
   const toolRegistry = useMemo(() => createWebToolRegistry(), []);
-  const [document, setDocument] = useState<CadDocument>(() => loadStoredDocument() ?? createInitialDocument());
-  const [history] = useState(() => new CommandHistory(document));
+  const [modelDocument, setDocument] = useState<CadDocument>(() => loadStoredDocument() ?? createInitialDocument());
+  const [history] = useState(() => new CommandHistory(modelDocument));
+  // Layout (espaço de papel) aberto; o ref acompanha o estado para os comandos usarem sempre o layout atual.
+  const [activeLayoutId, setActiveLayoutId] = useState<string | null>(null);
+  const activeLayoutRef = useRef<string | null>(null);
+  // Enquadramento de cada espaço (modelo e cada layout), para voltar a ele ao trocar de aba.
+  const spaceViewportsRef = useRef(new Map<string, Viewport>());
+  // O documento de trabalho: no Modelo é o próprio desenho; num layout, o desenho com as entidades dele em mm de papel.
+  const document = useMemo<CadDocument>(
+    () => (activeLayoutId === null ? modelDocument : layoutWorkingDocument(modelDocument, activeLayoutId) ?? modelDocument),
+    [activeLayoutId, modelDocument]
+  );
   // Pilha do editor de blocos; o ref acompanha o estado para os comandos usarem sempre o histórico do topo.
   const [editStack, setEditStack] = useState<ReadonlyArray<BlockEditLevel>>([]);
   const editStackRef = useRef<ReadonlyArray<BlockEditLevel>>([]);
@@ -471,7 +534,16 @@ export function useCadStore(): CadStore {
     setViewport(initialViewport(screenSize, document));
   }, [hydrated, screenSize, document]);
 
+  // Num layout, o comando age nas entidades dele (e leva camadas/blocos/estilos ao desenho) num único histórico.
   const applyCommand = useCallback(
+    (command: CadCommand) => {
+      const layoutId = activeLayoutRef.current;
+      publishDocument(activeHistory().execute(layoutId === null ? command : new LayoutScopedCommand(layoutId, command)));
+    },
+    [activeHistory, publishDocument]
+  );
+
+  const executeModelCommand = useCallback(
     (command: CadCommand) => {
       publishDocument(activeHistory().execute(command));
     },
@@ -507,6 +579,16 @@ export function useCadStore(): CadStore {
       },
       orthoMode,
       blockEdit: blockEdit === null ? null : { name: blockEdit.names[blockEdit.names.length - 1]!, forbiddenBlockNames: blockEdit.forbiddenBlockNames },
+      // Os limites do modelo só são calculados quando a ferramenta de janela os pede.
+      layout: activeLayoutId === null
+        ? null
+        : {
+            id: activeLayoutId,
+            get modelBounds() {
+              return documentBoundingBox(modelDocument);
+            },
+            modelUnits: modelDocument.units
+          },
       units: document.units,
       precision: 3,
       // Fator mm por unidade de trabalho: converte o que o usuário digita (na unidade selecionada) para a base.
@@ -543,7 +625,7 @@ export function useCadStore(): CadStore {
       },
       cancelCurrentTool: () => setPreview(null)
     }),
-    [applyCommand, blockEdit, document, orthoMode, selectedEntityIds, snapService, viewport]
+    [activeLayoutId, applyCommand, blockEdit, document, modelDocument, orthoMode, selectedEntityIds, snapService, viewport]
   );
 
   const updateSnapResultFromPointer = useCallback((event: ToolPointerEvent, context: ToolContext) => {
@@ -755,7 +837,8 @@ export function useCadStore(): CadStore {
   }, [pushViewportHistory, screenSize]);
 
   const zoomToExtents = useCallback(() => {
-    const bounds = documentBoundingBox(document);
+    const layout = activeLayoutId === null ? undefined : findLayout(modelDocument, activeLayoutId);
+    const bounds = layout === undefined ? documentBoundingBox(document) : { minX: 0, minY: 0, maxX: layout.paper.widthMm, maxY: layout.paper.heightMm };
 
     setViewport((current) => {
       pushViewportHistory(current);
@@ -767,7 +850,7 @@ export function useCadStore(): CadStore {
 
       return zoomExtents({ bounds, screenSize, paddingPixels: 48 });
     });
-  }, [document, pushViewportHistory, screenSize]);
+  }, [activeLayoutId, document, modelDocument, pushViewportHistory, screenSize]);
 
   const zoomToWindow = useCallback(
     (worldBounds: { minX: number; minY: number; maxX: number; maxY: number }) => {
@@ -935,12 +1018,30 @@ export function useCadStore(): CadStore {
     return true;
   }, [showMessage]);
 
+  // Sai do espaço de papel sem passos de interação (o desenho aberto foi trocado); volta ao enquadramento do modelo.
+  const leaveLayout = useCallback(() => {
+    if (activeLayoutRef.current === null) {
+      return;
+    }
+
+    activeLayoutRef.current = null;
+    setActiveLayoutId(null);
+    viewportHistoryRef.current = [];
+    const saved = spaceViewportsRef.current.get("model");
+    spaceViewportsRef.current.clear();
+
+    if (saved !== undefined) {
+      setViewport(saved);
+    }
+  }, []);
+
   const importDocument = useCallback((nextDocument: CadDocument, options: Readonly<{ zoomToFit?: boolean }> = {}) => {
     if (isBlockedByBlockEdit()) {
       return false;
     }
 
     history.replaceDocument(nextDocument);
+    leaveLayout();
     publishDocument(nextDocument);
     setSelectedEntityIds([]);
     setPreview(null);
@@ -952,14 +1053,15 @@ export function useCadStore(): CadStore {
     }
 
     return true;
-  }, [history, isBlockedByBlockEdit, publishDocument, screenSize]);
+  }, [history, isBlockedByBlockEdit, leaveLayout, publishDocument, screenSize]);
 
   const replaceDocument = useCallback((nextDocument: CadDocument) => {
     if (isBlockedByBlockEdit()) {
       return false;
     }
 
-    applyCommand(new ReplaceDocumentCommand(nextDocument, "Starts a new drawing."));
+    leaveLayout();
+    executeModelCommand(new ReplaceDocumentCommand(nextDocument, "Starts a new drawing."));
     setSelectedEntityIds([]);
     setPreview(null);
     setSnapResult(null);
@@ -967,7 +1069,7 @@ export function useCadStore(): CadStore {
     const bounds = documentBoundingBox(nextDocument);
     setViewport(bounds === null ? viewportCenteredOnOrigin(screenSize, DEFAULT_VIEWPORT_SCALE) : zoomExtents({ bounds, screenSize, paddingPixels: 48 }));
     return true;
-  }, [applyCommand, isBlockedByBlockEdit, screenSize]);
+  }, [executeModelCommand, isBlockedByBlockEdit, leaveLayout, screenSize]);
 
   // Encerra a ferramenta em andamento antes de trocar o documento de trabalho.
   const resetInteraction = useCallback(() => {
@@ -982,6 +1084,11 @@ export function useCadStore(): CadStore {
   }, [activeTool, createToolContext, toolRegistry]);
 
   const openBlockEditor = useCallback((name: string) => {
+    if (activeLayoutRef.current !== null) {
+      showMessage("Volte ao Modelo para editar blocos.");
+      return;
+    }
+
     if (editStackRef.current.some((level) => level.name === name)) {
       showMessage(`O bloco "${name}" já está aberto no editor.`);
       return;
@@ -1066,6 +1173,121 @@ export function useCadStore(): CadStore {
 
     closeBlockEditorLevel(level);
   }, [closeBlockEditorLevel]);
+
+  // ----- Layouts (espaço de papel) -----
+
+  const paperViewportFor = useCallback((layout: CadLayout): Viewport => {
+    const bounds = { minX: 0, minY: 0, maxX: layout.paper.widthMm, maxY: layout.paper.heightMm };
+    return zoomExtents({ bounds, screenSize, paddingPixels: 40 });
+  }, [screenSize]);
+
+  // Troca de aba: guarda o enquadramento do espaço atual e abre o outro (null = Modelo).
+  const openLayout = useCallback((id: string | null) => {
+    if (id === activeLayoutRef.current) {
+      return;
+    }
+
+    if (editStackRef.current.length > 0) {
+      showMessage("Salve ou cancele a edição do bloco antes de trocar de aba.");
+      return;
+    }
+
+    const current = activeHistory().currentDocument;
+    const layout = id === null ? undefined : findLayout(current, id);
+
+    if (id !== null && layout === undefined) {
+      showMessage("Layout não encontrado.");
+      return;
+    }
+
+    resetInteraction();
+    spaceViewportsRef.current.set(activeLayoutRef.current ?? "model", viewport);
+    activeLayoutRef.current = id;
+    setActiveLayoutId(id);
+    viewportHistoryRef.current = [];
+    const saved = spaceViewportsRef.current.get(id ?? "model");
+    setViewport(saved ?? (layout === undefined ? initialViewport(screenSize, current) : paperViewportFor(layout)));
+  }, [activeHistory, paperViewportFor, resetInteraction, screenSize, showMessage, viewport]);
+
+  // Desfazer/remover o layout aberto devolve a tela ao Modelo.
+  useEffect(() => {
+    if (activeLayoutId !== null && findLayout(modelDocument, activeLayoutId) === undefined) {
+      leaveLayout();
+    }
+  }, [activeLayoutId, leaveLayout, modelDocument]);
+
+  const createLayoutAction = useCallback((request: NewLayoutRequest): string | null => {
+    if (editStackRef.current.length > 0) {
+      showMessage("Salve ou cancele a edição do bloco antes.");
+      return null;
+    }
+
+    const current = activeHistory().currentDocument;
+    const id = `layout_${crypto.randomUUID()}`;
+    const { layout, document: prepared } = createLayout(current, {
+      id,
+      name: uniqueLayoutName(current, request.name),
+      format: request.format,
+      orientation: request.orientation,
+      ...(request.custom !== undefined ? { custom: request.custom } : {}),
+      ...(request.sheet !== undefined ? { sheet: request.sheet } : {}),
+      viewport: request.viewport === false ? false : { id: `vp_${crypto.randomUUID()}` }
+    });
+    executeModelCommand(new AddLayoutCommand(numberedLayout(prepared, layout, request.numbering), prepared));
+    openLayout(id);
+    return id;
+  }, [activeHistory, executeModelCommand, openLayout, showMessage]);
+
+  const createLayoutFromSheetAction = useCallback((sheetId: string, name?: string, numbering?: SheetNumbering | false): string | null => {
+    if (editStackRef.current.length > 0) {
+      showMessage("Salve ou cancele a edição do bloco antes.");
+      return null;
+    }
+
+    const current = activeHistory().currentDocument;
+    const id = `layout_${crypto.randomUUID()}`;
+    const created = createLayoutFromSheet(current, sheetId, { id, name: uniqueLayoutName(current, name ?? "Layout"), viewportId: `vp_${crypto.randomUUID()}` });
+
+    if (created === null) {
+      showMessage("Não foi possível criar o layout dessa folha (ela não existe ou está girada).");
+      return null;
+    }
+
+    executeModelCommand(new AddLayoutCommand(numberedLayout(created.document, created.layout, numbering), created.document));
+    openLayout(id);
+    return id;
+  }, [activeHistory, executeModelCommand, openLayout, showMessage]);
+
+  const removeLayout = useCallback((id: string) => executeModelCommand(new RemoveLayoutCommand(id)), [executeModelCommand]);
+  const renameLayout = useCallback((id: string, name: string) => executeModelCommand(new RenameLayoutCommand(id, name)), [executeModelCommand]);
+  const moveLayout = useCallback((id: string, toIndex: number) => executeModelCommand(new MoveLayoutCommand(id, toIndex)), [executeModelCommand]);
+  const setLayoutPaper = useCallback((id: string, paper: LayoutPaper) => executeModelCommand(new SetLayoutPaperCommand(id, paper)), [executeModelCommand]);
+
+  const duplicateLayoutAction = useCallback((id: string) => {
+    const current = activeHistory().currentDocument;
+    const source = findLayout(current, id);
+
+    if (source === undefined) {
+      return;
+    }
+
+    const copyId = `layout_${crypto.randomUUID()}`;
+    executeModelCommand(new AddLayoutCommand(duplicateLayout(source, copyId, uniqueLayoutName(current, `${source.name} (cópia)`))));
+    openLayout(copyId);
+  }, [activeHistory, executeModelCommand, openLayout]);
+
+  const numberLayouts = useCallback((numbering: SheetNumbering = {}) => {
+    const command = new NumberLayoutsCommand(numbering);
+    executeModelCommand(command);
+    return command.result;
+  }, [executeModelCommand]);
+
+  // Abre o Modelo enquadrando o trecho que a janela mostra.
+  const goToViewportModel = useCallback((target: ViewportEntity) => {
+    const units = activeHistory().currentDocument.units;
+    openLayout(null);
+    setViewport(zoomExtents({ bounds: viewportModelWindow(target, units), screenSize, paddingPixels: 24 }));
+  }, [activeHistory, openLayout, screenSize]);
 
   const closeAttributeDialog = useCallback(() => setAttributeDialog(null), []);
 
@@ -1184,6 +1406,27 @@ export function useCadStore(): CadStore {
         return;
       }
 
+      // Abas: MODEL volta ao Modelo; LAYOUT [nome] abre um layout (sem nome, o primeiro).
+      if (normalizedCommand === "model" || normalizedCommand === "modelo") {
+        openLayout(null);
+        return;
+      }
+
+      const layoutCommand = /^(?:layout|layouts|papel)(?:\s+(.+))?$/i.exec(command.trim());
+
+      if (layoutCommand !== null) {
+        const layouts = modelDocument.layouts ?? [];
+        const typed = layoutCommand[1]?.trim().toLowerCase();
+        const target = typed === undefined ? layouts[0] : layouts.find((layout) => layout.name.toLowerCase() === typed);
+
+        if (target === undefined) {
+          showMessage(layouts.length === 0 ? "O desenho não tem layouts. Crie um com o botão + nas abas." : `Layout "${layoutCommand[1] ?? ""}" não encontrado.`);
+        } else {
+          openLayout(target.id);
+        }
+        return;
+      }
+
       if (normalizedCommand === "bsave") {
         saveBlockEditor();
         return;
@@ -1282,7 +1525,7 @@ export function useCadStore(): CadStore {
         processToolResult(toolRegistry.resolve(activeTool)?.onCommandInput(command, context) ?? { type: "none" });
       }
     },
-    [activeTool, cancelBlockEditor, openBlockEditor, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
+    [activeTool, cancelBlockEditor, modelDocument.layouts, openLayout, openBlockEditor, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
   );
 
   const getActiveToolContextMenu = useCallback((): ReadonlyArray<ToolMenuItem> | null => {
@@ -1307,6 +1550,19 @@ export function useCadStore(): CadStore {
   return useMemo(
     () => ({
       document,
+      modelDocument,
+      activeLayoutId,
+      openLayout,
+      createLayout: createLayoutAction,
+      createLayoutFromSheet: createLayoutFromSheetAction,
+      removeLayout,
+      renameLayout,
+      duplicateLayout: duplicateLayoutAction,
+      moveLayout,
+      setLayoutPaper,
+      numberLayouts,
+      goToViewportModel,
+      executeModelCommand,
       viewport,
       screenSize,
       activeTool,
@@ -1377,6 +1633,19 @@ export function useCadStore(): CadStore {
       dispatchPointerMove,
       dispatchPointerUp,
       document,
+      modelDocument,
+      activeLayoutId,
+      openLayout,
+      createLayoutAction,
+      createLayoutFromSheetAction,
+      removeLayout,
+      renameLayout,
+      duplicateLayoutAction,
+      moveLayout,
+      setLayoutPaper,
+      numberLayouts,
+      goToViewportModel,
+      executeModelCommand,
       applyCommand,
       historyAvailability.canRedo,
       historyAvailability.canUndo,
@@ -1425,6 +1694,16 @@ export function useCadStore(): CadStore {
       zoomPrevious
     ]
   );
+}
+
+// O layout novo já com a numeração das folhas (a posição dele é a última aba), para entrar no mesmo desfazer.
+function numberedLayout(document: CadDocument, layout: CadLayout, numbering: SheetNumbering | false | undefined): CadLayout {
+  if (numbering === undefined || numbering === false) {
+    return layout;
+  }
+
+  const numbered = numberLayoutSheets({ ...document, layouts: [...(document.layouts ?? []), layout] }, numbering).document;
+  return findLayout(numbered, layout.id) ?? layout;
 }
 
 function isActiveCadTool(toolId: string): toolId is ActiveCadTool {

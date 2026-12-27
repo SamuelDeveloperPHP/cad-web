@@ -13,6 +13,7 @@ export * from "./draw/EllipseArcTool";
 export * from "./draw/LineTool";
 export * from "./draw/PolylineTool";
 export * from "./draw/RectangleTool";
+export * from "./draw/ViewportTool";
 export * from "./draw/TextTool";
 export * from "./draw/SplineTool";
 export * from "./draw/InsertTool";

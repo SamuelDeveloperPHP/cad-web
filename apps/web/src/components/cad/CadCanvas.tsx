@@ -3,6 +3,7 @@ import {
   configureCanvasForDevicePixelRatio,
   DEFAULT_RENDER_STYLE,
   DocumentRenderJob,
+  LayoutRenderJob,
   renderAngleArc2D,
   renderAxisLines2D,
   renderCursorGuides2D,
@@ -31,7 +32,7 @@ import { cadDiagnostics } from "../../diagnostics/CadDiagnosticsService";
 import type { ToolMenuItem } from "@cad-web/cad-tools";
 import { findNearestEntityId } from "@cad-web/cad-tools";
 import type { CadEntity } from "@cad-web/cad-core";
-import { UpdateEntityCommand } from "@cad-web/cad-core";
+import { UpdateEntityCommand, findLayout } from "@cad-web/cad-core";
 import { CadContextMenu } from "./CadContextMenu";
 import { ProgressiveLayer } from "./progressiveLayer";
 import { DynamicInputOverlay } from "./DynamicInputOverlay";
@@ -101,7 +102,14 @@ export function CadCanvas({ cad }: CadCanvasProps) {
     const store = cadRef.current;
     const screen = screenSizeRef.current;
 
+    const layout = store.activeLayoutId === null ? undefined : findLayout(store.modelDocument, store.activeLayoutId);
+
     layer.request(store.viewport, (context) => {
+      // Num layout: o papel, as entidades dele e as janelas sobre o modelo (sem o grid do modelo, que não vale no papel).
+      if (layout !== undefined) {
+        return new LayoutRenderJob(context, store.modelDocument, layout, store.viewport, DEFAULT_RENDER_STYLE, { screenSize: screen });
+      }
+
       // O grid de referencia pode ser ocultado pelo botao Grid (aba Precisao).
       if (store.gridVisible) {
         renderGrid2D(context, store.viewport, screen);
@@ -128,7 +136,7 @@ export function CadCanvas({ cad }: CadCanvasProps) {
         return null;
       }
 
-      return new DocumentRenderJob(context, { ...store.document, entities: selected }, store.viewport, SELECTION_RENDER_STYLE, { screenSize: screen });
+      return new DocumentRenderJob(context, { ...store.document, entities: viewportsAsRectangles(selected) }, store.viewport, SELECTION_RENDER_STYLE, { screenSize: screen });
     });
   }, []);
 
@@ -217,7 +225,7 @@ export function CadCanvas({ cad }: CadCanvasProps) {
   // useLayoutEffect para a transformação CSS de acompanhamento valer já no quadro em que o viewport mudou.
   useLayoutEffect(() => {
     scheduleBaseDraw();
-  }, [cad.document, cad.viewport, cad.gridVisible, scheduleBaseDraw]);
+  }, [cad.document, cad.modelDocument, cad.activeLayoutId, cad.viewport, cad.gridVisible, scheduleBaseDraw]);
 
   // O destaque da seleção também é uma camada em cache: não é redesenhado a cada movimento do mouse.
   useLayoutEffect(() => {
@@ -836,4 +844,9 @@ function renderGhostEntitiesPreview(
   });
 
   context.restore();
+}
+
+// A janela de layout é destacada na seleção pelo seu contorno, como um retângulo.
+function viewportsAsRectangles(entities: ReadonlyArray<CadEntity>): ReadonlyArray<CadEntity> {
+  return entities.map((entity): CadEntity => (entity.type === "viewport" ? { id: entity.id, layerId: entity.layerId, type: "rectangle", x: entity.x, y: entity.y, width: entity.width, height: entity.height } : entity));
 }

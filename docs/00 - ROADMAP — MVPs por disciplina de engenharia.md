@@ -61,7 +61,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 
 | MVP | Nome                          | Entrega principal                                                                                   | Agentes                                     |
 | --- | ----------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| 7.0 | Layouts e viewports           | Espaço de papel com formatos ABNT (A0 a A4), viewports com escala fixa (1:50, 1:100, 1:500...)      | cad-core, cad-renderer, web-ui              |
+| 7.0 ✅ | Layouts e viewports           | Espaço de papel com formatos ABNT (A0 a A4), viewports com escala fixa (1:50, 1:100, 1:500...)      | cad-core, cad-renderer, web-ui              |
 | 7.1 | Carimbo e legenda             | Bloco de carimbo com atributos (projeto, disciplina, revisão, responsável técnico, CREA/CAU)        | cad-core, web-ui                            |
 | 7.2 ✅ | Exportação PDF                | PDF vetorial com escala real, espessuras e tipos de linha; múltiplas folhas                          | cad-io, cad-renderer                        |
 | 7.3 ✅ | Impressão e plot styles       | Tabela de penas (cor → espessura) e impressão pelo navegador                                        | cad-renderer, web-ui                        |

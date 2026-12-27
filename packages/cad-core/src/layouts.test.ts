@@ -168,6 +168,8 @@ describe("criar layout", () => {
     expect(vp.center).toEqual({ x: 5000, y: 3000 });
     // 10 × 6 m na janela de 388 × ~221 mm: a maior escala da lista que cabe é 1:50.
     expect(vp.scale).toBeCloseTo(1 / 50, 12);
+    // Sem escala pedida, o campo ESCALA da legenda leva a escala escolhida para a janela.
+    expect(sheet.type === "block" && sheet.attributes?.ESCALA?.value).toBe("1:50");
     expect(prepared.layers.map((layer) => layer.name)).toContain("VIEWPORTS");
     expect(prepared.layers.map((layer) => layer.name)).toContain("MOLDURA");
     expect(prepared.blocks?.some((block) => block.name.startsWith("FOLHA_A3_H"))).toBe(true);
@@ -377,5 +379,32 @@ describe("comandos de layout", () => {
     const vp = viewport({ center: { x: 100, y: 100 } });
     // 1:100 em polegadas: 25,4 mm × 0,01 = 0,254 mm de papel por polegada.
     expect(viewportModelToPaper(vp, "in", { x: 200, y: 100 }).x - 120).toBeCloseTo(100 * 0.01 * convertUnit(1, "in", "mm"), 9);
+  });
+});
+
+describe("ordem das abas e janela criada pela ferramenta", () => {
+  it("move o layout de posição e desfaz", async () => {
+    const { MoveLayoutCommand, CreateViewportCommand } = await import("./index");
+    const model = createEmptyDocument("o");
+    const history = new CommandHistory(model);
+    for (const id of ["a", "b", "c"]) {
+      history.execute(new AddLayoutCommand({ id, name: id, paper: { widthMm: 1, heightMm: 1 }, entities: [] }));
+    }
+    history.execute(new MoveLayoutCommand("c", 0));
+    expect(history.currentDocument.layouts?.map((layout) => layout.id)).toEqual(["c", "a", "b"]);
+    history.execute(new MoveLayoutCommand("c", 99));
+    expect(history.currentDocument.layouts?.map((layout) => layout.id)).toEqual(["a", "b", "c"]);
+    history.undo();
+    history.undo();
+    expect(history.currentDocument.layouts?.map((layout) => layout.id)).toEqual(["a", "b", "c"]);
+
+    // A janela criada traz a camada VIEWPORTS e o desfazer tira as duas.
+    const blank = new CommandHistory(createEmptyDocument("v"));
+    blank.execute(new CreateViewportCommand({ id: "v1", type: "viewport", layerId: "layer_0", x: 0, y: 0, width: 10, height: 10, center: { x: 0, y: 0 }, scale: 0.01 }));
+    expect(blank.currentDocument.entities[0]).toMatchObject({ id: "v1", layerId: "layer_viewports" });
+    expect(blank.currentDocument.layers.some((layer) => layer.name === "VIEWPORTS")).toBe(true);
+    blank.undo();
+    expect(blank.currentDocument.entities).toEqual([]);
+    expect(blank.currentDocument.layers.some((layer) => layer.name === "VIEWPORTS")).toBe(false);
   });
 });
