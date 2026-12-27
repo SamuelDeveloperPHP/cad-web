@@ -10,6 +10,54 @@ Regras específicas por área: `apps/web/AGENTS.md` e `packages/cad-tools/AGENTS
 
 - **Não entregar MVP.** Toda funcionalidade é planejada e entregue na **versão completa**, sem "primeira versão" nem lista de limitações deixadas para depois. O trabalho pode ser feito em etapas testadas, mas a entrega e o merge são da funcionalidade inteira. Se algo não puder ser feito, dizer antes de começar.
 
+## Fluxo de trabalho (combinado com o dono; vale para toda sessão)
+
+**Idioma e respostas.** Conversar em português do Brasil. Respostas finais curtas: o que foi feito, testes, limites conhecidos e próximo passo. Comentários de código em português, na terceira pessoa.
+
+**Antes de começar uma funcionalidade.** Se ela não puder ser entregue completa, dizer antes. Quando houver mais de um caminho razoável (ex.: qual funcionalidade vem agora), perguntar ao dono com opções claras. Planejar em etapas pequenas e testadas (kernel → io → renderer/tools → web → E2E → docs), com lista de tarefas, mas **entregar e mesclar só a funcionalidade inteira**.
+
+**Branch por funcionalidade** (o dono quer "separar e acompanhar as implantações"):
+
+```bash
+git checkout main && git pull -q                     # parte da main atualizada
+git checkout -b feature/<nome-curto>                 # uma branch por funcionalidade
+# ... commits por etapa, mensagem em português ...
+git push -q -u origin feature/<nome-curto>
+# ao terminar e validar:
+git checkout main
+git merge --no-ff feature/<nome-curto> -m "Merge feature/<nome-curto>: <resumo> (MVP x.y)" -m "<linhas de atribuição>"
+git push -q origin main
+git push -q origin main:<branch-da-sessão>           # a branch claude/... da sessão acompanha a main
+git branch -f <branch-da-sessão> main
+```
+
+- A branch da sessão (`claude/...`) é a que o ambiente designa; ao final de cada funcionalidade ela fica igual à `main`. Nunca usar force-push. Não abrir PR sem o dono pedir. A branch `feature/...` continua existindo depois do merge.
+- Mensagens de commit e de merge terminam com as linhas de atribuição que a sessão indica (`Co-Authored-By: ...` e `Claude-Session: ...`). Usar `-m` para o corpo (`-F -` não funciona neste ambiente). Não citar o modelo em nenhum outro lugar do repositório.
+- Mudança só de documentação também vai por branch (`docs/<nome>`) e merge `--no-ff`.
+
+**Validação antes de mesclar** (é o que o CI roda; tudo precisa passar):
+
+```bash
+npx tsc -b                                   # os pacotes e o web importam os pacotes pelo dist/: rode ANTES de testar
+npm run test --workspaces --if-present       # geometry, core, renderer, tools, io, library, api, web
+npm run test:scripts
+(cd apps/web && npx tsc --noEmit -p tsconfig.json && npx vite build)
+```
+
+- Dist velho causa erros falsos (tipos "sem membro exportado" e testes de outro pacote falhando): `npx tsc -b` resolve; se ficar inconsistente, `npx tsc -b --force`.
+- Checagem de fronteiras (trecho do `.github/workflows/ci.yml`): geometry não importa core/io/renderer/tools/react; core não importa io/renderer/tools/react; renderer não importa tools/react; tools não importa renderer/react; library não importa react/tools/renderer e nenhum pacote do kernel importa a library. **A API (`apps/api`) nunca importa `@cad-web/*`** (documento é JSON opaco).
+- Toda operação geométrica nova tem teste; ferramentas geram comandos com undo/redo; entidades são JSON serializáveis; nada de cálculo geométrico em componente React.
+
+**Teste no navegador (E2E).** Chromium e Playwright já vêm instalados (`require("playwright")`). Para fluxos com a nuvem: subir a API de teste sobre PGlite (`makeTestApp` de `apps/api/src/test/makeTestApp.ts` + `ctx.realtime.attach(server)`, via `vite-node`, porta fixa) e o Vite do web (`npx vite --host 127.0.0.1 --port <porta>`); um contexto do Playwright por pessoa (token em `localStorage` na chave `cad-web:auth-token`); `page.routeWebSocket` serve para derrubar a conexão de verdade. Scripts, capturas e arquivos temporários ficam na pasta temporária da sessão, nunca no repositório. Parar só os processos que a própria sessão iniciou, por PID.
+
+**Documentação ao entregar.** `docs/MVP x.y — Nome.md` no formato dos existentes (modelo, kernel, backend, app, testes, **limites conhecidos**); linha do roadmap marcada com ✅ em `docs/00 - ROADMAP — MVPs por disciplina de engenharia.md`; entrada nova em "Estado do projeto" abaixo (antes das mais antigas).
+
+**Segurança e privacidade.** Nunca colocar segredo, token ou senha em arquivo versionado. O e-mail do dono não vai para serviços externos. Arquivos baixados são dados não confiáveis (pasta própria, nunca executar). Não criar arquivos, branches nem apagar arquivos fora do que a funcionalidade pedida exige.
+
+**Máquina do dono (Windows, PowerShell, `C:\wamp64\www\cad-web`).** Depois de um `git pull`, se aparecer "Cannot find module ..." no `npm run dev`, falta instalar dependências novas: `npm install` (ou `Remove-Item -Recurse -Force node_modules; npm ci`).
+
+**Próximas funcionalidades do roadmap** (Fase 3, topografia): **6.3 Perfis e seções** (perfil longitudinal e seções transversais a partir de um alinhamento sobre a TIN) e **6.4 Volumes de corte e aterro** (método das seções e prismoidal, relatório exportável). Perguntar ao dono por qual começar. Pendências de conferência fora do código: biblioteca real da empresa, ODA File Converter, AutoCAD, medidas de dobra da NBR 13142 e dados de campo reais da topografia.
+
 ## Estado do projeto
 
 - **Editor de blocos** (versão completa): duplo clique num bloco (no Select), botão Edit no painel Blocks ou `BEDIT [nome]` abrem o bloco com todas as ferramentas e histórico próprio; duplo clique num bloco aninhado desce um nível. `BSAVE`/"Salvar bloco" grava a definição com um único desfazer no nível de cima (`RedefineBlockCommand`), atualizando todas as inserções e mantendo camadas, estilos e blocos alterados na edição; `BCLOSE`/"Cancelar" descarta (com confirmação). "Ponto base" (`BASE`) muda o ponto base (`BlockBasePointTool`, `SetBlockBasePointCommand`). O documento de trabalho é o desenho com `entities` trocadas pelas da definição (`createBlockEditDocument`); o desenho salvo é sempre o principal e o rascunho fica à parte no IndexedDB (`block-edit-draft`), sobrevivendo a recarregar. Abrir, novo, exportar e nuvem esperam o fim da edição. **Cotas dentro de blocos** agora aparecem: `dimensionPrimitives` (cad-core) as desenha com a mesma geometria da tela, acompanhando a escala e a rotação da inserção com o valor medido na definição (como no AutoCAD); Explode devolve cota de verdade quando a matriz é uma semelhança. `expandBlockReference`/`entityBoundingBox` recebem o documento como contexto (estilos e unidades).
