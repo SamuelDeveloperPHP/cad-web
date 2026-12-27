@@ -29,7 +29,9 @@ export interface TestAppOverrides {
   rateLimit?: boolean;
   corsOrigins?: readonly string[];
   logger?: Logger;
-  realtime?: Partial<Pick<RealtimeOptions, 'joinTimeoutMs' | 'heartbeatMs' | 'maxSessionsPerUser' | 'allowedOrigins'>>;
+  realtime?: Partial<
+    Pick<RealtimeOptions, 'joinTimeoutMs' | 'heartbeatMs' | 'maxSessionsPerUser' | 'allowedOrigins' | 'flushDebounceMs' | 'flushMaxWaitMs'>
+  >;
 }
 
 /** Cria um backend isolado para testes, com banco proprio e migrado. */

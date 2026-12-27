@@ -92,6 +92,8 @@ export function drawingVersionRoutes({ db, realtime }: AppDeps): Router {
   router.post('/:drawingId/commits', async (req: Request<{ drawingId: string }>, res: Response) => {
     const auth = currentUser(req);
     const { project } = await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
+    // O commit e' um retrato do documento gravado: inclui o que esta sendo editado ao vivo.
+    await realtime?.flushDrawing(auth.tenantId, req.params.drawingId);
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
       throw notFound('Desenho nao encontrado');
@@ -177,10 +179,11 @@ export function drawingVersionRoutes({ db, realtime }: AppDeps): Router {
       projectId: project.id,
       details: { commitId: commit.id, message: commit.message },
     });
-    realtime?.notifyDrawingUpdated({
+    await realtime?.resetDrawing({
       tenantId: auth.tenantId,
       drawingId: drawing.id,
-      kind: 'checkout',
+      document: commit.document,
+      cause: 'checkout',
       by: { userId: auth.id, email: auth.email },
     });
     res.json({ drawing: updated });

@@ -32,6 +32,8 @@ export function drawingRoutes({ db, realtime }: AppDeps): Router {
       req.params.drawingId,
       'drawing:read',
     );
+    // Com o desenho aberto ao vivo, o banco ainda pode estar uma gravacao atras: grava antes de ler.
+    await realtime?.flushDrawing(auth.tenantId, req.params.drawingId);
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
       throw notFound('Desenho nao encontrado');
@@ -66,10 +68,12 @@ export function drawingRoutes({ db, realtime }: AppDeps): Router {
       projectId: project.id,
       details: { project: project.name, ...(parsed.data.name !== undefined ? { renamed: true } : {}) },
     });
-    realtime?.notifyDrawingUpdated({
+    // Quem esta com o desenho aberto passa a ver o documento salvo (o documento ao vivo e' trocado).
+    await realtime?.resetDrawing({
       tenantId: auth.tenantId,
       drawingId: drawing.id,
-      kind: 'saved',
+      document: parsed.data.document,
+      cause: 'saved',
       by: { userId: auth.id, email: auth.email },
     });
     res.json({ drawing });
@@ -84,6 +88,7 @@ export function drawingRoutes({ db, realtime }: AppDeps): Router {
     if (!removed) {
       throw notFound('Desenho nao encontrado');
     }
+    realtime?.dropDrawing(auth.tenantId, req.params.drawingId);
     await recordAudit(db, req, {
       tenantId: auth.tenantId,
       actor: { id: auth.id, email: auth.email },

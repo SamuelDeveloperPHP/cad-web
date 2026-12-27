@@ -8,16 +8,23 @@ import { HttpError } from '../../errors.js';
 import { findUserById } from '../../repositories/users.repo.js';
 import { isSessionStillValid, resolveSession } from '../auth/session.js';
 import { authorizeDrawing, type AuthUser } from '../rbac/access.js';
+import { recordAudit } from '../audit/audit.service.js';
+import { DeltaError, validateDeltaItems } from './jsonDelta.js';
+import { LiveRooms, type LiveRoom } from './liveRooms.js';
 import {
   MAX_MESSAGE_BYTES,
   REALTIME_PATH,
   REALTIME_PROTOCOL_VERSION,
+  SNAPSHOT_PART_CHARS,
   clientMessageSchema,
   toWireLock,
   toWirePeer,
   type ClientMessage,
   type DrawingUpdateKind,
+  type NackReason,
+  type ResetCause,
   type ServerMessage,
+  type WireActor,
 } from './protocol.js';
 import { RoomRegistry } from './rooms.js';
 
@@ -29,6 +36,21 @@ export interface RealtimeNotifier {
     kind: DrawingUpdateKind;
     by: { userId: string; email: string };
   }): void;
+  /** Grava agora o documento ao vivo do desenho (se estiver aberto) para que a leitura no banco o veja. */
+  flushDrawing(tenantId: string, drawingId: string): Promise<void>;
+  /**
+   * O servidor trocou o documento do desenho (salvar por fora, checkout): troca o documento ao vivo
+   * e reenvia o retrato a todos. Nao faz nada se ninguem esta com o desenho aberto.
+   */
+  resetDrawing(input: {
+    tenantId: string;
+    drawingId: string;
+    document: Record<string, unknown>;
+    cause: ResetCause;
+    by: WireActor;
+  }): Promise<void>;
+  /** O desenho foi apagado: fecha as sessoes e descarta o documento ao vivo sem gravar. */
+  dropDrawing(tenantId: string, drawingId: string): void;
 }
 
 export interface RealtimeOptions {
@@ -43,6 +65,10 @@ export interface RealtimeOptions {
   heartbeatMs?: number;
   /** Maximo de sessoes simultaneas por usuario. */
   maxSessionsPerUser?: number;
+  /** Espera sem operacoes antes de gravar o documento ao vivo no banco. */
+  flushDebounceMs?: number;
+  /** Maximo que uma alteracao do documento ao vivo fica sem ser gravada. */
+  flushMaxWaitMs?: number;
 }
 
 export interface RealtimeHub extends RealtimeNotifier {
@@ -51,7 +77,7 @@ export interface RealtimeHub extends RealtimeNotifier {
   /** Encerra todas as conexoes e para os temporizadores. */
   close(): Promise<void>;
   /** Contagens para diagnostico e testes. */
-  stats(): { sessions: number; rooms: number };
+  stats(): { sessions: number; rooms: number; liveDocuments: number };
 }
 
 /** Estado de uma conexao WebSocket. */
@@ -66,6 +92,15 @@ interface Connection {
   drawingId?: string;
   roomKey?: string;
   canUnlockOthers: boolean;
+  /** Identificador do navegador entre reconexoes, preso ao usuario (`usuario:cliente`). */
+  clientKey: string;
+  liveRoom?: LiveRoom;
+  projectName: string;
+  ip: string | undefined;
+  userAgent: string | undefined;
+  joinedAt: number;
+  /** Operacoes aceitas nesta sessao (vai para a auditoria ao sair). */
+  opCount: number;
   lastCursorAt: number;
   windowStart: number;
   windowCount: number;
@@ -81,6 +116,9 @@ const CLOSE_NOT_FOUND = 4404;
 const CLOSE_PROTOCOL = 4400;
 const CLOSE_LIMIT = 4429;
 
+// Acima disso o socket esta atrasado demais para acompanhar as operacoes: reconecta e recebe um retrato novo.
+const MAX_BUFFERED_FOR_OPS = 64 * 1024 * 1024;
+const MAX_NACK_IDS = 200;
 const MIN_CURSOR_INTERVAL_MS = 20;
 const MAX_MESSAGES_PER_SECOND = 400;
 const MAX_BUFFERED_FOR_CURSOR = 512 * 1024;
@@ -98,6 +136,12 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
   const maxSessionsPerUser = options.maxSessionsPerUser ?? 20;
 
   const registry = new RoomRegistry();
+  const liveRooms = new LiveRooms({
+    db,
+    ...(logger ? { logger } : {}),
+    flushDebounceMs: options.flushDebounceMs ?? 2_000,
+    flushMaxWaitMs: options.flushMaxWaitMs ?? 10_000,
+  });
   const connections = new Map<string, Connection>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
   let heartbeat: NodeJS.Timeout | undefined;
@@ -124,6 +168,54 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     }
   }
 
+  /** Difunde uma operacao; quem esta atrasado demais e desconectado (volta e recebe um retrato novo). */
+  function broadcastOp(roomKey: string, payload: string, exceptSessionId: string): void {
+    for (const sessionId of registry.sessionIdsOf(roomKey)) {
+      if (sessionId === exceptSessionId) {
+        continue;
+      }
+      const target = connections.get(sessionId);
+      if (!target || target.ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      if (target.ws.bufferedAmount > MAX_BUFFERED_FOR_OPS) {
+        target.ws.terminate();
+        continue;
+      }
+      target.ws.send(payload);
+    }
+  }
+
+  /** Envia o documento ao vivo, em pedacos, para um participante (entrada ou troca inteira). */
+  function sendSnapshot(
+    connection: Connection,
+    room: LiveRoom,
+    begin: { reason: 'join' | 'reset'; cause?: ResetCause; by?: WireActor },
+  ): void {
+    const parts = room.doc.snapshotParts(SNAPSHOT_PART_CHARS);
+    send(connection, {
+      t: 'snapshot-begin',
+      reason: begin.reason,
+      rev: room.doc.rev,
+      lastRef: room.doc.lastRefOf(connection.clientKey),
+      parts: parts.length,
+      ...(begin.cause !== undefined ? { cause: begin.cause } : {}),
+      ...(begin.by !== undefined ? { by: begin.by } : {}),
+      at: new Date().toISOString(),
+    });
+    parts.forEach((data, seq) => send(connection, { t: 'snapshot', seq, data }));
+  }
+
+  function nack(connection: Connection, ref: number, reason: NackReason, message: string, ids?: string[]): void {
+    send(connection, {
+      t: 'nack',
+      ref,
+      reason,
+      message,
+      ...(ids !== undefined ? { ids: ids.slice(0, MAX_NACK_IDS) } : {}),
+    });
+  }
+
   function fail(connection: Connection, closeCode: number, code: string, message: string): void {
     send(connection, { t: 'error', code, message });
     connection.ws.close(closeCode, code);
@@ -144,6 +236,35 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     if (left) {
       broadcast(left.roomKey, { t: 'peer-left', sessionId: connection.sessionId });
       announceReleased(left.roomKey, left.released);
+    }
+    const room = connection.liveRoom;
+    if (room && connection.user) {
+      if (connection.opCount > 0) {
+        void recordAudit(
+          db,
+          { ip: connection.ip, headers: { 'user-agent': connection.userAgent ?? '' }, ...(logger ? { log: logger } : {}) },
+          {
+            tenantId: room.tenantId,
+            actor: { id: connection.user.id, email: connection.user.email },
+            action: 'drawing.live_edited',
+            entityType: 'drawing',
+            entityId: room.drawingId,
+            entityLabel: room.drawingName,
+            projectId: room.projectId,
+            details: {
+              project: connection.projectName,
+              operations: connection.opCount,
+              seconds: Math.round((Date.now() - connection.joinedAt) / 1000),
+            },
+          },
+        );
+      }
+      if (registry.sessionIdsOf(room.key).length === 0) {
+        // Ultima pessoa saiu: grava o que faltava e libera a memoria do documento.
+        void liveRooms
+          .release(room, () => registry.sessionIdsOf(room.key).length === 0)
+          .catch((error: unknown) => logger?.error({ err: error }, 'falha ao liberar o desenho ao vivo'));
+      }
     }
   }
 
@@ -180,8 +301,17 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       fail(connection, CLOSE_LIMIT, 'too-many-sessions', 'Muitas sessoes abertas para este usuario');
       return;
     }
+    const roomKey = roomKeyFor(user.tenantId, message.drawingId);
+    const liveRoom = await liveRooms.ensure(roomKey, user.tenantId, message.drawingId);
+    if (!liveRoom) {
+      fail(connection, CLOSE_NOT_FOUND, 'not-found', 'Desenho nao encontrado');
+      return;
+    }
     // O socket pode ter caido enquanto o banco respondia.
     if (connection.ws.readyState !== WebSocket.OPEN) {
+      if (registry.sessionIdsOf(roomKey).length === 0) {
+        void liveRooms.release(liveRoom, () => registry.sessionIdsOf(roomKey).length === 0);
+      }
       return;
     }
 
@@ -189,7 +319,6 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       clearTimeout(connection.joinTimer);
       delete connection.joinTimer;
     }
-    const roomKey = roomKeyFor(user.tenantId, message.drawingId);
     const canEdit = grant.permissions.includes('drawing:write');
     const joined = registry.join(roomKey, {
       sessionId: connection.sessionId,
@@ -203,6 +332,10 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     connection.drawingId = message.drawingId;
     connection.roomKey = roomKey;
     connection.canUnlockOthers = grant.permissions.includes('drawing:unlock-others');
+    connection.clientKey = `${user.id}:${message.clientId}`;
+    connection.liveRoom = liveRoom;
+    connection.projectName = grant.project.name;
+    connection.joinedAt = Date.now();
 
     send(connection, {
       t: 'welcome',
@@ -210,14 +343,87 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       you: toWirePeer(joined.peer),
       peers: joined.peers.map(toWirePeer),
       locks: joined.locks.map(toWireLock),
+      live: { rev: liveRoom.doc.rev, lastRef: liveRoom.doc.lastRefOf(connection.clientKey) },
     });
+    sendSnapshot(connection, liveRoom, { reason: 'join' });
     broadcast(roomKey, { t: 'peer-joined', peer: toWirePeer(joined.peer) }, connection.sessionId);
   }
 
-  function handleMessage(connection: Connection, message: ClientMessage): void {
+  async function handleMessage(connection: Connection, message: ClientMessage): Promise<void> {
     const roomKey = connection.roomKey!;
     const sessionId = connection.sessionId;
     switch (message.t) {
+      case 'op': {
+        const room = connection.liveRoom;
+        if (!room) {
+          nack(connection, message.ref, 'not-ready', 'Documento ao vivo indisponivel');
+          return;
+        }
+        if (!registry.peerOf(sessionId)?.canEdit) {
+          nack(connection, message.ref, 'forbidden', 'Sem permissao para editar este desenho');
+          return;
+        }
+        // Repetida depois de uma reconexao: ja foi aplicada, so confirma.
+        if (message.ref <= room.doc.lastRefOf(connection.clientKey)) {
+          send(connection, { t: 'ack', ref: message.ref, rev: room.doc.rev });
+          return;
+        }
+        try {
+          validateDeltaItems(message.delta);
+        } catch (error) {
+          if (error instanceof DeltaError) {
+            nack(connection, message.ref, 'invalid', 'Operacao invalida');
+            return;
+          }
+          throw error;
+        }
+        const blocked = registry.lockedByOthers(sessionId, room.doc.touched(message.delta));
+        if (blocked.length > 0) {
+          nack(connection, message.ref, 'locked', 'Entidades bloqueadas por outra pessoa', blocked);
+          return;
+        }
+        let rev: number;
+        try {
+          rev = room.doc.apply(connection.clientKey, message.ref, message.delta);
+        } catch (error) {
+          logger?.warn({ err: error }, 'delta recusado ao aplicar');
+          nack(connection, message.ref, 'invalid', 'Operacao invalida');
+          return;
+        }
+        connection.opCount += 1;
+        send(connection, { t: 'ack', ref: message.ref, rev });
+        broadcastOp(roomKey, JSON.stringify({ t: 'remote-op', rev, by: sessionId, delta: message.delta } satisfies ServerMessage), sessionId);
+        liveRooms.schedule(room);
+        return;
+      }
+      case 'save': {
+        const room = connection.liveRoom;
+        if (!room || !connection.user) {
+          return;
+        }
+        if (!registry.peerOf(sessionId)?.canEdit) {
+          send(connection, { t: 'error', code: 'forbidden', message: 'Sem permissao para salvar este desenho' });
+          return;
+        }
+        await liveRooms.flush(room);
+        const at = new Date().toISOString();
+        send(connection, { t: 'saved', ...(message.ref !== undefined ? { ref: message.ref } : {}), at, rev: room.doc.rev });
+        void recordAudit(
+          db,
+          { ip: connection.ip, headers: { 'user-agent': connection.userAgent ?? '' }, ...(logger ? { log: logger } : {}) },
+          {
+            tenantId: room.tenantId,
+            actor: { id: connection.user.id, email: connection.user.email },
+            action: 'drawing.saved',
+            entityType: 'drawing',
+            entityId: room.drawingId,
+            entityLabel: room.drawingName,
+            projectId: room.projectId,
+            details: { project: connection.projectName, live: true },
+          },
+        );
+        return;
+      }
       case 'join':
         send(connection, { t: 'error', code: 'already-joined', message: 'Sessao ja entrou na sala' });
         return;
@@ -309,7 +515,7 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       await handleJoin(connection, message);
       return;
     }
-    handleMessage(connection, message);
+    await handleMessage(connection, message);
   }
 
   /** Relê usuario e permissoes: remocao e mudanca de papel valem durante a sessao. */
@@ -343,7 +549,7 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     }
   }
 
-  wss.on('connection', (ws: WebSocket) => {
+  wss.on('connection', (ws: WebSocket, request: IncomingMessage) => {
     const connection: Connection = {
       ws,
       sessionId: randomUUID(),
@@ -351,6 +557,12 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       alive: true,
       tokenIat: 0,
       canUnlockOthers: false,
+      clientKey: '',
+      projectName: '',
+      ip: request.socket.remoteAddress,
+      userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : undefined,
+      joinedAt: Date.now(),
+      opCount: 0,
       lastCursorAt: 0,
       windowStart: Date.now(),
       windowCount: 0,
@@ -448,19 +660,57 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       });
     },
 
+    async flushDrawing(tenantId: string, drawingId: string): Promise<void> {
+      const room = liveRooms.get(roomKeyFor(tenantId, drawingId));
+      if (room) {
+        await liveRooms.flush(room);
+      }
+    },
+
+    async resetDrawing({ tenantId, drawingId, document, cause, by }): Promise<void> {
+      const key = roomKeyFor(tenantId, drawingId);
+      const room = liveRooms.get(key);
+      if (!room) {
+        return;
+      }
+      room.doc.replace(document);
+      for (const sessionId of registry.sessionIdsOf(key)) {
+        const connection = connections.get(sessionId);
+        if (connection && connection.ws.readyState === WebSocket.OPEN) {
+          sendSnapshot(connection, room, { reason: 'reset', cause, by });
+        }
+      }
+      // O banco ja pode ter recebido o documento por fora; regravar garante que o fim da fila seja o documento ao vivo.
+      await liveRooms.flush(room);
+    },
+
+    dropDrawing(tenantId: string, drawingId: string): void {
+      const key = roomKeyFor(tenantId, drawingId);
+      liveRooms.drop(key);
+      for (const sessionId of registry.sessionIdsOf(key)) {
+        const connection = connections.get(sessionId);
+        if (connection) {
+          fail(connection, CLOSE_NOT_FOUND, 'not-found', 'Desenho removido');
+        }
+      }
+    },
+
     async close(): Promise<void> {
       if (heartbeat) {
         clearInterval(heartbeat);
       }
       attachedServer?.off('upgrade', onUpgrade);
+      // Grava o que ainda nao foi para o banco antes de derrubar as conexoes.
+      await liveRooms.flushAll().catch((error: unknown) => logger?.error({ err: error }, 'falha ao gravar ao encerrar'));
+      liveRooms.clear();
       for (const connection of connections.values()) {
         connection.ws.terminate();
       }
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     },
 
-    stats(): { sessions: number; rooms: number } {
-      return { sessions: connections.size, rooms: registry.roomCount };
+    stats(): { sessions: number; rooms: number; liveDocuments: number } {
+      return { sessions: connections.size, rooms: registry.roomCount, liveDocuments: liveRooms.size };
     },
   };
 }

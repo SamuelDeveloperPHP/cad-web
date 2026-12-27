@@ -1,14 +1,17 @@
 import { z } from 'zod';
 import type { EntityLock, LockKind, Peer } from './rooms.js';
+import { documentDeltaSchema, type JsonDocumentDelta } from './jsonDelta.js';
 
 /** Versao do protocolo de tempo real; entra na mensagem `welcome`. */
-export const REALTIME_PROTOCOL_VERSION = 1;
+export const REALTIME_PROTOCOL_VERSION = 2;
 
 /** Caminho do canal WebSocket (atras do proxy, junto da API). */
 export const REALTIME_PATH = '/api/v1/realtime';
 
 /** Limites defensivos do canal. */
-export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
+export const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+/** Tamanho (em caracteres) de cada pedaco do retrato do desenho enviado a quem entra. */
+export const SNAPSHOT_PART_CHARS = 512 * 1024;
 export const MAX_IDS_PER_MESSAGE = 100_000;
 
 const entityId = z.string().min(1).max(120);
@@ -21,7 +24,16 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
     t: z.literal('join'),
     token: z.string().min(1).max(4096),
     drawingId: z.string().uuid(),
+    /** Identifica este navegador entre reconexoes (as operacoes repetidas depois de uma queda sao descartadas). */
+    clientId: z.string().min(8).max(64),
   }),
+  z.object({
+    t: z.literal('op'),
+    /** Numero da operacao neste cliente, crescente; volta em `ack`/`nack`. */
+    ref: z.number().int().positive(),
+    delta: documentDeltaSchema,
+  }),
+  z.object({ t: z.literal('save'), ref: z.number().int().nonnegative().optional() }),
   z.object({ t: z.literal('cursor'), x: finite, y: finite, space }),
   z.object({ t: z.literal('cursor-leave') }),
   z.object({
@@ -61,8 +73,18 @@ export interface WireLock {
   kind: LockKind;
 }
 
-/** O que mudou no desenho e avisa os demais participantes. */
-export type DrawingUpdateKind = 'saved' | 'commit' | 'checkout' | 'merged';
+/** O que mudou no desenho fora da edicao ao vivo e avisa os demais participantes. */
+export type DrawingUpdateKind = 'commit' | 'merged';
+
+/** Por que o servidor trocou o documento ao vivo inteiro: salvar por fora (REST) ou checkout de um commit. */
+export type ResetCause = 'saved' | 'checkout';
+
+export interface WireActor {
+  userId: string;
+  email: string;
+}
+
+export type NackReason = 'locked' | 'forbidden' | 'invalid' | 'too-large' | 'not-ready';
 
 /** Mensagens que o servidor envia. */
 export type ServerMessage =
@@ -72,7 +94,25 @@ export type ServerMessage =
       you: WirePeer;
       peers: WirePeer[];
       locks: WireLock[];
+      /** Revisao do documento ao vivo e ultima operacao deste cliente que o servidor ja aplicou. */
+      live: { rev: number; lastRef: number };
     }
+  | {
+      t: 'snapshot-begin';
+      reason: 'join' | 'reset';
+      rev: number;
+      lastRef: number;
+      /** Quantidade de mensagens `snapshot` que vem a seguir. */
+      parts: number;
+      cause?: ResetCause;
+      by?: WireActor;
+      at?: string;
+    }
+  | { t: 'snapshot'; seq: number; data: string }
+  | { t: 'remote-op'; rev: number; by: string; delta: JsonDocumentDelta }
+  | { t: 'ack'; ref: number; rev: number }
+  | { t: 'nack'; ref: number; reason: NackReason; message: string; ids?: string[] }
+  | { t: 'saved'; ref?: number; at: string; rev: number }
   | { t: 'peer-joined'; peer: WirePeer }
   | { t: 'peer-left'; sessionId: string }
   | { t: 'peer-updated'; sessionId: string; canEdit: boolean }
