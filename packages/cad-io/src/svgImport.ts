@@ -25,7 +25,7 @@ import {
   type Matrix2D,
   type Point2D
 } from "@cad-web/cad-geometry";
-import { CAD_IO_SCHEMA_VERSION, CadIoValidationError, validateCadDocument } from "./json";
+import { CAD_IO_SCHEMA_VERSION, CadIoValidationError, validateAlignmentItem, validateCadDocument } from "./json";
 
 /**
  * Importação de SVG.
@@ -56,6 +56,7 @@ type DocumentMeta = Partial<Pick<CadDocument, "units" | "displayUnit" | "activeL
   blocks?: unknown;
   attributeDisplay?: unknown;
   georeference?: unknown;
+  alignments?: unknown;
 };
 
 const INHERITED_PROPERTIES = [
@@ -714,6 +715,16 @@ class SvgImporter {
     const attributeDisplay = this.meta?.attributeDisplay === "on" || this.meta?.attributeDisplay === "off" ? this.meta.attributeDisplay : undefined;
     const georeference = isRecord(this.meta?.georeference) && isValidGeoReference(this.meta!.georeference as unknown as GeoReference) ? (this.meta!.georeference as unknown as GeoReference) : undefined;
 
+    // Alinhamentos inválidos (arquivo editado à mão) são descartados um a um.
+    const alignments = (Array.isArray(this.meta?.alignments) ? (this.meta!.alignments as unknown[]) : []).filter((alignment) => {
+      try {
+        validateAlignmentItem(alignment);
+        return true;
+      } catch {
+        return false;
+      }
+    }) as NonNullable<CadDocument["alignments"]>;
+
     const document: CadDocument = {
       schemaVersion: CAD_IO_SCHEMA_VERSION,
       id: this.documentId ?? "svg_import",
@@ -726,6 +737,7 @@ class SvgImporter {
       ...(blocks.length > 0 ? { blocks } : {}),
       ...(attributeDisplay !== undefined ? { attributeDisplay } : {}),
       ...(georeference !== undefined ? { georeference } : {}),
+      ...(alignments.length > 0 ? { alignments } : {}),
       entities: this.entities
     };
 

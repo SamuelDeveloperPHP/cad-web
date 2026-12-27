@@ -86,6 +86,11 @@ function generate(): Vector[] {
   add("campos removidos", baseDocument([entity("a")], { georeference: geo }), baseDocument([entity("a")]));
   add("camadas", baseDocument([]), { ...baseDocument([]), layers: [{ id: "layer_0", name: "0", color: "#fff", visible: true, locked: false, order: 0 }, { id: "L2", name: "Elétrica", color: "#0f0", visible: true, locked: false, order: 1 }] });
 
+  const alignment = (id: string, name = id): Item => ({ id, name, startStation: 0, stationInterval: 20 });
+  const withAlignments = (alignments: Item[]): Record<string, unknown> => baseDocument([entity("a")], { alignments });
+  add("alinhamentos: altera, remove e insere", withAlignments([alignment("al1"), alignment("al2")]), withAlignments([alignment("al1", "Eixo A"), alignment("al3")]));
+  add("alinhamentos: primeiro do desenho", baseDocument([entity("a")]), withAlignments([alignment("al1")]));
+
   return vectors;
 }
 

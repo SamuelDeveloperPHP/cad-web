@@ -1,4 +1,5 @@
-import { isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
+import {
+  type CadAlignment, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
 
 export const CAD_IO_APPLICATION = "CAD-WEB";
 export const CAD_IO_SCHEMA_VERSION = "1.0.0";
@@ -33,6 +34,8 @@ export type CadJsonDocument = Readonly<{
   layouts?: ReadonlyArray<CadLayout>;
   // Georreferência UTM do (0,0) do desenho; ausente = desenho local.
   georeference?: GeoReference;
+  // Alinhamentos (eixos de projeto); documentos sem nenhum não trazem o campo.
+  alignments?: ReadonlyArray<CadAlignment>;
   entities: ReadonlyArray<CadEntity>;
 }>;
 
@@ -70,6 +73,7 @@ export function toCadJsonDocument(document: CadDocument, options: CadJsonExportO
     ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {}),
     ...(document.layouts !== undefined && document.layouts.length > 0 ? { layouts: document.layouts } : {}),
     ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
+    ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
     entities: document.entities
   };
 }
@@ -114,6 +118,9 @@ export function* createCadJsonChunks(
   }
   if (nativeDocument.georeference) {
     yield `${indent}"georeference": ${JSON.stringify(nativeDocument.georeference)}${separator}`;
+  }
+  if (nativeDocument.alignments) {
+    yield `${indent}"alignments": ${JSON.stringify(nativeDocument.alignments)}${separator}`;
   }
   yield `${indent}"entities": [${newline}`;
 
@@ -173,6 +180,7 @@ export function validateCadDocument(document: CadDocument): void {
   validateBlockDefinitions(document.blocks);
   validateLayouts(document.layouts);
   validateGeoReference(document.georeference);
+  validateAlignments(document.alignments);
   assertOneOf(document.attributeDisplay, ["normal", "on", "off"], "$.attributeDisplay");
 }
 
@@ -185,6 +193,99 @@ function validateGeoReference(reference: unknown): void {
   if (!isRecord(reference) || !isValidGeoReference(reference as unknown as GeoReference)) {
     throw new CadIoValidationError("CAD document georeference is invalid", "$.georeference");
   }
+}
+
+// Alinhamentos são opcionais; se existem, o traçado e todas as medidas precisam ser números válidos.
+function validateAlignments(alignments: unknown): void {
+  if (alignments === undefined) {
+    return;
+  }
+
+  if (!Array.isArray(alignments)) {
+    throw new CadIoValidationError("CAD document alignments must be an array", "$.alignments");
+  }
+
+  const ids = new Set<string>();
+
+  alignments.forEach((alignment: unknown, index: number) => {
+    const path = `$.alignments[${index}]`;
+    const fail = (field: string): never => {
+      throw new CadIoValidationError("Alignment is invalid", `${path}.${field}`);
+    };
+    const finite = (value: unknown, field: string): number => (typeof value === "number" && Number.isFinite(value) ? value : fail(field));
+    const record = (value: unknown, field: string): Record<string, unknown> => (isRecord(value) ? value : fail(field));
+    const list = (value: unknown, field: string): unknown[] => (Array.isArray(value) ? value : fail(field));
+    const point = (value: unknown, field: string): void => {
+      finite(record(value, field).x, `${field}.x`);
+      finite(record(value, field).y, `${field}.y`);
+    };
+
+    if (!isRecord(alignment)) {
+      throw new CadIoValidationError("Alignment must be an object", path);
+    }
+
+    assertString(alignment.id, `${path}.id`);
+    assertString(alignment.name, `${path}.name`);
+    if (ids.has(alignment.id)) fail("id");
+    ids.add(alignment.id);
+
+    const segments = list(alignment.segments, "segments");
+    if (segments.length === 0 || segments.length > 100000) fail("segments");
+
+    segments.forEach((value, segmentIndex) => {
+      const field = `segments[${segmentIndex}]`;
+      const segment = record(value, field);
+
+      if (segment.type === "line") {
+        point(segment.start, `${field}.start`);
+        point(segment.end, `${field}.end`);
+      } else if (segment.type === "arc") {
+        point(segment.center, `${field}.center`);
+        if (finite(segment.radius, `${field}.radius`) <= 0) fail(`${field}.radius`);
+        finite(segment.startAngle, `${field}.startAngle`);
+        finite(segment.endAngle, `${field}.endAngle`);
+        if (typeof segment.clockwise !== "boolean") fail(`${field}.clockwise`);
+      } else {
+        fail(`${field}.type`);
+      }
+    });
+
+    list(alignment.sourceEntityIds, "sourceEntityIds").forEach((id) => typeof id === "string" || fail("sourceEntityIds"));
+    finite(alignment.startStation, "startStation");
+    if (finite(alignment.stationInterval, "stationInterval") <= 0) fail("stationInterval");
+    if (alignment.stationFormat !== "stake" && alignment.stationFormat !== "km") fail("stationFormat");
+
+    const surface = record(alignment.surface, "surface");
+    if (surface.maxEdgeLength !== undefined) finite(surface.maxEdgeLength, "surface.maxEdgeLength");
+    if (surface.minAngleDegrees !== undefined) finite(surface.minAngleDegrees, "surface.minAngleDegrees");
+    if (surface.boundary !== undefined) list(surface.boundary, "surface.boundary").forEach((value) => point(value, "surface.boundary"));
+
+    list(alignment.grade, "grade").forEach((value) => {
+      const piv = record(value, "grade");
+      finite(piv.station, "grade.station");
+      finite(piv.elevation, "grade.elevation");
+      finite(piv.curveLength, "grade.curveLength");
+    });
+
+    const template = record(alignment.template, "template");
+    for (const field of ["leftWidth", "rightWidth", "crossSlope", "cutSlope", "fillSlope", "benchHeight", "benchWidth"]) {
+      finite(template[field], `template.${field}`);
+    }
+
+    const sections = record(alignment.sections, "sections");
+    finite(sections.leftSwath, "sections.leftSwath");
+    finite(sections.rightSwath, "sections.rightSwath");
+    if (typeof sections.atJoints !== "boolean") fail("sections.atJoints");
+    list(sections.extraStations, "sections.extraStations").forEach((value) => finite(value, "sections.extraStations"));
+
+    const drawing = record(alignment.drawing, "drawing");
+    for (const field of ["profileScale", "verticalExaggeration", "sectionScale", "sectionColumns"]) {
+      if (finite(drawing[field], `drawing.${field}`) <= 0) fail(`drawing.${field}`);
+    }
+    if (drawing.profileOrigin !== undefined) point(drawing.profileOrigin, "drawing.profileOrigin");
+    if (drawing.sectionsOrigin !== undefined) point(drawing.sectionsOrigin, "drawing.sectionsOrigin");
+    if (drawing.profileDatum !== undefined) finite(drawing.profileDatum, "drawing.profileDatum");
+  });
 }
 
 // Layouts são opcionais; se existem, têm id e nome, papel com tamanho positivo e entidades válidas.
@@ -313,6 +414,7 @@ function fromNativeCadJsonDocument(source: Record<string, unknown>): CadDocument
     ...(source.attributeDisplay !== undefined ? { attributeDisplay: source.attributeDisplay as NonNullable<CadDocument["attributeDisplay"]> } : {}),
     ...(source.layouts !== undefined ? { layouts: source.layouts as ReadonlyArray<CadLayout> } : {}),
     ...(source.georeference !== undefined ? { georeference: source.georeference as GeoReference } : {}),
+    ...(source.alignments !== undefined ? { alignments: source.alignments as ReadonlyArray<CadAlignment> } : {}),
     entities: source.entities as ReadonlyArray<CadEntity>
   };
 
@@ -403,6 +505,11 @@ export function validateBlockDefinitionItem(block: unknown): void {
 /** Confere um layout avulso (papel e entidades; as entidades podem faltar quando vão em sub-delta). */
 export function validateLayoutItem(layout: unknown): void {
   validateLayouts([isRecord(layout) && layout.entities === undefined ? { ...layout, entities: [] } : layout]);
+}
+
+/** Confere um alinhamento avulso. */
+export function validateAlignmentItem(alignment: unknown): void {
+  validateAlignments([alignment]);
 }
 
 /** Confere o estilo de linha de uma camada avulsa. */
