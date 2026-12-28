@@ -53,7 +53,11 @@ import {
   Globe,
   MapPin,
   Mountain,
-  ChartArea
+  ChartArea,
+  TrendingUp,
+  Table,
+  RefreshCw,
+  Triangle
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { ActiveCadTool, SurveyDialogKind } from "../../state/useCadStore";
@@ -76,6 +80,8 @@ type CadRibbonProps = Readonly<{
   onExportSurveyCsv(): void;
   georeferenced: boolean;
   onMarkBreaklines(): void;
+  // Relê o terreno e os objetos de origem das cotas, declividades e tabelas.
+  onRefreshAnnotations(): void;
   attributeDisplay: "normal" | "on" | "off";
   onAttributeDisplayChange(mode: "normal" | "on" | "off"): void;
   onEditAttributes(): void;
@@ -184,6 +190,12 @@ const blockTools: ReadonlyArray<RibbonTool> = [
 const attributeTools: ReadonlyArray<RibbonTool> = [
   { id: "attdef", label: "Definir", icon: Tag },
   { id: "burst", label: "Burst", icon: Ungroup }
+];
+
+// Cotas de nível e declividades (a tabela de coordenadas abre uma janela).
+const surveyAnnotationTools: ReadonlyArray<RibbonTool> = [
+  { id: "levelMark", label: "Nível", icon: Triangle },
+  { id: "slopeMark", label: "Declividade", icon: TrendingUp }
 ];
 
 const dimensionTools: ReadonlyArray<RibbonTool> = [
@@ -333,6 +345,19 @@ export function CadRibbon(props: CadRibbonProps) {
               <button className="cad-ribbon-btn" type="button" onClick={props.onMarkBreaklines} title="Marcar as linhas selecionadas como linhas de quebra da superfície (QUEBRA)">
                 <Spline size={20} />
                 <span>Quebra</span>
+              </button>
+            </RibbonGroup>
+            <RibbonGroup title="Anotações">
+              {surveyAnnotationTools.map((tool) => (
+                <RibbonToolButton key={tool.id} tool={tool} activeTool={props.activeTool} onToolChange={props.onToolChange} />
+              ))}
+              <button className={`cad-ribbon-btn ${props.activeTool === "coordTable" ? "active" : ""}`} type="button" onClick={() => props.onSurvey("coordinates")} title="Tabela de coordenadas de pontos ou vértices (TABELACOORD)">
+                <Table size={20} />
+                <span>Tabela</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" onClick={props.onRefreshAnnotations} title="Reler o terreno e os objetos de origem das cotas, declividades e tabelas (ATUALIZARCOTAS)">
+                <RefreshCw size={20} />
+                <span>Atualizar</span>
               </button>
             </RibbonGroup>
             <RibbonGroup title="Projeto">

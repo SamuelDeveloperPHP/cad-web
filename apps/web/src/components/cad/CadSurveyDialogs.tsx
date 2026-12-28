@@ -20,6 +20,7 @@ import { readSurveyTextFile } from "../../services/surveyFiles";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
 import { CadAlignmentDialog } from "./CadAlignmentDialog";
+import { CadCoordinateTableDialog } from "./CadCoordinateTableDialog";
 import { ScaleSelect } from "./CadTemplateDialog";
 
 /**
@@ -647,6 +648,8 @@ export function CadSurveyDialogs({ cad, onImported }: { cad: CadStore; onImporte
       return <CadAlignmentDialog cad={cad} onClose={close} onDrawn={onImported} />;
     case "volumes":
       return <CadAlignmentDialog cad={cad} onClose={close} onDrawn={onImported} initialTab="volumes" />;
+    case "coordinates":
+      return <CadCoordinateTableDialog cad={cad} onClose={close} />;
   }
 }
 

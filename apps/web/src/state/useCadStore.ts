@@ -6,6 +6,9 @@ import {
   LayoutScopedCommand,
   MoveLayoutCommand,
   NumberLayoutsCommand,
+  planAnnotationRefresh,
+  RefreshAnnotationsCommand,
+  withTerrainFollow,
   RemoveLayoutCommand,
   RenameLayoutCommand,
   SetLayoutPaperCommand,
@@ -54,6 +57,8 @@ import {
 import {
   InsertTool,
   type GradeLineTool,
+  type CoordinateTableTool,
+  type CoordinateTableSpec,
   ObjectSnapService,
   type AttributeDefinitionRequest,
   type HatchSettingsRequest,
@@ -87,7 +92,7 @@ import {
 import { createWebToolRegistry } from "../tools/toolRegistry";
 import { downloadAttributesCsv } from "../services/cadJsonExport";
 
-export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular";
+export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "levelMark" | "slopeMark" | "coordTable";
 
 // Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
 // definição ou dos atributos de uma inserção.
@@ -99,7 +104,7 @@ export interface CloudDrawingInfo {
   permissions: string[];
 }
 
-export type SurveyDialogKind = "georeference" | "import" | "surface" | "alignment" | "volumes";
+export type SurveyDialogKind = "georeference" | "import" | "surface" | "alignment" | "volumes" | "coordinates";
 
 export type AttributeDialog =
   | Readonly<{ kind: "values"; request: AttributeValuesRequest }>
@@ -148,7 +153,10 @@ const ACTIVE_CAD_TOOLS: ReadonlySet<string> = new Set<ActiveCadTool>([
   "dimAligned",
   "dimRadius",
   "dimDiameter",
-  "dimAngular"
+  "dimAngular",
+  "levelMark",
+  "slopeMark",
+  "coordTable"
 ]);
 
 // Um nível do editor de blocos: o documento de trabalho tem o seu próprio histórico.
@@ -281,6 +289,10 @@ export type CadStore = Readonly<{
   markBreaklines(): void;
   // Ativa a ferramenta que desenha o greide clicando no perfil.
   startGradeLine(alignmentId: string): void;
+  // Ativa a ferramenta que posiciona a tabela de coordenadas preparada pela janela.
+  startCoordinateTable(spec: CoordinateTableSpec): void;
+  // Relê o terreno e os objetos de origem das cotas, declividades e tabelas (ATUALIZARCOTAS).
+  refreshAnnotations(): void;
   closeSurveyDialog(): void;
   attributeDialog: AttributeDialog | null;
   // Abre a janela da definição de atributo ou dos atributos da inserção; false quando a entidade não tem.
@@ -595,7 +607,9 @@ export function useCadStore(): CadStore {
   const executeModelCommand = useCallback(
     (command: CadCommand) => {
       try {
-        publishDocument(activeHistory().execute(command));
+        const history = activeHistory();
+        // As cotas e declividades ligadas ao terreno o releem quando o comando as move, no mesmo desfazer.
+        publishDocument(history.execute(withTerrainFollow(command, history.currentDocument)));
         return true;
       } catch (error) {
         if (reportRejected(error)) {
@@ -1435,7 +1449,11 @@ export function useCadStore(): CadStore {
       return false;
     }
 
-    openLayout(null);
+    // A tabela de coordenadas também vai nos layouts (os dados continuam vindo do modelo).
+    if (kind !== "coordinates") {
+      openLayout(null);
+    }
+
     setSurveyDialog(kind);
     return true;
   }, [isBlockedByBlockEdit, openLayout]);
@@ -1487,6 +1505,50 @@ export function useCadStore(): CadStore {
       setActiveTool("grade");
     }
   }, [pendingGradeLine, setActiveTool, toolRegistry]);
+
+  const [pendingCoordinateTable, setPendingCoordinateTable] = useState<CoordinateTableSpec | null>(null);
+
+  const startCoordinateTable = useCallback((spec: CoordinateTableSpec) => {
+    if (!isBlockedByBlockEdit()) {
+      setPendingCoordinateTable(spec);
+    }
+  }, [isBlockedByBlockEdit]);
+
+  useEffect(() => {
+    if (pendingCoordinateTable === null) {
+      return;
+    }
+
+    const tool = toolRegistry.resolve("coordTable");
+    setPendingCoordinateTable(null);
+
+    if (tool !== null && "presetTable" in tool) {
+      (tool as CoordinateTableTool).presetTable(pendingCoordinateTable);
+      setActiveTool("coordTable");
+    }
+  }, [pendingCoordinateTable, setActiveTool, toolRegistry]);
+
+  const refreshAnnotations = useCallback(() => {
+    if (isBlockedByBlockEdit()) {
+      return;
+    }
+
+    const model = activeHistory().currentDocument;
+    const entities = [...model.entities, ...(model.layouts ?? []).flatMap((layout) => layout.entities)];
+    const plan = planAnnotationRefresh(entities, model);
+
+    if (plan.checked === 0) {
+      showMessage("Não há cotas, declividades ou tabelas ligadas ao terreno ou a objetos para atualizar.");
+      return;
+    }
+
+    if (plan.entities.length > 0 && !executeModelCommand(new RefreshAnnotationsCommand(plan.entities))) {
+      return;
+    }
+
+    const missing = plan.missing > 0 ? ` ${plan.missing} sem terreno ou objeto de origem (mantidas como estavam).` : "";
+    showMessage(`${plan.entities.length} de ${plan.checked} anotação(ões) atualizada(s).${missing}`);
+  }, [activeHistory, executeModelCommand, isBlockedByBlockEdit, showMessage]);
 
   const openAttributeEditor = useCallback((entityId: string) => {
     const entity = document.entities.find((candidate) => candidate.id === entityId);
@@ -1630,12 +1692,18 @@ export function useCadStore(): CadStore {
         pontos: "import", importpts: "import", importarpontos: "import",
         curvas: "surface", curvasdenivel: "surface", contour: "surface", contours: "surface", superficie: "surface",
         alinhamento: "alignment", eixo: "alignment", alignment: "alignment", perfil: "alignment", secoes: "alignment", "seções": "alignment", greide: "alignment",
-        volumes: "volumes", volume: "volumes", corte: "volumes", aterro: "volumes", bruckner: "volumes"
+        volumes: "volumes", volume: "volumes", corte: "volumes", aterro: "volumes", bruckner: "volumes",
+        tabela: "coordinates", tabelacoord: "coordinates", tabcoord: "coordinates", coordenadas: "coordinates", tabeladecoordenadas: "coordinates"
       };
       const surveyKind = surveyCommands[normalizedCommand];
 
       if (surveyKind !== undefined) {
         openSurveyDialog(surveyKind);
+        return;
+      }
+
+      if (["atualizarcotas", "atualizarcota", "atualizaranotacoes"].includes(normalizedCommand)) {
+        refreshAnnotations();
         return;
       }
 
@@ -1742,7 +1810,7 @@ export function useCadStore(): CadStore {
         processToolResult(toolRegistry.resolve(activeTool)?.onCommandInput(command, context) ?? { type: "none" });
       }
     },
-    [activeTool, cancelBlockEditor, markBreaklines, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
+    [activeTool, cancelBlockEditor, markBreaklines, refreshAnnotations, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
   );
 
   const getActiveToolContextMenu = useCallback((): ReadonlyArray<ToolMenuItem> | null => {
@@ -1841,6 +1909,8 @@ export function useCadStore(): CadStore {
       openSurveyDialog,
       markBreaklines,
       startGradeLine,
+      startCoordinateTable,
+      refreshAnnotations,
       closeSurveyDialog,
       isBlockedByBlockEdit,
       cancelInteraction,
@@ -1891,6 +1961,8 @@ export function useCadStore(): CadStore {
       openSurveyDialog,
       markBreaklines,
       startGradeLine,
+      startCoordinateTable,
+      refreshAnnotations,
       closeSurveyDialog,
       saveBlockEditor,
       cancelBlockEditor,
