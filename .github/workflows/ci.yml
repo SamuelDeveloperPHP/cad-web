@@ -121,3 +121,40 @@ jobs:
 
       - name: Cópia, falha registrada e restauração em um PostgreSQL de verdade
         run: sh deploy/backup/test.sh
+
+  homologacao:
+    name: Ambiente de homologação
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instala dependências
+        run: npm ci --no-audit --no-fund
+
+      - name: Instala o Chromium do Playwright
+        run: npx playwright install --with-deps chromium
+
+      # Compilar antes reproduz a máquina de quem desenvolve: sobras locais não podem quebrar a imagem.
+      - name: Compila os pacotes
+        run: npx tsc -b
+
+      - name: Sobe a homologação (Docker, Nginx e HTTPS)
+        run: |
+          node deploy/homolog/criar-env.mjs localhost 8443 8480
+          docker compose -f docker-compose.yml -f deploy/homolog/compose.yml --env-file deploy/homolog/.env up -d --build --wait
+
+      - name: Testes ponta a ponta contra o ambiente
+        run: E2E_BASE_URL=https://localhost:8443 npx playwright test
+
+      - name: Registro dos serviços quando falha
+        if: failure()
+        run: docker compose -p cadweb-homolog logs --tail 100

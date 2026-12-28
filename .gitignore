@@ -11,6 +11,9 @@ storage/
 # Copias do banco (contem os dados dos clientes): nunca versionar.
 backups/
 .test-backups/
+# Segredos e certificado da homologacao.
+deploy/homolog/.env
+deploy/homolog/certs/
 vendor/
 
 # Testes ponta a ponta (Playwright)

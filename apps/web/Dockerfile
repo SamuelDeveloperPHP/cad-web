@@ -14,11 +14,15 @@ RUN npx tsc -b
 # Mesma origem: o SPA chama /api/v1/... e o Nginx faz proxy para a API, entao
 # a URL base fica vazia (sem apontar para um host fixo).
 ENV VITE_API_URL=""
+# Versao implantada, anotada nos erros enviados pelo navegador.
+ARG APP_RELEASE=""
+ENV VITE_APP_RELEASE=$APP_RELEASE
 RUN npm run build -w @cad-web/web
 
 # ---- Runner: Nginx servindo o site estatico (/) + o editor SPA (/app) + proxy /api ----
 FROM nginx:1.27-alpine AS runner
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY apps/web/nginx-locations.conf /etc/nginx/cadweb/locations.conf
 # Site institucional estatico (landing, login, termos, privacidade, robots, sitemap) na raiz.
 COPY --from=builder /app/apps/web/site /usr/share/nginx/html
 # Editor (SPA) compilado com base /app/, servido sob /app.

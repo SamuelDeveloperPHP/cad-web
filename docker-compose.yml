@@ -66,6 +66,8 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
+      args:
+        APP_RELEASE: ${APP_RELEASE:-}
     ports:
       - '8085:80'
     depends_on:

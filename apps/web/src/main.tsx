@@ -1,3 +1,5 @@
+// Antes de tudo: o restante do app pode pedir identificadores já ao ser carregado.
+import "./polyfills/randomUuid";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
