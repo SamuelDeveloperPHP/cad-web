@@ -38,6 +38,7 @@ import {
   textLayout,
   type Point2D
 } from "@cad-web/cad-geometry";
+import { annotationsAsBlocks } from "./dxfAnnotations";
 import { aciToHex } from "./dxfColors";
 import { DXF_DEFAULT_TEXT_STYLE, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } from "./dxfText";
 
@@ -179,7 +180,8 @@ class DxfWriter {
 }
 
 // Serializa o documento CAD em DXF ASCII R12.
-export function serializeCadDocumentToDxf(document: CadDocument): string {
+export function serializeCadDocumentToDxf(source: CadDocument): string {
+  const document = annotationsAsBlocks(source);
   const writer = new DxfWriter();
   const layerNameById = new Map<string, string>();
   const usedLayerNames = new Set<string>();

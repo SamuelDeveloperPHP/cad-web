@@ -56,7 +56,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 6.2 ✅ | Curvas de nível               | Geração de curvas a partir de nuvem de pontos por triangulação (TIN) em `cad-geometry`; render com rótulo de cota | cad-geometry, cad-core, cad-renderer        |
 | 6.3 ✅ | Perfis e seções               | Perfil longitudinal e seções transversais a partir de alinhamento (polyline) sobre a TIN            | cad-geometry, cad-tools, web-ui             |
 | 6.4 ✅ | Volumes de corte e aterro     | Cálculo de volume entre superfícies (método das seções e prismoidal); relatório exportável           | cad-geometry, cad-io, web-ui                |
-| 6.5 | Cotas de nível e inclinação   | Cota de elevação, declividade em porcentagem e tabela de coordenadas                                | cad-geometry, cad-core, cad-tools           |
+| 6.5 ✅ | Cotas de nível e inclinação   | Cota de elevação, declividade em porcentagem e tabela de coordenadas                                | cad-geometry, cad-core, cad-tools           |
 
 ## Fase 4 — Plotagem e entrega
 

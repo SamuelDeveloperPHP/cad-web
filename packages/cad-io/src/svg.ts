@@ -1,4 +1,4 @@
-import { lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, pointLabelHeight, pointLabelTexts, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type LineEntity, type PointEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
+import { annotationPrimitives, entityBoundingBox, lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, pointLabelHeight, pointLabelTexts, resolveDimensionStyle, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type LineEntity, type PointEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
 import type { CadJsonExportOptions } from "./json";
 import { CAD_IO_APPLICATION, CAD_IO_SCHEMA_VERSION, validateCadDocument } from "./json";
 
@@ -177,6 +177,10 @@ function serializeEntityToSvg(entity: CadEntity, precision: number, document: an
     return serializePointToSvg(entity, precision, document);
   }
 
+  if (entity.type === "annotation") {
+    return serializeAnnotationToSvg(entity, precision, document);
+  }
+
   return "";
 }
 
@@ -190,6 +194,16 @@ function serializeBlockReferenceToSvg(entity: BlockReferenceEntity, precision: n
     .filter((markup) => markup !== "");
 
   return `<g data-block-name="${escapeSvgAttribute(entity.blockName)}">${children.length > 0 ? `\n      ${children.join("\n      ")}\n    ` : ""}</g>`;
+}
+
+// A cota de nível, a declividade e a tabela saem como um grupo com o desenho derivado (o JSON da entidade, em
+// data-cad-entity, garante a ida e volta exata).
+function serializeAnnotationToSvg(entity: AnnotationEntity, precision: number, document: CadDocument): string {
+  const children = annotationPrimitives(entity)
+    .map((child) => decorateEntityElement(serializeEntityToSvg(child, precision, document), child, false, 0))
+    .filter((markup) => markup !== "");
+
+  return `<g id="${escapeSvgAttribute(entity.id)}" data-entity-type="annotation" data-annotation-kind="${entity.kind}" data-layer-id="${escapeSvgAttribute(entity.layerId)}">\n      ${children.join("\n      ")}\n    </g>`;
 }
 
 /**
@@ -685,6 +699,11 @@ function calculateEntityBounds(entity: CadEntity, document?: CadDocument): SvgBo
     }
 
     return bounds;
+  }
+
+  if (entity.type === "annotation") {
+    const box = entityBoundingBox(entity);
+    return { minX: box.minX, minY: box.minY, maxX: box.maxX, maxY: box.maxY };
   }
 
   // As janelas de layout não são exportadas no SVG do modelo; a caixa é o próprio retângulo.

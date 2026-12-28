@@ -1,5 +1,5 @@
 import {
-  type CadAlignment, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
+  COORDINATE_COLUMNS, type CadAlignment, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
 
 export const CAD_IO_APPLICATION = "CAD-WEB";
 export const CAD_IO_SCHEMA_VERSION = "1.0.0";
@@ -705,6 +705,11 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
     return;
   }
 
+  if (entity.type === "annotation") {
+    validateAnnotation(entity as unknown as Record<string, unknown>, path);
+    return;
+  }
+
   if (entity.type === "viewport") {
     assertFiniteNumber(entity.x, `${path}.x`);
     assertFiniteNumber(entity.y, `${path}.y`);
@@ -913,6 +918,170 @@ function assertPositiveNumber(value: unknown, path: string): asserts value is nu
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+// Anotações de nível, inclinação e coordenadas: só os pontos e valores são gravados; o desenho é derivado.
+function validateAnnotation(entity: Record<string, unknown>, path: string): void {
+  assertRequiredOneOf(entity.kind, ["level", "slope", "table"], `${path}.kind`);
+  assertPositiveNumber(entity.textHeight, `${path}.textHeight`);
+  assertDecimals(entity.decimals, `${path}.decimals`);
+  assertOptionalString(entity.prefix, `${path}.prefix`);
+  assertOptionalString(entity.label, `${path}.label`);
+
+  if (entity.kind === "level") {
+    validatePoint(entity.position, `${path}.position`);
+    validatePoint(entity.textPoint, `${path}.textPoint`);
+    assertRequiredOneOf(entity.symbol, ["plan", "section"], `${path}.symbol`);
+    const value = assertRecord(entity.value, `${path}.value`);
+    assertRequiredOneOf(value.source, ["manual", "terrain", "reference"], `${path}.value.source`);
+
+    if (value.source === "reference") {
+      const reference = assertRecord(value.reference, `${path}.value.reference`);
+      assertFiniteNumber(reference.y, `${path}.value.reference.y`);
+      assertFiniteNumber(reference.elevation, `${path}.value.reference.elevation`);
+      assertPositiveNumber(reference.metersPerUnit, `${path}.value.reference.metersPerUnit`);
+      assertOptionalString(value.alignmentId, `${path}.value.alignmentId`);
+    } else {
+      assertFiniteNumber(value.elevation, `${path}.value.elevation`);
+    }
+
+    return;
+  }
+
+  if (entity.kind === "slope") {
+    validatePoint(entity.start, `${path}.start`);
+    validatePoint(entity.end, `${path}.end`);
+
+    if (entity.labelPoint !== undefined) {
+      validatePoint(entity.labelPoint, `${path}.labelPoint`);
+    }
+
+    assertPositiveNumber(entity.metersPerUnit, `${path}.metersPerUnit`);
+    assertRequiredOneOf(entity.format, ["percent", "ratio", "degrees"], `${path}.format`);
+    assertRequiredOneOf(entity.arrow, ["downhill", "forward"], `${path}.arrow`);
+    assertOptionalBoolean(entity.showElevations, `${path}.showElevations`);
+    const value = assertRecord(entity.value, `${path}.value`);
+    assertRequiredOneOf(value.source, ["points", "terrain", "view", "manual"], `${path}.value.source`);
+
+    if (value.source === "view") {
+      assertPositiveNumber(value.verticalExaggeration, `${path}.value.verticalExaggeration`);
+      assertOptionalString(value.alignmentId, `${path}.value.alignmentId`);
+    } else if (value.source === "manual") {
+      assertFiniteNumber(value.rise, `${path}.value.rise`);
+    } else {
+      assertFiniteNumber(value.startElevation, `${path}.value.startElevation`);
+      assertFiniteNumber(value.endElevation, `${path}.value.endElevation`);
+    }
+
+    return;
+  }
+
+  validatePoint(entity.position, `${path}.position`);
+  assertOptionalString(entity.title, `${path}.title`);
+  assertOptionalBoolean(entity.closed, `${path}.closed`);
+
+  if (typeof entity.georeferenced !== "boolean") {
+    throw new CadIoValidationError("Table georeferenced must be a boolean", `${path}.georeferenced`);
+  }
+
+  if (typeof entity.title !== "string") {
+    throw new CadIoValidationError("Table title must be a string", `${path}.title`);
+  }
+
+  if (entity.rowsPerBlock !== undefined && !(Number.isInteger(entity.rowsPerBlock) && (entity.rowsPerBlock as number) > 0)) {
+    throw new CadIoValidationError("Table rowsPerBlock must be a positive integer", `${path}.rowsPerBlock`);
+  }
+
+  if (!Array.isArray(entity.columns) || entity.columns.length === 0) {
+    throw new CadIoValidationError("Table columns must be a non-empty array", `${path}.columns`);
+  }
+
+  entity.columns.forEach((column: unknown, index: number) => assertRequiredOneOf(column, COORDINATE_COLUMNS, `${path}.columns[${index}]`));
+
+  if (!Array.isArray(entity.rows)) {
+    throw new CadIoValidationError("Table rows must be an array", `${path}.rows`);
+  }
+
+  entity.rows.forEach((item: unknown, index: number) => {
+    const rowPath = `${path}.rows[${index}]`;
+    const row = assertRecord(item, rowPath);
+
+    if (typeof row.label !== "string") {
+      throw new CadIoValidationError("Table row label must be a string", `${rowPath}.label`);
+    }
+
+    assertFiniteNumber(row.easting, `${rowPath}.easting`);
+    assertFiniteNumber(row.northing, `${rowPath}.northing`);
+    assertOptionalString(row.code, `${rowPath}.code`);
+
+    if (row.elevation !== undefined) {
+      assertFiniteNumber(row.elevation, `${rowPath}.elevation`);
+    }
+  });
+
+  if (entity.source !== undefined) {
+    const source = assertRecord(entity.source, `${path}.source`);
+    assertRequiredOneOf(source.type, ["points", "vertices"], `${path}.source.type`);
+
+    if (source.type === "vertices") {
+      assertString(source.entityId, `${path}.source.entityId`);
+      assertOptionalString(source.labelPrefix, `${path}.source.labelPrefix`);
+      assertOptionalBoolean(source.terrainElevation, `${path}.source.terrainElevation`);
+
+      if (source.labels !== undefined) {
+        if (!Array.isArray(source.labels)) {
+          throw new CadIoValidationError("Table source labels must be an array", `${path}.source.labels`);
+        }
+
+        source.labels.forEach((item: unknown, index: number) => {
+          const link = assertRecord(item, `${path}.source.labels[${index}]`);
+
+          if (typeof link.id !== "string") {
+            throw new CadIoValidationError("Table label id must be a string", `${path}.source.labels[${index}].id`);
+          }
+
+          validatePoint(link.at, `${path}.source.labels[${index}].at`);
+        });
+      }
+    } else if (source.entityIds !== undefined && (!Array.isArray(source.entityIds) || source.entityIds.some((id: unknown) => typeof id !== "string"))) {
+      throw new CadIoValidationError("Table source entityIds must be an array of strings", `${path}.source.entityIds`);
+    }
+  }
+}
+
+function assertRecord(value: unknown, path: string): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new CadIoValidationError("Value must be an object", path);
+  }
+
+  return value;
+}
+
+function assertRequiredOneOf(value: unknown, allowed: ReadonlyArray<string>, path: string): void {
+  if (value === undefined) {
+    throw new CadIoValidationError(`Value must be one of: ${allowed.join(", ")}`, path);
+  }
+
+  assertOneOf(value, allowed, path);
+}
+
+function assertOptionalString(value: unknown, path: string): void {
+  if (value !== undefined && typeof value !== "string") {
+    throw new CadIoValidationError("Value must be a string", path);
+  }
+}
+
+function assertOptionalBoolean(value: unknown, path: string): void {
+  if (value !== undefined && typeof value !== "boolean") {
+    throw new CadIoValidationError("Value must be a boolean", path);
+  }
+}
+
+// Casas decimais aceitas na escrita de cotas, declividades e coordenadas.
+function assertDecimals(value: unknown, path: string): void {
+  if (!(Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 10)) {
+    throw new CadIoValidationError("Value must be an integer between 0 and 10", path);
+  }
 }
 
 // Hachura: laços fechados (≥ 3 vértices, bulges opcionais) e preenchimento sólido ou por padrão de linhas.

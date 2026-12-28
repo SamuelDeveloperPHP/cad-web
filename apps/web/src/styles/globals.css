@@ -1963,3 +1963,5 @@ button {
 .cad-alignment-table th { position: sticky; top: 0; background: #111827; }
 .cad-alignment-table .cad-modal-field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .cad-alignment-table .cad-modal-field { margin: 0; }
+
+.cad-coordinate-columns { display: flex; flex-wrap: wrap; gap: 4px 16px; }

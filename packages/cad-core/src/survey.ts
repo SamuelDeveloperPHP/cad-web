@@ -139,7 +139,14 @@ export function translateDocumentToUtm(document: CadDocument): CadDocument {
 
   return {
     ...document,
-    entities: document.entities.map((entity) => moveEntity(entity, displacement)),
+    entities: document.entities.map((entity) => {
+      const moved = moveEntity(entity, displacement);
+
+      // A referência vertical das cotas de corte anda junto, para o valor não mudar.
+      return moved.type === "annotation" && moved.kind === "level" && moved.value.source === "reference"
+        ? { ...moved, value: { source: "reference" as const, reference: { ...moved.value.reference, y: moved.value.reference.y + dy } } }
+        : moved;
+    }),
     ...(document.alignments !== undefined
       ? {
           alignments: document.alignments.map((alignment) => ({

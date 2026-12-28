@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportScale, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
-import { HATCH_PATTERNS, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
+import { VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportScale, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { HATCH_PATTERNS, formatDecimal, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
+import { downloadCoordinateTableCsv } from "../../services/surveyFiles";
 import { workingLengthFormat } from "../../services/workingUnits";
 
 // Rótulos dos terminadores de cota exibidos no seletor de setas.
@@ -148,6 +149,111 @@ import type { CadStore } from "../../state/useCadStore";
 // Rótulo do tipo de linha herdado da camada, mostrado na opção "Por camada".
 function layerLineTypeLabel(type: Parameters<typeof lineTypeInfo>[0]): string {
   return lineTypeInfo(type).label;
+}
+
+// Cota de nível, declividade e tabela de coordenadas: os textos são derivados; aqui se editam os dados.
+function AnnotationProperties({ cad, entity, locked, onUpdate }: { cad: CadStore; entity: AnnotationEntity; locked: boolean; onUpdate(patch: Partial<CadEntity>): void }) {
+  const len = workingLengthFormat(cad.document);
+  const update = (patch: Record<string, unknown>) => onUpdate(patch as Partial<CadEntity>);
+  const number = (text: string): number | null => {
+    const value = Number(text.trim().replace(",", "."));
+    return text.trim() !== "" && Number.isFinite(value) ? value : null;
+  };
+  const choice = (label: string, value: string, options: ReadonlyArray<readonly [string, string]>, onChange: (next: string) => void) => (
+    <PropertyRow label={label}>
+      <select value={value} disabled={locked} style={selectStyle(locked)} aria-label={label} onChange={(event) => onChange(event.target.value)}>
+        {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+      </select>
+    </PropertyRow>
+  );
+  const textHeight = (
+    <PropertyRow label={`Text Height (${len.unit})`}>
+      <PropertyInput value={len.format(entity.textHeight)} readOnly={locked} type="number" onChange={(text) => { const value = len.parse(text, entity.textHeight); if (value > 0) update({ textHeight: value }); }} />
+    </PropertyRow>
+  );
+  const decimals = choice("Casas decimais", String(entity.decimals), ["0", "1", "2", "3", "4"].map((value) => [value, value] as const), (value) => update({ decimals: Number(value) }));
+  const text = (label: string, value: string | undefined, field: "prefix" | "label") => (
+    <PropertyRow label={label}>
+      <PropertyInput value={value ?? ""} readOnly={locked} onChange={(next) => update({ [field]: next === "" ? undefined : next })} />
+    </PropertyRow>
+  );
+  const elevation = (label: string, value: number, onChange: (next: number) => void) => (
+    <PropertyRow label={label}>
+      <PropertyInput value={String(Number(value.toFixed(4)))} readOnly={locked} type="number" onChange={(next) => { const parsed = number(next); if (parsed !== null) onChange(parsed); }} />
+    </PropertyRow>
+  );
+  const readOnly = (label: string, value: string) => <PropertyRow label={label}><PropertyInput value={value} readOnly /></PropertyRow>;
+
+  if (entity.kind === "level") {
+    const source = { manual: "Digitada", terrain: "Terreno", reference: "Referência vertical" }[entity.value.source];
+
+    return (
+      <>
+        {readOnly("Anotação", "Cota de nível")}
+        {readOnly("Origem da cota", source)}
+        {elevation("Cota (m)", levelMarkElevation(entity), (value) => update({ value: { source: "manual", elevation: value } }))}
+        {choice("Símbolo", entity.symbol, [["plan", "Planta"], ["section", "Corte/vista"]], (symbol) => update({ symbol }))}
+        {text("Prefixo", entity.prefix, "prefix")}
+        {text("Descrição", entity.label, "label")}
+        {decimals}
+        {textHeight}
+      </>
+    );
+  }
+
+  if (entity.kind === "slope") {
+    const value = entity.value;
+    const horizontal = Math.hypot(entity.end.x - entity.start.x, entity.end.y - entity.start.y) * entity.metersPerUnit;
+    const source = { points: "Cotas digitadas", terrain: "Terreno", view: "Medida no perfil/corte", manual: "Digitada" }[value.source];
+
+    return (
+      <>
+        {readOnly("Anotação", "Declividade")}
+        {readOnly("Valor", slopeMarkText(entity))}
+        {readOnly("Origem", source)}
+        {(value.source === "points" || value.source === "terrain") && (
+          <>
+            {elevation("Cota 1º ponto (m)", value.startElevation, (next) => update({ value: { source: "points", startElevation: next, endElevation: value.endElevation } }))}
+            {elevation("Cota 2º ponto (m)", value.endElevation, (next) => update({ value: { source: "points", startElevation: value.startElevation, endElevation: next } }))}
+          </>
+        )}
+        {value.source === "manual" && elevation("Inclinação (%, + sobe)", value.rise * 100, (next) => update({ value: { source: "manual", rise: next / 100 } }))}
+        {value.source === "view" && elevation("Exagero vertical", value.verticalExaggeration, (next) => { if (next > 0) update({ value: { source: "view", verticalExaggeration: next } }); })}
+        {value.source !== "view" && readOnly("Comprimento (m)", horizontal.toFixed(3))}
+        {choice("Formato", entity.format, [["percent", "Porcentagem"], ["ratio", "Talude V:H"], ["degrees", "Graus"]], (format) => update({ format, prefix: format === "percent" ? "i = " : undefined }))}
+        {choice("Seta", entity.arrow, [["downhill", "Para onde desce"], ["forward", "1º → 2º ponto, com sinal"]], (arrow) => update({ arrow }))}
+        {choice("Escrever cotas", entity.showElevations === true ? "yes" : "no", [["no", "Não"], ["yes", "Sim"]], (next) => update({ showElevations: next === "yes" ? true : undefined }))}
+        {text("Prefixo", entity.prefix, "prefix")}
+        {decimals}
+        {textHeight}
+      </>
+    );
+  }
+
+  const contents = coordinateTableContents(entity);
+
+  return (
+    <>
+      {readOnly("Anotação", "Tabela de coordenadas")}
+      <PropertyRow label="Título"><PropertyInput value={entity.title} readOnly={locked} onChange={(title) => update({ title })} /></PropertyRow>
+      {readOnly("Linhas", String(entity.rows.length))}
+      {readOnly("Origem", entity.source === undefined ? "Sem vínculo" : entity.source.type === "points" ? "Pontos topográficos" : "Vértices de um objeto")}
+      {contents.area !== null && contents.perimeter !== null && (
+        <>
+          {readOnly("Área (m²)", formatDecimal(contents.area, entity.decimals))}
+          {readOnly("Perímetro (m)", formatDecimal(contents.perimeter, entity.decimals))}
+        </>
+      )}
+      <PropertyRow label="Linhas por coluna">
+        <PropertyInput value={entity.rowsPerBlock === undefined ? "" : String(entity.rowsPerBlock)} readOnly={locked} type="number" onChange={(next) => { const value = Math.floor(Number(next)); update({ rowsPerBlock: value > 0 ? value : undefined }); }} />
+      </PropertyRow>
+      {decimals}
+      {textHeight}
+      <PropertyRow label="Planilha">
+        <button type="button" className="cad-cloud-btn" onClick={() => downloadCoordinateTableCsv(entity)}>Baixar CSV</button>
+      </PropertyRow>
+    </>
+  );
 }
 
 export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
@@ -318,7 +424,7 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
         />
       </PropertyRow>
 
-      {!isText && !isPoint && <PropertyRow label="Line Type">
+      {!isText && !isPoint && entity.type !== "annotation" && <PropertyRow label="Line Type">
         <select 
           value={(entity as any).lineType ?? ""}
           disabled={isLocked}
@@ -349,6 +455,8 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
           <PropertyRow label="Angle"><PropertyInput value={visualSegmentAngle((entity as any).start, (entity as any).end).toFixed(2) + "°"} readOnly /></PropertyRow>
         </>
       )}
+
+      {entity.type === "annotation" && <AnnotationProperties cad={cad} entity={entity} locked={isLocked} onUpdate={(patch) => handleUpdateSingle(entity.id, patch)} />}
 
       {entity.type === "viewport" && <ViewportProperties cad={cad} viewport={entity} locked={isLocked} onUpdate={(patch) => handleUpdateSingle(entity.id, patch)} />}
 

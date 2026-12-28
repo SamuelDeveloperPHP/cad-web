@@ -1,4 +1,5 @@
 import {
+  annotationPrimitives,
   dimensionPrimitives,
   entityBoundingBox,
   expandBlockReference,
@@ -350,6 +351,15 @@ export class PagePainter {
         const next: Inherited = { ...(entity.color !== undefined ? { color: entity.color } : {}), ...(entity.lineThickness !== undefined ? { thickness: entity.lineThickness } : {}), ...(entity.lineType !== undefined ? { lineType: entity.lineType } : {}) };
 
         for (const child of expandBlockReference(this.document.blocks, entity, this.document)) {
+          this.addEntity(child, next);
+        }
+
+        break;
+      }
+      case "annotation": {
+        const next: Inherited = { ...(color !== undefined ? { color } : {}), thickness, lineType };
+
+        for (const child of annotationPrimitives(entity)) {
           this.addEntity(child, next);
         }
 

@@ -36,7 +36,10 @@ import {
   DimAlignedTool,
   DimRadiusTool,
   DimDiameterTool,
-  DimAngularTool
+  DimAngularTool,
+  LevelMarkTool,
+  SlopeMarkTool,
+  CoordinateTableTool
 } from "@cad-web/cad-tools";
 
 export function createWebToolRegistry(): ToolRegistry {
@@ -80,6 +83,9 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new DimRadiusTool());
   registry.register(new DimDiameterTool());
   registry.register(new DimAngularTool());
+  registry.register(new LevelMarkTool());
+  registry.register(new SlopeMarkTool());
+  registry.register(new CoordinateTableTool());
 
   return registry;
 }

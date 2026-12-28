@@ -53,7 +53,10 @@ const toolPrompts: Record<ActiveCadTool, string> = {
   dimAligned: "[DimAligned] Specify first extension origin",
   dimRadius: "[DimRadius] Select circle",
   dimDiameter: "[DimDiameter] Select circle",
-  dimAngular: "[DimAngular] Select first line"
+  dimAngular: "[DimAngular] Select first line",
+  levelMark: "[Cota] Clique o ponto a cotar",
+  slopeMark: "[Declividade] Clique o 1º ponto",
+  coordTable: "[Tabela] Clique o canto superior esquerdo"
 };
 
 export function CadCommandLine({ activeTool, onSubmit, onEscape, focusRequested, message, workingUnit }: CadCommandLineProps) {

@@ -79,7 +79,10 @@ const toolLabels: Record<ActiveCadTool, string> = {
   dimAligned: "Dim Aligned",
   dimRadius: "Dim Radius",
   dimDiameter: "Dim Diameter",
-  dimAngular: "Dim Angular"
+  dimAngular: "Dim Angular",
+  levelMark: "Cota de nível",
+  slopeMark: "Declividade",
+  coordTable: "Tabela de coordenadas"
 };
 
 export function CadStatusBar({

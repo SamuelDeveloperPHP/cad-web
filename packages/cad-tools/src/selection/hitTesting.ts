@@ -1,4 +1,4 @@
-import { expandBlockReference, getDocumentSpatialIndex, resolveDimensionStyle, type CadDocument, type CadEntity, type DimensionEntity, type EntityId, type HatchEntity } from "@cad-web/cad-core";
+import { annotationPrimitives, entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, resolveDimensionStyle, type CadDocument, type CadEntity, type DimensionEntity, type EntityId, type HatchEntity } from "@cad-web/cad-core";
 import {
   buildAlignedDimensionGeometry,
   buildAngularDimensionGeometry,
@@ -64,6 +64,23 @@ export function findNearestEntityId(document: CadDocument, options: HitTestOptio
 export function entityDistance(entity: CadEntity, point: Point2D, document: CadDocument, toleranceWorld = 0): number {
   const options = { worldPoint: point };
   let candidateDistance = Number.POSITIVE_INFINITY;
+
+  if (entity.type === "annotation") {
+    // A tabela é apanhada em qualquer ponto dela (como a hachura, sem vencer as linhas de cima).
+    if (entity.kind === "table") {
+      const box = entityBoundingBox(entity);
+
+      if (point.x >= box.minX && point.x <= box.maxX && point.y >= box.minY && point.y <= box.maxY) {
+        return toleranceWorld * 0.99;
+      }
+    }
+
+    for (const child of annotationPrimitives(entity)) {
+      candidateDistance = Math.min(candidateDistance, entityDistance(child, point, document, toleranceWorld));
+    }
+
+    return candidateDistance;
+  }
 
   if (entity.type === "block") {
     const hidden = new Set(document.layers.filter((layer) => !layer.visible).map((layer) => layer.id));

@@ -56,11 +56,17 @@ type SplineShape = Readonly<{
   fitPoints?: ReadonlyArray<Point2D> | undefined;
 }>;
 
-export type GripEntityShape = LineShape | CircleShape | ArcShape | EllipseShape | PolylineShape | RectangleShape | ViewportShape | TextShape | PointShape | SplineShape;
+// Cota de nível (ponto e texto), declividade (pontas e seta) e tabela de coordenadas (canto).
+type AnnotationGripShape =
+  | Readonly<{ type: "annotation"; kind: "level"; position: Point2D; textPoint: Point2D }>
+  | Readonly<{ type: "annotation"; kind: "slope"; start: Point2D; end: Point2D; labelPoint?: Point2D | undefined }>
+  | Readonly<{ type: "annotation"; kind: "table"; position: Point2D }>;
+
+export type GripEntityShape = AnnotationGripShape | LineShape | CircleShape | ArcShape | EllipseShape | PolylineShape | RectangleShape | ViewportShape | TextShape | PointShape | SplineShape;
 
 export type GripVertexOptions = Readonly<{ canAdd: boolean; canRemove: boolean }>;
 
-const GRIP_TYPES: ReadonlySet<string> = new Set(["line", "circle", "arc", "ellipse", "polyline", "rectangle", "viewport", "text", "point", "spline"]);
+const GRIP_TYPES: ReadonlySet<string> = new Set(["line", "circle", "arc", "ellipse", "polyline", "rectangle", "viewport", "text", "point", "spline", "annotation"]);
 const HALF_PI = Math.PI / 2;
 const MIN_SIZE = 1e-9;
 
@@ -104,6 +110,10 @@ export function getEntityGripPoints(entity: GripEntityShape): ReadonlyArray<Enti
     case "text":
     case "point":
       return [square("insert", entity.position)];
+    case "annotation":
+      if (entity.kind === "level") return [square("anchor", entity.position), square("text", entity.textPoint)];
+      if (entity.kind === "table") return [square("insert", entity.position)];
+      return [square("start", entity.start), square("end", entity.end), square("label", entity.labelPoint ?? midpoint(entity.start, entity.end))];
     case "spline":
       return getSplineGripPoints(entity).map((grip) => ({
         id: grip.id,
@@ -150,6 +160,18 @@ function updateShape(entity: GripEntityShape, gripId: string, point: Point2D): P
     case "text":
     case "point":
       return gripId === "insert" ? { position: copy(point) } : null;
+    case "annotation": {
+      if (entity.kind === "level") {
+        // O grip do ponto leva a cota inteira; o do texto, só o texto.
+        if (gripId === "text") return { textPoint: copy(point) };
+        return gripId === "anchor" ? { position: copy(point), textPoint: add(entity.textPoint, subtract(point, entity.position)) } : null;
+      }
+      if (entity.kind === "table") return gripId === "insert" ? { position: copy(point) } : null;
+      if (gripId === "label") return { labelPoint: copy(point) };
+      if (gripId !== "start" && gripId !== "end") return null;
+      const other = gripId === "start" ? entity.end : entity.start;
+      return distance(point, other) > MIN_SIZE ? { [gripId]: copy(point) } : null;
+    }
     case "spline": {
       const update = updateSplineByGrip(entity, gripId, point);
       return update === null ? null : { ...update };
