@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseMtext } from "./dxfText";
+import { decodeDxfText, encodeCaret, parseMtext } from "./dxfText";
 
 describe("parseMtext (formatação em linha)", () => {
   it("lê fonte, negrito, itálico, sublinhado, largura e inclinação do texto inteiro", () => {
@@ -36,5 +36,30 @@ describe("propriedades de parágrafo do MTEXT", () => {
   it("\\p...; some sem quebrar a linha; só \\P quebra", () => {
     expect(parseMtext("\\pxt0;Planta 1/200").content).toBe("Planta 1/200");
     expect(parseMtext("Nota\\P\\pxqc,i-3,l3,t3;Item").content).toBe("Nota\nItem");
+  });
+});
+
+describe("notação de circunflexo", () => {
+  it("^J quebra a linha, ^I vira espaços, ^M some e \"^ \" é o próprio circunflexo", () => {
+    expect(decodeDxfText("um^Jdois^Itrês^M^ quatro")).toBe("um\ndois    três^quatro");
+    expect(parseMtext("Aviso^J^JTexto m^ 2").content).toBe("Aviso\n\nTexto m^2");
+    // Circunflexo sem código conhecido fica como está.
+    expect(decodeDxfText("m^2")).toBe("m^2");
+    expect(parseMtext("m^2").content).toBe("m^2");
+  });
+
+  it("o empilhado de tolerância (\"^ \") vira barra", () => {
+    expect(parseMtext("\\S+0.1^ -0.1;").content).toBe("+0.1/-0.1");
+  });
+
+  it("encodeCaret é o inverso para a exportação", () => {
+    const original = "a^Jb ^ c";
+    expect(decodeDxfText(encodeCaret(original))).toBe(original);
+    expect(parseMtext(encodeCaret(original)).content).toBe(original);
+  });
+
+  it("o espaço fixo (\\~) só sai como U+00A0 quando pedido", () => {
+    expect(parseMtext("a\\~b").content).toBe("a b");
+    expect(parseMtext("a\\~b", { keepHardSpaces: true }).content).toBe("a\u00a0b");
   });
 });

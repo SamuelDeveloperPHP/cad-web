@@ -877,6 +877,7 @@ function buildDrawing(document: CadDocument, entity: DimensionEntity, style: Pre
 function encodeDxfText(text: string): string {
   return text
     .replace(/[\r\n\t]+/g, " ")
+    .replace(/\^/g, "^ ")
     .replace(/\u00d8/g, "%%c")
     .replace(/\u00b0/g, "%%d")
     .replace(/\u00b1/g, "%%p")

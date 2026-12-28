@@ -12,7 +12,8 @@ Item 5.3 do roadmap: abrir desenhos e **bibliotecas de blocos** da empresa vindo
 | `LWPOLYLINE` e `POLYLINE` (2D, VERTEX/SEQEND) | polyline (fechada pelo flag 1). **Bulge → arcos exatos** entre trechos retos (a polyline ainda não tem arcos). Malhas e polyface são ignoradas. |
 | `ELLIPSE` | elipse ou arco de elipse (eixo maior, razão e parâmetros convertidos) |
 | `SPLINE` | NURBS (grau ≥ 2, racional ou não) amostrada e ajustada a uma **spline** (cadeia de Béziers); grau 1 vira polyline; só pontos de ajuste viram spline por ajuste; nós inválidos caem para polyline pelos pontos de controle (com aviso) |
-| `TEXT`, `MTEXT` | texto: altura, rotação, alinhamento (esq./centro/dir., base/baixo/meio/topo), `%%d` `%%p` `%%c`, `\U+XXXX`; formatação do MTEXT (`\P`, fontes, cores, empilhados `\S`) reduzida a texto simples |
+| `TEXT`, `MTEXT` | texto: altura, rotação, alinhamento (esq./centro/dir., base/baixo/meio/topo), `%%d` `%%p` `%%c`, `\U+XXXX`; formatação do MTEXT (`\P`, fontes, cores, empilhados `\S`) reduzida a texto simples; `^J` quebra a linha e o MTEXT com largura de caixa (41) é quebrado em linhas |
+| `MLINE` + `MLINESTYLE` | linhas e polilinhas por elemento, com cor e tipo de linha, vãos, terminações, juntas e preenchimento (hachura sólida) |
 | `BLOCK` / `INSERT` | **blocos** (MVP 3.25): ponto base, aninhamento, escala X/Y, rotação, matriz de linhas × colunas e extrusão (0,0,−1). Blocos de layout (`*Model_Space`, `*Paper_Space`) são ignorados; referências a blocos inexistentes são descartadas. |
 | `DIMENSION` | cota editável (pontos de definição + estilo) — ver o MVP 3.29; o que o CAD-WEB não representa (ordenada, linear girada) segue como referência ao bloco anônimo (`*D1`...) |
 | `SOLID`, `TRACE` | contorno fechado (a polyline não tem preenchimento) |

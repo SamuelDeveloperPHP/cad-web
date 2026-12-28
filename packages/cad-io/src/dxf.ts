@@ -30,6 +30,9 @@ import { aciToHex, trueColorToHex } from "./dxfColors";
 import { decodeProxyGraphic, readProxyGraphicData, type ProxyPrimitive } from "./dxfProxy";
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
 import { decodeDxfName, decodeDxfText, parseMtext, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } from "./dxfText";
+import { buildMline, parseMline, readMlineStyle, type MlineElementStyle, type MlineStyle } from "./dxfMline";
+import { wrapText } from "./textWrap";
+import { pdfFontName } from "./plot/pdfFonts";
 import { validateCadDocument } from "./json";
 
 /**
@@ -43,6 +46,8 @@ import { validateCadDocument } from "./json";
  *   escala, rotação, matriz de linhas × colunas e extrusão (0,0,−1)) e as entidades LINE, LWPOLYLINE, POLYLINE
  *   (2D, com bulge → arcos), CIRCLE, ARC, ELLIPSE, SPLINE, TEXT, MTEXT, SOLID/TRACE, LEADER, HATCH (laços, sólido e padrões, com ilhas) e
  *   DIMENSION (a geometria do bloco anônimo) são importados; o restante é contado no relatório.
+ * - MLINE vira linhas e polilinhas, com cores, tipos de linha, terminações e preenchimento do MLINESTYLE.
+ * - MTEXT com largura de caixa é quebrado em linhas na importação.
  * - Atributos: ATTDEF vira definição de atributo, os ATTRIB viram os valores (e ajustes) de cada inserção e
  *   $ATTMODE vira a exibição dos atributos.
  * - Entidades do espaço papel e invisíveis são ignoradas.
@@ -346,6 +351,7 @@ class DxfConverter {
   private readonly dimStyleByName = new Map<string, string>();
   // Estilos de texto (tabela STYLE) pelo nome em maiúsculas: fonte, negrito, itálico, largura e inclinação.
   private readonly textStyles = new Map<string, TextStyleInfo>();
+  private readonly mlineStyles = new Map<string, MlineStyle>();
   // Espessura de linha da camada (grupo 370 do LAYER), herdada pelas entidades sem espessura própria.
   private readonly layerThickness = new Map<string, number>();
   private readonly skipped = new Map<string, number>();
@@ -695,12 +701,87 @@ class DxfConverter {
         return this.hatch(record);
       case "POINT":
         return this.surveyPoint(record);
+      case "MLINE":
+        return this.mline(record);
       case "ACAD_PROXY_ENTITY":
         return this.proxy(record);
       default:
         this.skip(record.type);
         return [];
     }
+  }
+
+  // Estilos de multilinha (seção OBJECTS), pelo handle e pelo nome.
+  readMlineStyles(records: ReadonlyArray<DxfRecord>): void {
+    for (const record of records) {
+      const parsed = record.type === "MLINESTYLE" ? readMlineStyle(record.codes, record.values) : null;
+
+      if (parsed !== null) {
+        if (parsed.handle !== "") this.mlineStyles.set(parsed.handle, parsed.style);
+        if (parsed.name !== "") this.mlineStyles.set(parsed.name.toUpperCase(), parsed.style);
+      }
+    }
+  }
+
+  private mline(record: DxfRecord): CadEntity[] {
+    const data = parseMline(record.codes, record.values);
+
+    if (data === null) {
+      this.skip("MLINE (without vertices)");
+      return [];
+    }
+
+    const style = this.mlineStyles.get(data.styleHandle) ?? this.mlineStyles.get(data.styleName.toUpperCase());
+    const geometry = buildMline(data, style);
+    const base = this.base(record, "mline");
+    let part = 0;
+    const lookOf = (element: MlineElementStyle | undefined) => {
+      const { id, lineType: ownLineType, color: ownColor, ...rest } = base;
+      const color = element?.trueColor !== undefined ? trueColorToHex(element.trueColor) : element !== undefined && element.colorIndex > 0 && element.colorIndex < 256 ? aciToHex(element.colorIndex) : null;
+      const named = mapLineType(element?.lineType);
+      const lineType = named === null ? ownLineType : named !== (this.layerLineTypes.get(base.layerId) ?? "solid") ? named : undefined;
+      part += 1;
+
+      return {
+        ...rest,
+        id: `${id}_${part}`,
+        ...(color !== null ? { color } : ownColor !== undefined ? { color: ownColor } : {}),
+        ...(lineType !== undefined ? { lineType } : {})
+      };
+    };
+    const entities: CadEntity[] = [];
+
+    if (style !== undefined && geometry.fill.length > 0) {
+      const fill: MlineElementStyle = { colorIndex: style.fillColorIndex, lineType: "BYLAYER", ...(style.fillTrueColor !== undefined ? { trueColor: style.fillTrueColor } : {}) };
+      // O Y invertido espelha o sentido do arco: o bulge troca de sinal.
+      const loops: HatchLoop[] = geometry.fill.map((loop) => ({
+        points: loop.points.map((point) => this.point(point.x, point.y)),
+        ...(loop.bulges !== undefined ? { bulges: loop.bulges.map((bulge) => (bulge === 0 ? 0 : -bulge)) } : {})
+      }));
+      entities.push({ ...lookOf(fill), type: "hatch", loops, fill: "solid" });
+    }
+
+    for (const path of geometry.paths) {
+      const points = dedupe(path.points.map((point) => this.point(point.x, point.y)));
+      const look = lookOf(style?.elements[path.element]);
+
+      if (points.length === 2) {
+        entities.push({ ...look, type: "line", start: points[0]!, end: points[1]! });
+      } else if (points.length > 2) {
+        entities.push({ ...look, type: "polyline", points, closed: path.closed });
+      }
+    }
+
+    for (const arc of geometry.arcs) {
+      const entity = this.arc(record, arc.center, arc.radius, arc.startRad, arc.endRad, false);
+
+      if (entity !== null) {
+        const { color: _color, lineType: _lineType, ...shape } = entity;
+        entities.push({ ...shape, ...lookOf(style?.elements[arc.element]) });
+      }
+    }
+
+    return entities;
   }
 
   private line(record: DxfRecord): CadEntity[] {
@@ -1114,7 +1195,7 @@ class DxfConverter {
     }
 
     raw += record.str(1) ?? "";
-    const parsed = parseMtext(raw);
+    const parsed = parseMtext(raw, { keepHardSpaces: true });
     const content = parsed.content.replace(/\n+$/g, "");
 
     if (parsed.mixed && content.trim() !== "") {
@@ -1134,16 +1215,18 @@ class DxfConverter {
     const degrees = record.str(11) !== undefined ? (Math.atan2(record.num(21, 0), record.num(11, 1)) * 180) / Math.PI : record.num(50, 0);
     const rotation = visualDegreesToWorldRadians(flip ? 180 - degrees : degrees);
 
+    const look = this.textLook(record, parsed.format);
+
     return [{
       ...this.base(record, "mtext"),
       type: "text",
       position: this.point(record.num(10, 0), record.num(20, 0), flip),
-      content,
+      content: wrapMtext(content, record.num(41, 0), height, look).replace(/\u00a0/g, " "),
       height: this.length(height),
       ...(rotation !== 0 ? { rotation } : {}),
       horizontalAlign: column === 1 ? "center" : column === 2 ? "right" : "left",
       verticalAlign: row === 0 ? "top" : row === 1 ? "middle" : "bottom",
-      ...this.textLook(record, parsed.format)
+      ...look
     }];
   }
 
@@ -1394,10 +1477,25 @@ function readTextStyle(record: DxfRecord): TextStyleInfo {
   };
 }
 
+// Folga para a diferença entre a fonte do arquivo e as larguras usadas na medida.
+const WRAP_TOLERANCE = 1.02;
+
+/**
+ * Quebra o MTEXT pela largura da caixa (grupo 41; zero = sem quebra). No DXF a altura é a das maiúsculas, então o
+ * corpo da fonte com que o AutoCAD mede a linha é maior que ela.
+ */
+function wrapMtext(content: string, boxWidth: number, height: number, look: Partial<TextEntity>): string {
+  if (!(boxWidth > 0)) {
+    return content;
+  }
+
+  const body = (height / DXF_TEXT_CAP_RATIO) * (look.widthFactor ?? 1);
+  return wrapText(content, (boxWidth * WRAP_TOLERANCE) / body, pdfFontName(look.fontFamily, look.bold === true, look.italic === true));
+}
+
 // Texto da cota: códigos %% e formatação em linha reduzidos a texto simples; "<>" é o valor medido.
 function stripDimensionText(raw: string): string {
-  const decoded = decodeDxfText(raw);
-  return (decoded.includes("\\") ? parseMtext(decoded).content : decoded).trim();
+  return (raw.includes("\\") ? parseMtext(raw).content : decodeDxfText(raw)).trim();
 }
 
 // O estilo "Standard" do arquivo atualiza o padrão do documento; os demais entram como estilos novos.
@@ -1699,6 +1797,12 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     converter.warn(`${reason}; ${unit?.name ?? "millimeters"} ${forced !== undefined || options.unitlessUnit !== undefined ? "chosen" : "assumed"}.`);
   } else if (forced !== undefined && forced.factor !== declared.factor) {
     converter.warn(`The file declares ${declared.name}; ${forced.name} chosen.`);
+  }
+
+  const objects = sections.get("OBJECTS");
+
+  if (objects !== undefined) {
+    converter.readMlineStyles(splitRecords(groups, objects.start, objects.end));
   }
 
   const tables = sections.get("TABLES");

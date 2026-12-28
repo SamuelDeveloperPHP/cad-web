@@ -1,7 +1,7 @@
 import type { AlignedDimensionDef, AngularDimensionDef, DimensionStyle, DiameterDimensionDef, LinearDimensionDef, RadiusDimensionDef } from "@cad-web/cad-core";
 import type { DimensionArrowType, Point2D } from "@cad-web/cad-geometry";
 import { aciToHex } from "./dxfColors";
-import { DXF_TEXT_CAP_RATIO } from "./dxfText";
+import { decodeDxfText, DXF_TEXT_CAP_RATIO } from "./dxfText";
 
 /**
  * Leitura de DIMENSION do DXF como cota editável do CAD-WEB: pontos de definição, estilo (DIMSTYLE) e sobrescritas
@@ -191,7 +191,7 @@ export function readDimStyle(record: DxfGroups, scale: number, valueFactor = 1):
     extensionOffset: size(42, 0.0625),
     extensionOvershoot: size(44, 0.18),
     precision: Math.max(0, Math.min(8, Math.round(record.num(271, 2)))),
-    unitSuffix: suffixOf(record.str(3) ?? ""),
+    unitSuffix: suffixOf(decodeDxfText(record.str(3) ?? "")),
     arrowType,
     ...(linearFactor !== undefined ? { linearFactor } : {}),
     ...(lineColor !== undefined ? { lineColor } : {}),

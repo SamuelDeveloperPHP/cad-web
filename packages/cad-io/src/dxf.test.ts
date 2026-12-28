@@ -1,7 +1,7 @@
 import { expandBlockReference, type BlockReferenceEntity, type CadEntity } from "@cad-web/cad-core";
 import { evaluateBezierChain } from "@cad-web/cad-geometry";
 import { describe, expect, it } from "vitest";
-import { DxfImportError, aciToHex, decodeDxfBytes, parseDxfDocument, parseDxfDocumentWithReport, trueColorToHex } from "./index";
+import { DxfImportError, aciToHex, decodeDxfBytes, parseDxfDocument, parseDxfDocumentWithReport, serializeCadDocumentToDxf, serializeCadDocumentToDxfModern, trueColorToHex } from "./index";
 import { stripMtextFormatting } from "./dxfText";
 
 type Pair = readonly [number, string | number];
@@ -399,3 +399,42 @@ describe("DXF colors and decoding", () => {
 // Garante que o tipo de entidade do teste acima continue importável sem warnings de "unused".
 const _typeCheck: CadEntity | null = null;
 void _typeCheck;
+
+describe("MTEXT com caixa de texto", () => {
+  const mtext = (width: number, content: string, extra: ReadonlyArray<Pair> = []): ReadonlyArray<Pair> => [
+    [0, "MTEXT"], [8, "0"], [10, 0], [20, 0], [40, 2], [41, width], ...extra, [71, 1], [1, content]
+  ];
+  const contentOf = (pairs: ReadonlyArray<Pair>) => (importEntities(...pairs).document.entities[0] as { content: string }).content;
+
+  it("quebra pela largura, mantendo os parágrafos e o ^J", () => {
+    const content = contentOf(mtext(40, "Titulo^J^Jeste paragrafo e comprido demais para caber numa linha so da caixa"));
+    const lines = content.split("\n");
+
+    expect(lines.slice(0, 2)).toEqual(["Titulo", ""]);
+    expect(lines.length).toBeGreaterThan(4);
+    expect(lines.slice(2).join(" ")).toBe("este paragrafo e comprido demais para caber numa linha so da caixa");
+  });
+
+  it("largura zero não quebra; fator de largura menor cabe mais por linha", () => {
+    const text = "um texto qualquer que seria quebrado numa caixa estreita";
+    expect(contentOf(mtext(0, text))).toBe(text);
+    expect(contentOf(mtext(60, `{\\W0.5;${text}}`)).split("\n").length).toBeLessThan(contentOf(mtext(60, text)).split("\n").length);
+  });
+});
+
+describe("circunflexo na exportação", () => {
+  it.each(["R12", "R2000", "R2018"] as const)("%s: o circunflexo literal e as linhas sobrevivem à ida e volta", (version) => {
+    const source = importEntities(
+      [0, "TEXT"], [8, "0"], [10, 0], [20, 0], [40, 2.5], [1, "a^ Jb"],
+      [0, "MTEXT"], [8, "0"], [10, 0], [20, 10], [40, 2.5], [1, "m^ 2^Jfim"]
+    ).document;
+    const contents = (document: typeof source) => document.entities.map((entity) => (entity as { content: string }).content);
+    expect(contents(source)).toEqual(["a^Jb", "m^2\nfim"]);
+
+    const written = version === "R12" ? serializeCadDocumentToDxf(source) : serializeCadDocumentToDxfModern(source, { version });
+    const back = contents(parseDxfDocument(written));
+
+    // No R12 o texto de várias linhas sai como um TEXT por linha.
+    expect(back.join("\n")).toBe("a^Jb\nm^2\nfim");
+  });
+});
