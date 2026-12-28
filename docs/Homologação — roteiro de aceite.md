@@ -26,6 +26,7 @@ um feita no AutoCAD e **uma medida conhecida** de cada desenho (ex.: um vão de 
 | 0.1 | Rodar os testes contra o ambiente (`E2E_BASE_URL`) | Todos passam | |
 | 0.2 | Rodar a conferência dos desenhos sobre a pasta separada | Nenhum arquivo com **falha** | |
 | 0.3 | Ler o `relatorio.md`: cada "atenção" | Explicada ou registrada como NOK | |
+| 0.4 | `GET /health/ready` na porta de operação | `{"status":"ready"}` (com `REDIS_URL`: `"redis":"up"`; `degraded` = Redis fora, ver 8.7) | |
 
 ## 1. Todos os usuários
 
@@ -43,6 +44,7 @@ um feita no AutoCAD e **uma medida conhecida** de cada desenho (ex.: um vão de 
 | 1.10 | Salvar na nuvem, fechar e abrir em outro computador | Mesmo desenho | | |
 | 1.11 | Exportar DXF (R2018) e abrir no AutoCAD | Abre sem erro, com camadas, blocos e cotas | | |
 | 1.12 | Desenho grande: pan, zoom e seleção | Sem travar de modo a atrapalhar | | |
+| 1.13 | Cálculo pesado (curvas de nível de um levantamento grande, volume entre superfícies): iniciar, mexer no desenho durante o cálculo e usar **Cancelar cálculo** | Barra de andamento com a etapa; o editor responde; cancelar não grava nada e dá para recalcular | | |
 
 ## 2. Civil e arquitetura
 
@@ -56,6 +58,8 @@ um feita no AutoCAD e **uma medida conhecida** de cada desenho (ex.: um vão de 
 | 2.6 | Cota de nível e declividade (NIVEL, DECLIVIDADE) | Texto e unidade corretos | | |
 | 2.7 | Inserir folha, preencher o carimbo e criar layout com janela na escala | Carimbo legível; escala confere com régua no PDF | | |
 | 2.8 | Numerar folhas e exportar a lista | n/N corretos | | |
+| 2.9 | Layout com janela **poligonal** e **girada**; duplo clique na janela e editar o modelo por dentro (pan/zoom e um objeto) | O recorte e o giro conferem; a edição aparece no modelo; desfazer volta; janela travada não muda | | |
+| 2.10 | Exportar o layout em DXF (R2018) e em SVG e abrir no AutoCAD | Layout, janelas, recorte e giro como no editor (**sentido do giro só foi conferido contra o `ezdxf`**: anotar qualquer diferença) | | |
 
 ## 3. Topografia e infraestrutura
 
@@ -65,9 +69,13 @@ um feita no AutoCAD e **uma medida conhecida** de cada desenho (ex.: um vão de 
 | 3.2 | Importar o CSV de pontos de um levantamento real | Quantidade, nomes e cotas corretos | | |
 | 3.3 | Gerar TIN e curvas, com linhas de quebra | Curvas coerentes com o terreno; comparar com o Civil 3D | | |
 | 3.4 | Alinhamento, perfil e greide | Estacas e cotas conferem | | |
-| 3.5 | Seções transversais e volumes de corte e aterro | Diferença aceitável em relação ao Civil 3D (anotar o valor) | | |
+| 3.5 | Seções transversais e volumes de corte e aterro, com camadas de material e transporte (Brückner, DMT) | Diferença aceitável em relação ao Civil 3D (anotar o valor) | | |
 | 3.6 | Tabela de coordenadas de um lote | Área, perímetro e vértices corretos | | |
 | 3.7 | Exportar DXF com "UTM reais" | No AutoCAD, as coordenadas são as UTM | | |
+| 3.8 | Dois levantamentos em camadas diferentes: escolher as camadas em curvas de nível e no alinhamento | Só o levantamento escolhido entra; o aviso de mistura aparece quando camadas se misturam | | |
+| 3.9 | Volume entre dois levantamentos (`VOLSUP`) | Corte e aterro conferem com o Civil 3D (anotar o valor) | | |
+| 3.10 | Plataforma de terraplanagem (`PLATAFORMA`) com talude e bermas | Linhas de pé e crista, volumes e saldo conferem com o cálculo do projetista ou do Civil 3D (anotar o valor) | | |
+| 3.11 | Curva de transição em espiral (`TRANSICAO`), superelevação e superlargura (`SUPERELEVACAO`) | Estacas TS/SC/CS/ST, rampas e larguras conferem com a norma do órgão contratante (**nenhuma tabela de norma vem embutida**) | | |
 
 ## 4. Elétrica
 
@@ -119,13 +127,16 @@ um feita no AutoCAD e **uma medida conhecida** de cada desenho (ex.: um vão de 
 | 8.3 | Copiar `backups/` para outro equipamento (rotina) | Cópia fora do servidor | | |
 | 8.4 | Reiniciar o servidor | Tudo volta sozinho | | |
 | 8.5 | Ver `/ops/errors` no fim da semana | Cada erro explicado ou registrado | | |
+| 8.6 | **Só se a empresa for usar mais de uma instância da API** (`REDIS_URL`): duas pessoas em instâncias diferentes no mesmo desenho | Veem as alterações, os cursores e os bloqueios uma da outra; salvar e commit por qualquer instância chegam às duas | | |
+| 8.7 | Mesmo cenário: encerrar (`SIGTERM`) a instância que está com o desenho e, em outro teste, desligar o Redis | As pessoas reconectam sozinhas e o que estava gravado continua lá; com o Redis fora o REST segue, `/health/ready` mostra `degraded` e o editor tenta reconectar (**não conferido com Docker, Nginx nem rede real**) | | |
 
 ## Não registrar como defeito (limites já conhecidos)
 
 - DWG é só leitura; imagens raster não são lidas; fonte do PDF só latina.
-- Sem transição, superelevação e superlargura no traçado; sem transformação entre datums.
-- Janela de layout só retangular e sem editar o modelo por dentro dela.
-- Uma instância da API (sem alta disponibilidade).
+- Sem transformação entre datums; sem tabelas de norma embutidas (superelevação, superlargura); um pivô de superelevação por alinhamento.
+- Edição do modelo através da janela de layout só com a janela sem giro; o DXF não grava layouts no formato R12.
+- Com várias instâncias da API, uma edição já confirmada e ainda não gravada (até 10 s) se perde se a instância dona do desenho cair de repente; o Redis é ponto único.
+- Em desenhos enormes, o cálculo no Worker copia o documento para ele (custa memória antes de começar).
 
 A lista completa está na seção "Limites conhecidos" de cada documento em `docs/`. Se um deles impedir o trabalho,
 registre assim mesmo, como NOK.
