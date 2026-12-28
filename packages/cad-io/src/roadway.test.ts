@@ -14,6 +14,7 @@ import {
   serializeCadDocument,
   serializeCadDocumentToDxf,
   serializeCadDocumentToSvg,
+  serializeEarthworkToCsv,
   serializeProfileToCsv,
   serializeSectionAreasToCsv,
   serializeSectionPointsToCsv,
@@ -69,6 +70,28 @@ describe("roadway files", () => {
       expect(dxf).toContain("SECAO_PROJETO");
       expect(dxf).toContain("PERFIL LONGITUDINAL");
     }
+  });
+
+  it("keeps the volume settings and rejects invalid ones", () => {
+    const document = project();
+    const earthwork = { method: "prismoidal" as const, homogenization: 1.3, swell: 25 };
+    const alignment = { ...document.alignments![0]!, earthwork, drawing: { ...document.alignments![0]!.drawing, volumesOrigin: { x: 1, y: 2 } } };
+
+    expect(parseCadDocument(serializeCadDocument({ ...document, alignments: [alignment] })).alignments![0]).toEqual(alignment);
+    expect(() => serializeCadDocument({ ...document, alignments: [{ ...alignment, earthwork: { ...earthwork, homogenization: 0 } }] })).toThrow(/earthwork.homogenization/);
+  });
+
+  it("writes the earthwork spreadsheet with totals", () => {
+    const document = project();
+    const alignment = { ...document.alignments![0]!, earthwork: { method: "average" as const, homogenization: 1.25, swell: 0 } };
+    const analysis = analyzeAlignment(document, alignment);
+    const lines = serializeEarthworkToCsv(alignment, analysis).split("\r\n");
+    const { totals } = analysis.earthwork!;
+
+    expect(lines[1]).toMatch(/^'=Eixo;0\+0,00;0,000;/);
+    expect(lines).toContain(`Volume de corte (m³);${totals.cut.toFixed(2).replace(".", ",")}`);
+    expect(lines).toContain("Fator de homogeneização;1,25");
+    expect(serializeEarthworkToCsv(alignment, analyzeAlignment(document, alignment, { sections: false })).split("\r\n")).toHaveLength(2);
   });
 
   it("writes spreadsheet reports and neutralizes formulas", () => {

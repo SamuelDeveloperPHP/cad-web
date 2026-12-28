@@ -7,16 +7,22 @@ import {
   chainAlignmentPieces,
   convertUnit,
   createProfileSampler,
+  DEFAULT_EARTHWORK,
   designCrossSection,
+  earthworkVolumes,
   flattenAlignment,
   gradeElevationAt,
   profileElevationAt,
   sectionAreas,
   sectionElevationAt,
   validateGradeLine,
+  validateEarthworkSettings,
   validateSectionTemplate,
   type AlignmentSegment,
   type DesignSection,
+  type EarthworkResult,
+  type EarthworkSection,
+  type EarthworkSettings,
   type GradePoint,
   type Point2D,
   type ProfileRuns,
@@ -61,6 +67,8 @@ export type AlignmentDrawingSettings = Readonly<{
   profileOrigin?: Point2D;
   profileDatum?: number;
   sectionsOrigin?: Point2D;
+  // Canto superior esquerdo do quadro de volumes e do diagrama de massas.
+  volumesOrigin?: Point2D;
 }>;
 
 export type CadAlignment = Readonly<{
@@ -77,6 +85,8 @@ export type CadAlignment = Readonly<{
   template: SectionTemplate;
   sections: AlignmentSectionSettings;
   drawing: AlignmentDrawingSettings;
+  // Método e fatores dos volumes; ausente nos alinhamentos antigos (vale DEFAULT_EARTHWORK).
+  earthwork?: EarthworkSettings;
 }>;
 
 export const DEFAULT_SECTION_TEMPLATE: SectionTemplate = { leftWidth: 5, rightWidth: 5, crossSlope: 2, cutSlope: 1, fillSlope: 1.5, benchHeight: 0, benchWidth: 0 };
@@ -242,6 +252,8 @@ export type AlignmentAnalysis = Readonly<{
   profile: ProfileRuns;
   rows: ReadonlyArray<StationRow>;
   sections: ReadonlyArray<CrossSectionResult>;
+  // Volumes entre as seções; null quando as seções não foram calculadas.
+  earthwork: EarthworkResult | null;
   terrain: TerrainReport;
   warnings: ReadonlyArray<string>;
 }>;
@@ -286,39 +298,69 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
     warnings.push("O greide não cobre o eixo inteiro.");
   }
 
+  const { leftSwath, rightSwath } = alignment.sections;
+  const width = leftSwath + rightSwath;
+
+  const sectionAt = (station: number, ground: number | null, designElevation: number | null): CrossSectionResult => {
+    const position = alignmentPointAt(alignment.segments, (station - start) * perMeter);
+    const at = (offset: number): Point2D => ({ x: position.point.x - position.left.x * offset * perMeter, y: position.point.y - position.left.y * offset * perMeter });
+    const runs = sampler.along([at(-leftSwath), at(rightSwath)], [0, width]);
+    // Trecho que contém o eixo; sem ele, o mais comprido.
+    const run =
+      runs.find((candidate) => candidate[0]!.distance <= leftSwath + 1e-6 && candidate[candidate.length - 1]!.distance >= leftSwath - 1e-6) ??
+      [...runs].sort((a, b) => b[b.length - 1]!.distance - b[0]!.distance - (a[a.length - 1]!.distance - a[0]!.distance))[0] ??
+      [];
+    const terrain = run.map((sample) => ({ offset: sample.distance - leftSwath, z: sample.z }));
+    const design =
+      designElevation !== null && templateError === null && sectionElevationAt(terrain, 0) !== null
+        ? designCrossSection(terrain, designElevation, alignment.template)
+        : null;
+    const areas = design === null ? { cut: 0, fill: 0 } : sectionAreas(terrain, design.points);
+
+    return { station, terrain, ground, designElevation, design, cutArea: areas.cut, fillArea: areas.fill };
+  };
+
   const sections: CrossSectionResult[] = [];
+  let earthwork: EarthworkResult | null = null;
 
   if (options.sections !== false) {
-    const { leftSwath, rightSwath } = alignment.sections;
-    const width = leftSwath + rightSwath;
-    let open = 0;
+    const isOpen = (section: CrossSectionResult): boolean => section.design !== null && (section.design.leftKind === "open" || section.design.rightKind === "open");
 
-    for (const row of rows) {
-      const position = alignmentPointAt(alignment.segments, (row.station - start) * perMeter);
-      const at = (offset: number): Point2D => ({ x: position.point.x - position.left.x * offset * perMeter, y: position.point.y - position.left.y * offset * perMeter });
-      const runs = sampler.along([at(-leftSwath), at(rightSwath)], [0, width]);
-      // Trecho que contém o eixo; sem ele, o mais comprido.
-      const run =
-        runs.find((candidate) => candidate[0]!.distance <= leftSwath + 1e-6 && candidate[candidate.length - 1]!.distance >= leftSwath - 1e-6) ??
-        [...runs].sort((a, b) => b[b.length - 1]!.distance - b[0]!.distance - (a[a.length - 1]!.distance - a[0]!.distance))[0] ??
-        [];
-      const terrain = run.map((sample) => ({ offset: sample.distance - leftSwath, z: sample.z }));
-      const designElevation = row.design;
-      const design =
-        designElevation !== null && templateError === null && sectionElevationAt(terrain, 0) !== null
-          ? designCrossSection(terrain, designElevation, alignment.template)
-          : null;
-      const areas = design === null ? { cut: 0, fill: 0 } : sectionAreas(terrain, design.points);
+    for (const row of rows) sections.push(sectionAt(row.station, row.ground, row.design));
 
-      if (design !== null && (design.leftKind === "open" || design.rightKind === "open")) open++;
-
-      sections.push({ station: row.station, terrain, ground: row.ground, designElevation, design, cutArea: areas.cut, fillArea: areas.fill });
-    }
-
+    const open = sections.filter(isOpen).length;
     if (open > 0) warnings.push(`Em ${open} seção(ões) o talude não alcança o terreno: aumente a faixa levantada.`);
+
+    const chosen = alignment.earthwork ?? DEFAULT_EARTHWORK;
+    const settingsError = validateEarthworkSettings(chosen);
+    if (settingsError !== null) warnings.push(settingsError);
+    const settings = settingsError === null ? chosen : DEFAULT_EARTHWORK;
+    const areasOf = (section: CrossSectionResult): EarthworkSection["areas"] => (section.design === null ? null : { cut: section.cutArea, fill: section.fillArea });
+
+    earthwork = earthworkVolumes(
+      sections.map((section, index) => {
+        const previous = sections[index - 1];
+
+        if (settings.method !== "prismoidal" || previous === undefined || previous.design === null || section.design === null) {
+          return { station: section.station, areas: areasOf(section) };
+        }
+
+        const station = (previous.station + section.station) / 2;
+        const middle = sectionAt(station, profileElevationAt(profile, station), gradeElevationAt(grade, station));
+
+        return { station: section.station, areas: areasOf(section), middle: areasOf(middle) };
+      }),
+      settings
+    );
+
+    // Sem nenhuma seção com projeto não há volume a explicar: o greide ou o terreno já foram avisados.
+    if (earthwork.missingLength > 0.01 && sections.some((section) => section.design !== null)) {
+      warnings.push(`${earthwork.missingLength.toFixed(2).replace(".", ",")} m do eixo ficaram sem volume (seções sem terreno ou sem greide).`);
+    }
+    if (earthwork.fallbacks > 0) warnings.push(`Em ${earthwork.fallbacks} trecho(s) não há seção do meio: o volume saiu pela média das áreas.`);
   }
 
-  return { length, startStation: start, endStation: end, profile, rows, sections, terrain: report, warnings: [...new Set(warnings)] };
+  return { length, startStation: start, endStation: end, profile, rows, sections, earthwork, terrain: report, warnings: [...new Set(warnings)] };
 }
 
 /** Greide que acompanha o terreno, com um PIV a cada `spacing` metros (ponto de partida para editar). */

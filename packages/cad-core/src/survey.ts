@@ -149,7 +149,8 @@ export function translateDocumentToUtm(document: CadDocument): CadDocument {
             drawing: {
               ...alignment.drawing,
               ...(alignment.drawing.profileOrigin !== undefined ? { profileOrigin: shift(alignment.drawing.profileOrigin) } : {}),
-              ...(alignment.drawing.sectionsOrigin !== undefined ? { sectionsOrigin: shift(alignment.drawing.sectionsOrigin) } : {})
+              ...(alignment.drawing.sectionsOrigin !== undefined ? { sectionsOrigin: shift(alignment.drawing.sectionsOrigin) } : {}),
+              ...(alignment.drawing.volumesOrigin !== undefined ? { volumesOrigin: shift(alignment.drawing.volumesOrigin) } : {})
             }
           }))
         }

@@ -99,7 +99,7 @@ export interface CloudDrawingInfo {
   permissions: string[];
 }
 
-export type SurveyDialogKind = "georeference" | "import" | "surface" | "alignment";
+export type SurveyDialogKind = "georeference" | "import" | "surface" | "alignment" | "volumes";
 
 export type AttributeDialog =
   | Readonly<{ kind: "values"; request: AttributeValuesRequest }>
@@ -1629,7 +1629,8 @@ export function useCadStore(): CadStore {
         georef: "georeference", georreferencia: "georeference", georreferenciar: "georeference",
         pontos: "import", importpts: "import", importarpontos: "import",
         curvas: "surface", curvasdenivel: "surface", contour: "surface", contours: "surface", superficie: "surface",
-        alinhamento: "alignment", eixo: "alignment", alignment: "alignment", perfil: "alignment", secoes: "alignment", "seções": "alignment", greide: "alignment"
+        alinhamento: "alignment", eixo: "alignment", alignment: "alignment", perfil: "alignment", secoes: "alignment", "seções": "alignment", greide: "alignment",
+        volumes: "volumes", volume: "volumes", corte: "volumes", aterro: "volumes", bruckner: "volumes"
       };
       const surveyKind = surveyCommands[normalizedCommand];
 

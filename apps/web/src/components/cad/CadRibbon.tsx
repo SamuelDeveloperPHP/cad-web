@@ -52,7 +52,8 @@ import {
   SquarePen,
   Globe,
   MapPin,
-  Mountain
+  Mountain,
+  ChartArea
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { ActiveCadTool, SurveyDialogKind } from "../../state/useCadStore";
@@ -338,6 +339,10 @@ export function CadRibbon(props: CadRibbonProps) {
               <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("alignment")} title="Alinhamento, perfil longitudinal e seções transversais (ALINHAMENTO)">
                 <Route size={20} />
                 <span>Alinhamento</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("volumes")} title="Volumes de corte e aterro e diagrama de massas (VOLUMES)">
+                <ChartArea size={20} />
+                <span>Volumes</span>
               </button>
             </RibbonGroup>
           </>
