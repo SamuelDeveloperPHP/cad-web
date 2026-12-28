@@ -169,6 +169,43 @@ describe("roadway", () => {
     expect(mergeDocuments(withAlignment, renamed, withAlignment).merged!.alignments![0]!.name).toBe("B");
     expect(mergeDocuments(withAlignment, renamed, regraded).conflicts[0]!.kind).toBe("modified-both");
   });
+
+  it("planAlignmentDrawing relata o andamento até montar os desenhos, sem mudar o resultado", () => {
+    const document = terrain();
+    const alignment = alignmentFor(document);
+    const steps: Array<{ stage: string; fraction: number | null }> = [];
+    const plain = planAlignmentDrawing(document, alignment, ["plan", "profile", "sections"]);
+    const watched = planAlignmentDrawing(document, alignment, ["plan", "profile", "sections"], { progress: (stage, fraction) => steps.push({ stage, fraction }) });
+
+    expect(watched).toEqual(plain);
+    expect(steps.at(-1)?.stage).toBe("Montando os desenhos do alinhamento");
+
+    const fractions = steps.map((step) => step.fraction as number);
+
+    expect([...fractions].sort((a, b) => a - b)).toEqual(fractions);
+    expect(Math.max(...fractions)).toBeLessThanOrEqual(1);
+  });
+
+  it("relata o andamento das seções, em ordem crescente, sem mudar o resultado", () => {
+    const document = terrain();
+    const alignment = alignmentFor(document);
+    const steps: Array<{ stage: string; fraction: number | null }> = [];
+    const plain = analyzeAlignment(document, alignment);
+    const watched = analyzeAlignment(document, alignment, { progress: (stage, fraction) => steps.push({ stage, fraction }) });
+
+    expect(watched).toEqual(plain);
+    expect(steps.some((step) => step.stage.startsWith("Seções transversais"))).toBe(true);
+    expect(steps.at(-1)?.stage).toBe("Calculando os volumes");
+
+    const fractions = steps.map((step) => step.fraction as number);
+
+    expect([...fractions].sort((a, b) => a - b)).toEqual(fractions);
+    // Sem seções (só o perfil), não há etapa de seções nem de volumes.
+    const profileOnly: string[] = [];
+
+    analyzeAlignment(document, alignment, { sections: false, progress: (stage) => profileOnly.push(stage) });
+    expect(profileOnly.some((stage) => stage.startsWith("Seções"))).toBe(false);
+  });
 });
 
 describe("volumes pelas seções", () => {

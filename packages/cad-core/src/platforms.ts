@@ -21,6 +21,7 @@ import {
   type SurfaceVolumeResult
 } from "@cad-web/cad-geometry";
 import type { CadCommand, CadDocument, CadEntity, CadLayer, TextEntity } from "./index";
+import { NO_PROGRESS, type ProgressReporter } from "./progress";
 import { analyzeTerrain, collectTerrainSource, type TerrainLayers } from "./survey";
 
 /**
@@ -297,7 +298,8 @@ const lineLength = (line: PlatformLine): number => {
 };
 
 /** Calcula a plataforma contra o terreno e monta as entidades do desenho, sem alterar o documento. */
-export function planPlatform(document: CadDocument, platform: CadPlatform, options: { idPrefix?: string } = {}): PlatformPlan {
+export function planPlatform(document: CadDocument, platform: CadPlatform, options: { idPrefix?: string; progress?: ProgressReporter } = {}): PlatformPlan {
+  const progress = options.progress ?? NO_PROGRESS;
   const empty: PlatformPlan = { report: null, entities: [], usedLayers: [], warnings: [] };
   const validation = validatePlatform(platform);
 
@@ -310,16 +312,19 @@ export function planPlatform(document: CadDocument, platform: CadPlatform, optio
 
   if (plane === null) return { ...empty, warnings: [...warnings, "Os três vértices da cota estão alinhados: não definem um plano."] };
 
+  progress("Lendo os pontos do terreno", 0.02);
   const source = collectTerrainSource(document, undefined, platform.surface);
 
   if (source.vertices.length < 3) return { ...empty, warnings: [...warnings, "O terreno precisa de pelo menos 3 pontos com cota (revise as camadas escolhidas)."] };
 
+  progress("Triangulando o terreno", 0.08);
   const terrain = analyzeTerrain(source, {});
 
   warnings.push(...terrain.report.warnings);
 
   if (terrain.surface.triangleIds.length === 0) return { ...empty, warnings: [...warnings, "O terreno não tem triângulos."] };
 
+  progress("Calculando a plataforma e os taludes", 0.3);
   const locator = createSurfaceLocator(terrain.surface);
   const grading: PlatformGrading = gradePlatform({
     outline,
@@ -340,6 +345,7 @@ export function planPlatform(document: CadDocument, platform: CadPlatform, optio
   if (stats.openByTerrain) warnings.push("O talude passa da área levantada: falta terreno para fechá-lo e o volume está subestimado.");
   if (stats.platformWithoutTerrain > 0) warnings.push(`${stats.platformWithoutTerrain} ponto(s) da malha na plataforma ficam fora do levantamento: o volume ali não foi calculado.`);
 
+  progress("Somando os volumes de corte e aterro", 0.75);
   const areaScale = 1 / (upm * upm);
   const total = surfaceVolume(terrain.surface, grading.surface, { areaScale });
   const platformOnly = surfaceVolume(terrain.surface, grading.surface, { region: outline, areaScale });
@@ -369,6 +375,7 @@ export function planPlatform(document: CadDocument, platform: CadPlatform, optio
     open: stats.openByReach || stats.openByBorder || stats.openByTerrain
   };
 
+  progress("Montando o desenho da plataforma", 0.9);
   const prefix = options.idPrefix ?? platform.id;
   const entities: CadEntity[] = [];
   const used = new Set<string>();

@@ -3,7 +3,6 @@ import {
   SavePlatformCommand,
   createPlatform,
   findPlatformByOutline,
-  planPlatform,
   regionPolygon,
   validatePlatform,
   type CadPlatform,
@@ -17,9 +16,11 @@ import { useMemo, useState } from "react";
 import { downloadBlob } from "../../services/dxfExportService";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { CadComputeProgress } from "./CadComputeProgress";
 import { NumberField } from "./CadNumberField";
 import { BreaklineLayerPicker, TerrainLayerPicker } from "./CadTerrainLayerPicker";
 import { ScaleSelect } from "./CadTemplateDialog";
+import { useComputeJob } from "./useComputeJob";
 
 /**
  * Plataforma de terraplanagem: contorno (polilinha fechada ou retângulo selecionado), cota de projeto, taludes de
@@ -181,7 +182,9 @@ export function CadPlatformDialog({ cad, onClose }: { cad: CadStore; onClose(): 
 
     return platforms.length > 0 && selectedOutline === null ? formFrom(platforms[0]!, unit) : blank();
   });
-  const [busy, setBusy] = useState(false);
+  // A malha de cálculo e o volume rodam no Worker (com andamento e Cancelar), sem congelar o editor.
+  const job = useComputeJob();
+  const busy = job.busy;
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<PlatformPlan | null>(null);
   const [drawn, setDrawn] = useState(false);
@@ -225,30 +228,27 @@ export function CadPlatformDialog({ cad, onClose }: { cad: CadStore; onClose(): 
     return platform;
   };
 
-  const calculate = (): void => {
+  const calculate = async (): Promise<void> => {
     const platform = build();
 
     if (platform === null) return;
 
-    setBusy(true);
     setError(null);
     setDrawn(false);
     setSaved(null);
 
-    // Cede o quadro ao navegador para mostrar "Calculando…" antes da malha de cálculo.
-    window.setTimeout(() => {
-      try {
-        const result = planPlatform(document, platform);
+    try {
+      const result = await job.run({ kind: "platform", document, platform });
 
-        setPlan(result);
+      // Cancelado (ou trocado por outro cálculo): nada a mostrar.
+      if (result === null) return;
 
-        if (result.report === null) setError(result.warnings[0] ?? "Não foi possível calcular a plataforma.");
-      } catch (planError) {
-        setError(planError instanceof Error ? planError.message : "Não foi possível calcular a plataforma.");
-      } finally {
-        setBusy(false);
-      }
-    }, 30);
+      setPlan(result);
+
+      if (result.report === null) setError(result.warnings[0] ?? "Não foi possível calcular a plataforma.");
+    } catch (planError) {
+      setError(planError instanceof Error ? planError.message : "Não foi possível calcular a plataforma.");
+    }
   };
 
   const draw = (): void => {
@@ -293,10 +293,10 @@ export function CadPlatformDialog({ cad, onClose }: { cad: CadStore; onClose(): 
       title="Plataforma de terraplanagem"
       className="cad-template-modal"
       onCancel={onClose}
-      onSubmit={calculate}
+      onSubmit={() => void calculate()}
       actions={(
         <>
-          <button type="button" className="cad-cloud-btn" onClick={onClose} disabled={busy}>Fechar</button>
+          <button type="button" className="cad-cloud-btn" onClick={onClose}>Fechar</button>
           <button type="submit" className="cad-cloud-btn primary" disabled={busy || form.outline.length < 3}>{busy ? "Calculando…" : "Calcular"}</button>
         </>
       )}
@@ -431,6 +431,7 @@ export function CadPlatformDialog({ cad, onClose }: { cad: CadStore; onClose(): 
         </div>
 
         {saved !== null && <p className="cad-template-hint" role="status">{saved}</p>}
+        {busy && <CadComputeProgress progress={job.progress} label="Calculando a plataforma…" onCancel={job.cancel} />}
         {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
       </div>
     </Modal>

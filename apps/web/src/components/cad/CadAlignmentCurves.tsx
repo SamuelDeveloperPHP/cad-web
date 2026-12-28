@@ -1,6 +1,5 @@
 import {
   alignmentCurveTable,
-  analyzeAlignment,
   editAlignmentCurve,
   formatStation,
   suggestSuperelevation,
@@ -14,6 +13,7 @@ import { serializeCurveTableToCsv, serializeSuperelevationToCsv } from "@cad-web
 import { useMemo, useState } from "react";
 import { downloadBlob } from "../../services/dxfExportService";
 import { NumberField } from "./CadNumberField";
+import { useComputeJob } from "./useComputeJob";
 
 /**
  * Abas Curvas e Superelevação da janela do alinhamento: tabela de PIs (raio e espirais de transição), geração das
@@ -200,9 +200,21 @@ export function SuperelevationPanel({ document, draft, onChange }: { document: C
   const setWideningPoint = (index: number, changes: Partial<{ station: number; left: number; right: number }>): void =>
     onChange(withTables({ widening: widening.map((point, i) => (i === index ? { ...point, ...changes } : point)) }));
 
-  const downloadCsv = (): void => {
-    const analysis = analyzeAlignment(document, draft, { sections: false });
-    downloadBlob(new Blob([serializeSuperelevationToCsv(draft, analysis)], { type: "text/csv;charset=utf-8" }), `${safeName(draft.name)}-superelevacao.csv`);
+  // O CSV leva as cotas do eixo sobre o terreno: a triangulação roda no Worker, sem congelar a janela.
+  const csvJob = useComputeJob();
+  const [csvError, setCsvError] = useState<string | null>(null);
+  const downloadCsv = async (): Promise<void> => {
+    setCsvError(null);
+
+    try {
+      const analysis = await csvJob.run({ kind: "alignment", document, alignment: draft, options: { sections: false } });
+
+      if (analysis !== null) {
+        downloadBlob(new Blob([serializeSuperelevationToCsv(draft, analysis)], { type: "text/csv;charset=utf-8" }), `${safeName(draft.name)}-superelevacao.csv`);
+      }
+    } catch (error) {
+      setCsvError(error instanceof Error ? error.message : "Não foi possível gerar o CSV.");
+    }
   };
 
   return (
@@ -376,7 +388,8 @@ export function SuperelevationPanel({ document, draft, onChange }: { document: C
       </fieldset>
 
       <div className="cad-template-modes">
-        <button type="button" className="cad-cloud-btn" disabled={points.length === 0 && widening.length === 0} onClick={downloadCsv}>Baixar superelevação (CSV)</button>
+        <button type="button" className="cad-cloud-btn" disabled={(points.length === 0 && widening.length === 0) || csvJob.busy} onClick={() => void downloadCsv()}>{csvJob.busy ? "Calculando…" : "Baixar superelevação (CSV)"}</button>
+        {csvError !== null && <span className="cad-cloud-error" role="alert">{csvError}</span>}
       </div>
     </div>
   );

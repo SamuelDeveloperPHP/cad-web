@@ -23,6 +23,7 @@ import {
   type TinSurface,
   type UtmCoordinate
 } from "@cad-web/cad-geometry";
+import { NO_PROGRESS, type ProgressReporter } from "./progress";
 import { moveEntity, type CadCommand, type CadDocument, type CadEntity, type CadLayer, type GeoReference, type PointEntity, type PolylineEntity, type SplineEntity, type TextEntity } from "./index";
 
 /**
@@ -880,6 +881,8 @@ export type ContourPlanOptions = Readonly<{
   // Nome do conjunto: as curvas, os rótulos e a TIN vão para camadas próprias (CURVAS_MESTRAS_<nome>…), de modo
   // que gerar o conjunto de outro levantamento não apague este. Vazio = camadas fixas.
   outputName?: string;
+  // Acompanha o andamento (etapa e fração); opcional e sem efeito sobre o resultado.
+  progress?: ProgressReporter;
 }>;
 
 export type ContourPlan = Readonly<{
@@ -925,6 +928,7 @@ export function buildTerrainSurface(source: TerrainSource, options: TerrainFilte
 /** Gera as entidades das curvas (e rótulos, e TIN) sem alterar o desenho. */
 export function planContours(document: CadDocument, source: TerrainSource, options: ContourPlanOptions): ContourPlan {
   const warnings: string[] = [];
+  const progress = options.progress ?? NO_PROGRESS;
 
   const breaklineVertices = (source.breaklines ?? []).reduce((total, line) => total + line.length, 0);
 
@@ -936,6 +940,7 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
     return { entities: [], stats: { ...EMPTY_STATS, sourcePoints: source.vertices.length }, usedLayers: [], warnings: ["A equidistância deve ser maior que zero."] };
   }
 
+  progress("Triangulando o terreno", 0.05);
   const { surface, report } = analyzeTerrain(source, options);
   warnings.push(...report.warnings);
   const triangles = surface.triangleIds.length;
@@ -946,6 +951,7 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
     return { entities: [], stats: { ...EMPTY_STATS, sourcePoints: source.vertices.length, duplicatePoints: report.duplicatePoints }, usedLayers: [], warnings: ["Os pontos formam uma linha ou os filtros removeram todos os triângulos."] };
   }
 
+  progress("Traçando as curvas de nível", 0.5);
   const lines = generateContours(surface, {
     interval: options.interval,
     base,
@@ -967,7 +973,10 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
   const nextId = (kind: string): string => `${options.idPrefix}${kind}${++counter}`;
   const isMajor = (elevation: number): boolean => options.majorEvery > 0 && Math.round((elevation - base) / options.interval) % options.majorEvery === 0;
 
-  for (const line of lines) {
+  for (const [lineIndex, line] of lines.entries()) {
+    // O andamento sai de poucas em poucas curvas, para o relato não pesar mais que o trabalho.
+    if (lineIndex % 64 === 0) progress("Montando as curvas e os rótulos", 0.7 + (0.25 * lineIndex) / lines.length);
+
     const major = isMajor(line.elevation);
     const layerId = outputLayer(major ? CONTOUR_MAJOR_LAYER_ID : CONTOUR_MINOR_LAYER_ID);
     const points = options.simplifyTolerance > 0 ? simplifyContour(line.points, line.closed, options.simplifyTolerance) : line.points;
@@ -1020,6 +1029,7 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
   let tinEdges = 0;
 
   if (options.drawTin) {
+    progress("Desenhando a TIN", 0.95);
     const edges = tinSurfaceEdges(surface);
 
     for (const [a, b] of edges) {
