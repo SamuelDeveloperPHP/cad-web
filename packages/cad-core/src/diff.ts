@@ -1,5 +1,6 @@
 import type { CadDocument, CadEntity, CadLayout } from "./index";
 import { stableStringify } from "./jsonStable";
+import type { CadImageDefinition } from "./images";
 import type { CadPlatform } from "./platforms";
 import type { CadAlignment } from "./roadway";
 
@@ -17,6 +18,8 @@ export type DocumentDiff = Readonly<{
   // Alinhamentos comparados por id.
   alignments: Readonly<{ added: ReadonlyArray<CadAlignment>; removed: ReadonlyArray<CadAlignment>; modified: ReadonlyArray<Readonly<{ before: CadAlignment; after: CadAlignment }>> }>;
   platforms: Readonly<{ added: ReadonlyArray<CadPlatform>; removed: ReadonlyArray<CadPlatform>; modified: ReadonlyArray<Readonly<{ before: CadPlatform; after: CadPlatform }>> }>;
+  // Arquivos de imagem (por id).
+  images: Readonly<{ added: ReadonlyArray<CadImageDefinition>; removed: ReadonlyArray<CadImageDefinition>; modified: ReadonlyArray<Readonly<{ before: CadImageDefinition; after: CadImageDefinition }>> }>;
 }>;
 
 // Indexa as entidades pelo id para comparar os dois documentos em O(n).
@@ -56,7 +59,7 @@ export function diffDocuments(previous: CadDocument, next: CadDocument): Documen
     }
   }
 
-  return { added, removed, modified, layouts: diffById(previous.layouts ?? [], next.layouts ?? []), alignments: diffById(previous.alignments ?? [], next.alignments ?? []), platforms: diffById(previous.platforms ?? [], next.platforms ?? []) };
+  return { added, removed, modified, layouts: diffById(previous.layouts ?? [], next.layouts ?? []), alignments: diffById(previous.alignments ?? [], next.alignments ?? []), platforms: diffById(previous.platforms ?? [], next.platforms ?? []), images: diffById(previous.images ?? [], next.images ?? []) };
 }
 
 function diffById<T extends Readonly<{ id: string }>>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>): Readonly<{ added: T[]; removed: T[]; modified: Array<Readonly<{ before: T; after: T }>> }> {

@@ -1,4 +1,5 @@
 import type { BlockDefinition, CadDocument, CadEntity, CadLayer, CadLayout } from "./index";
+import { mergeImageDefinitions } from "./images";
 import type { CadPlatform } from "./platforms";
 import type { CadAlignment } from "./roadway";
 import { stableStringify } from "./jsonStable";
@@ -163,7 +164,10 @@ export function mergeDocuments(
   const { alignments: _alignments, ...withoutAlignments } = withLayouts;
   const withAlignments: CadDocument = alignmentMerge.alignments.length === 0 ? withoutAlignments : { ...withoutAlignments, alignments: alignmentMerge.alignments };
   const { platforms: _platforms, ...withoutPlatforms } = withAlignments;
-  const merged: CadDocument = platformMerge.items.length === 0 ? withoutPlatforms : { ...withoutPlatforms, platforms: platformMerge.items };
+  const withPlatformsMerged: CadDocument = platformMerge.items.length === 0 ? withoutPlatforms : { ...withoutPlatforms, platforms: platformMerge.items };
+  const { images: _images, ...withoutImages } = withPlatformsMerged;
+  const mergedImages = mergeImageDefinitions(ours.images ?? [], theirs.images ?? []);
+  const merged: CadDocument = mergedImages.length === 0 ? withoutImages : { ...withoutImages, images: mergedImages };
 
   if (ours.blocks !== undefined || theirs.blocks !== undefined) {
     const mergedBlocks = unionBy<BlockDefinition>(

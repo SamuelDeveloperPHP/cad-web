@@ -24,6 +24,7 @@ import {
 } from "@cad-web/cad-geometry";
 import { moveHatch, rotateHatch } from "./hatchEntity";
 import { moveViewport, rotateViewport } from "./viewport";
+import { moveImage, transformImage } from "./images";
 import { annotationAnchors, moveAnnotation, transformAnnotation } from "./annotations";
 import type {
   AlignedDimensionDef,
@@ -113,6 +114,10 @@ export function cloneCadEntityWithOffset(
 
   if (entity.type === "viewport") {
     return { ...moveViewport(entity, offset), id: newId };
+  }
+
+  if (entity.type === "image") {
+    return { ...moveImage(entity, offset), id: newId };
   }
 
   if (entity.type === "point") {
@@ -376,6 +381,10 @@ export function rotateCadEntityAroundCenter(
     return { ...rotateViewport(entity, center, angleRadians), id: newId };
   }
 
+  if (entity.type === "image") {
+    return { ...transformImage(entity, (point) => rotatePointAroundCenter(point, center, angleRadians)), id: newId };
+  }
+
   if (entity.type === "point") {
     return { ...entity, id: newId, position: rotatePointAroundCenter(entity.position, center, angleRadians) };
   }
@@ -590,6 +599,10 @@ function referencePointForEntity(entity: CadEntity): Point2D {
 
   if (entity.type === "viewport") {
     return { x: entity.x, y: entity.y };
+  }
+
+  if (entity.type === "image") {
+    return entity.origin;
   }
 
   if (entity.type === "polyline") {

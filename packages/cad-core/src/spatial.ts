@@ -16,6 +16,7 @@ import {
 import { annotationPrimitives, type AnnotationEntity } from "./annotations";
 import { expandBlockReference, type BlockAnnotationContext } from "./blocks";
 import { hatchBoundingBox } from "./hatchEntity";
+import { imageBoundingBox } from "./images";
 import { viewportBoundingBox } from "./viewport";
 import type { BlockDefinition, BlockReferenceEntity, CadDocument, CadEntity, DimensionEntity, DimensionStyle } from "./index";
 
@@ -180,6 +181,10 @@ function computeEntityBoundingBox(entity: CadEntity): BoundingBox {
 
   if (entity.type === "viewport") {
     return viewportBoundingBox(entity);
+  }
+
+  if (entity.type === "image") {
+    return imageBoundingBox(entity);
   }
 
   if (entity.type === "annotation") {

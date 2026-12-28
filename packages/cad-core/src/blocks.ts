@@ -21,6 +21,7 @@ import {
   type Point2D
 } from "@cad-web/cad-geometry";
 import { transformHatchByMatrix } from "./hatchEntity";
+import { transformImageByMatrix } from "./images";
 import { annotationPrimitives, levelMarkElevation, slopeMarkRise, transformAnnotation, type AnnotationEntity } from "./annotations";
 import { resolveDimensionStyle } from "./index";
 import type {
@@ -189,6 +190,8 @@ export function transformEntityByMatrix(entity: CadEntity, matrix: Matrix2D): Ca
       return transformHatchByMatrix(entity, matrix);
     case "annotation":
       return transformAnnotationByMatrix(entity, matrix, linear);
+    case "image":
+      return transformImageByMatrix(entity, matrix);
     case "dimension":
     case "block":
     case "viewport":
