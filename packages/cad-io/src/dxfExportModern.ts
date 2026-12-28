@@ -33,6 +33,7 @@ import {
 } from "@cad-web/cad-geometry";
 import { annotationsAsBlocks } from "./dxfAnnotations";
 import { aciToHex } from "./dxfColors";
+import { encodeCaret } from "./dxfText";
 import { thicknessToLineweight } from "./dxfLineweight";
 import { buildDimensionExport as buildDimensionExportUnsafe, type DimensionExport, type DimensionPrimitive } from "./dxfDimension";
 
@@ -549,7 +550,7 @@ class DxfExporter {
 
   // Texto de um grupo: em R2000 (página de código ANSI) o que não é ASCII vira \U+XXXX; quebras viram espaço.
   private s(code: number, value: string): void {
-    this.g(code, this.encode(value.replace(/[\r\n\t]+/g, " ")));
+    this.g(code, this.encode(encodeCaret(value.replace(/[\r\n\t]+/g, " "))));
   }
 
   // Identificadores (camada, bloco, estilo): no R2000 ficam em ASCII (sem acento), pois nomes não aceitam \U+ em todos os leitores.
@@ -1564,7 +1565,7 @@ class DxfExporter {
       const v = vertical === "bottom" ? 1 : vertical === "middle" ? 2 : vertical === "top" ? 3 : 0;
       // %% inicia códigos especiais no TEXT (%%d, %%p, %%c): o % literal vira %%%.
       // %%u liga o sublinhado até o fim do texto.
-      const content = this.encode(`${entity.underline === true ? "%%u" : ""}${lines[0]!.replace(/[\r\n\t]+/g, " ").replace(/%/g, "%%%")}`);
+      const content = this.encode(`${entity.underline === true ? "%%u" : ""}${encodeCaret(lines[0]!.replace(/[\r\n\t]+/g, " ")).replace(/%/g, "%%%")}`);
 
       this.begin("TEXT", owner, layer, look);
       this.g(100, "AcDbText");
@@ -1588,7 +1589,7 @@ class DxfExporter {
     const column = horizontal === "center" ? 1 : horizontal === "right" ? 2 : 0;
     // O texto de várias linhas ancora a primeira linha em cima ou o bloco no meio/embaixo (linha de base = embaixo).
     const row = vertical === "top" ? 0 : vertical === "middle" ? 1 : 2;
-    const escaped = lines.map((line) => line.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}")).join("\\P");
+    const escaped = lines.map((line) => encodeCaret(line).replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}")).join("\\P");
     // Largura (\W), inclinação (\Q) e sublinhado (\L ... \l) valem para o texto todo, num grupo de chaves.
     const formats = `${entity.widthFactor !== undefined && entity.widthFactor > 0 && entity.widthFactor !== 1 ? `\\W${fmt(entity.widthFactor)};` : ""}${entity.oblique !== undefined && entity.oblique !== 0 && Math.abs(entity.oblique) < 90 ? `\\Q${fmt(entity.oblique)};` : ""}`;
     const raw = formats === "" && entity.underline !== true ? escaped : `{${formats}${entity.underline === true ? "\\L" : ""}${escaped}${entity.underline === true ? "\\l" : ""}}`;
@@ -1663,7 +1664,7 @@ class DxfExporter {
     this.g(100, "AcDbText");
     this.point(10, text.position);
     this.gn(40, text.height / this.p.scale);
-    this.g(1, this.encode(value.replace(/[\r\n\t]+/g, " ").replace(/%/g, "%%%")));
+    this.g(1, this.encode(encodeCaret(value.replace(/[\r\n\t]+/g, " ")).replace(/%/g, "%%%")));
     this.gn(50, worldRadiansToVisualDegrees(text.rotation ?? 0));
     this.textShape(text);
     this.nm(7, style);
@@ -1677,10 +1678,10 @@ class DxfExporter {
     this.g(280, 0);
 
     if (prompt !== null) {
-      this.g(3, this.encode(prompt));
+      this.g(3, this.encode(encodeCaret(prompt)));
     }
 
-    this.g(2, this.encode(tag));
+    this.g(2, this.encode(encodeCaret(tag)));
     this.g(70, flags);
     this.g(74, v);
   }
@@ -1809,7 +1810,7 @@ class DxfExporter {
     this.g(100, "AcDbText");
     this.point(10, text.position);
     this.gn(40, text.height / this.p.scale);
-    this.g(1, this.encode(text.content.replace(/[\r\n\t]+/g, " ").replace(/%/g, "%%%")));
+    this.g(1, this.encode(encodeCaret(text.content.replace(/[\r\n\t]+/g, " ")).replace(/%/g, "%%%")));
     this.gn(50, degrees);
     this.g(7, "Standard");
     this.g(72, 1);

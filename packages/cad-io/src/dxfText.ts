@@ -1,5 +1,6 @@
 /**
- * Textos do DXF: códigos especiais do TEXT (%%d, %%p, %%c), escapes Unicode (\U+XXXX) e a formatação em linha
+ * Textos do DXF: códigos especiais do TEXT (%%d, %%p, %%c), escapes Unicode (\U+XXXX), a notação de circunflexo
+ * dos caracteres de controle (^J quebra a linha, ^I é tabulação, "^ " é o próprio circunflexo) e a formatação em linha
  * do MTEXT (\P, \f, \C, \H, \S, chaves...), reduzidos a texto simples (várias linhas separadas por \n).
  */
 
@@ -21,13 +22,26 @@ function decodeEscapes(text: string): string {
     .replace(/%%[uUoO]/g, "");
 }
 
+// O DXF grava os caracteres de controle como circunflexo + letra. Só os de texto são interpretados; o resto fica
+// como está, para não estragar um "m^2" escrito sem escape por outros programas.
+const CARET_CODES: Readonly<Record<string, string>> = { J: "\n", I: "    ", M: "", " ": "^" };
+
+export function decodeCaret(text: string): string {
+  return text.replace(/\^([IJM ])/g, (_match, code: string) => CARET_CODES[code]!);
+}
+
+/** Inverso de `decodeCaret` para a exportação: o circunflexo literal vira "^ ". */
+export function encodeCaret(text: string): string {
+  return text.replace(/\^/g, "^ ");
+}
+
 // Nomes de camada e de bloco: só os escapes \U+XXXX (R2000 grava assim o que não é ASCII).
 export function decodeDxfName(name: string): string {
   return name.replace(/\\U\+([0-9A-Fa-f]{4})/g, (_match, hex: string) => String.fromCodePoint(parseInt(hex, 16)));
 }
 
 export function decodeDxfText(text: string): string {
-  return decodeEscapes(text);
+  return decodeEscapes(decodeCaret(text));
 }
 
 /** Formatação do texto inteiro reconhecida num MTEXT (o que vale para a maior parte dos caracteres visíveis). */
@@ -64,8 +78,10 @@ function tally(counts: Tally, key: string, value: string): void {
  * formatação em linha (fonte com negrito e itálico, sublinhado, largura e inclinação). O CAD-WEB guarda a formatação
  * por texto, não por trecho: vale a predominante, e `mixed` avisa quando havia trechos diferentes. Altura, cor,
  * rastreamento e alinhamento em linha são descartados; chaves delimitam o alcance dos comandos.
+ *
+ * Com `keepHardSpaces`, o espaço que não quebra (\~) sai como U+00A0, para a quebra por largura o respeitar.
  */
-export function parseMtext(source: string): ParsedMtext {
+export function parseMtext(source: string, options: Readonly<{ keepHardSpaces?: boolean }> = {}): ParsedMtext {
   let result = "";
   let index = 0;
   let state: RunState = {};
@@ -107,6 +123,19 @@ export function parseMtext(source: string): ParsedMtext {
       continue;
     }
 
+    if (char === "^") {
+      const control = CARET_CODES[source[index + 1] ?? ""];
+
+      if (control === "\n") {
+        result += "\n";
+      } else {
+        emit(control ?? char);
+      }
+
+      index += control === undefined ? 1 : 2;
+      continue;
+    }
+
     if (char !== "\\") {
       emit(char);
       index += 1;
@@ -140,7 +169,7 @@ export function parseMtext(source: string): ParsedMtext {
     }
 
     if (code === "~") {
-      result += " ";
+      result += options.keepHardSpaces === true ? "\u00a0" : " ";
       index += 2;
       continue;
     }
@@ -170,7 +199,8 @@ export function parseMtext(source: string): ParsedMtext {
     if (code === "S") {
       const end = source.indexOf(";", index);
       const stackText = source.slice(index + 2, end === -1 ? source.length : end);
-      emit(stackText.replace(/[\^#]/g, "/"));
+      // No DXF o separador de tolerância é o circunflexo, gravado como "^ ".
+      emit(stackText.replace(/\^ ?|#/g, "/"));
       index = end === -1 ? source.length : end + 1;
       continue;
     }

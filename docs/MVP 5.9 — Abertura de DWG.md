@@ -43,6 +43,14 @@ Ajustes feitos depois da primeira comparação com o Autodesk Viewer (planta de 
 - **Camada e estilo de cota correntes** (`$CLAYER`, `$DIMSTYLE`): uma cota nova nasce no estilo do desenho. Antes nascia no Standard, pequeno demais para ser visto.
 - **Visibilidade na tela:** cores quase iguais ao fundo (o cinza 250) são clareadas só no canvas do Modelo (`cad-renderer/src/contrast.ts`); o desenho, o PDF, o SVG e o DXF não mudam.
 
+## Texto em caixa e multilinhas
+
+Ajustes feitos depois de abrir dois projetos residenciais públicos (cinco DWG 2004):
+
+- **Notação de circunflexo** do DXF: `^J` quebra a linha, `^I` vira espaços, `^M` some e `^ ` é o próprio circunflexo (inclusive no empilhado de tolerância). A exportação R12/R2000/R2018 grava o circunflexo literal como `^ `.
+- **Largura da caixa do MTEXT** (grupo 41): o texto é quebrado em linhas na importação, medindo com as larguras da Helvetica (`cad-io/src/textWrap.ts`) no tamanho com que o AutoCAD mede (altura ÷ 0,716). No aviso das duas pranchas, as quebras coincidem com as do PDF original.
+- **MLINE** (`cad-io/src/dxfMline.ts`): cada elemento vira linha ou polilinha, como no `EXPLODE` do AutoCAD, usando os parâmetros de cada vértice (justificação, escala, esquadrias e vãos) e o `MLINESTYLE` (cores, tipos de linha, terminações retas, redondas e arcos internos, juntas e preenchimento).
+
 ## App (`apps/web`)
 
 - **Importar DWG/DXF** (menu Importar e ribbon): o formato é reconhecido pelo conteúdo; a conversão roda em um Web Worker e o WebAssembly só é baixado na primeira vez que um DWG é aberto.
@@ -66,6 +74,10 @@ Ajustes feitos depois da primeira comparação com o Autodesk Viewer (planta de 
 - Testado com arquivos **R11/R12** e **2007**. As demais versões que o `acadrust` declara ler não foram testadas com arquivos reais; anteriores ao R11 provavelmente não abrem.
 - Só leitura: o app não grava DWG (exporte em DXF).
 - Imagens raster, sólidos 3D (`3DFACE`) e outros objetos que o importador DXF não lê continuam de fora; o relatório da importação lista o que foi ignorado.
+- O documento não tem multilinha nem texto em caixa: a MLINE deixa de ser editável como um objeto só, e o texto quebrado não se reajusta ao ser editado.
+- A quebra usa uma medida aproximada: com fontes SHX ou diferentes de Arial, uma linha pode quebrar em lugar um pouco diferente do AutoCAD.
+- O texto de arquivos externos (TEXT e MTEXT) é desenhado com a altura do arquivo como corpo da fonte, cerca de 72% do tamanho no AutoCAD; as cotas não têm essa diferença.
+- A MLINE foi conferida com desenhos de exemplo (traço simples) e com casos montados em teste, não no AutoCAD.
 - Objetos proxy viram geometria solta: não dá para editar a parede ou a porta como um objeto só, e um proxy salvo sem os gráficos não aparece.
 - Contornos de hachura degenerados (sem área) ou com brechas grandes continuam descartados.
 - Na planta comparada, o piso dos banheiros aparece azul no Autodesk e verde no editor (a cor da camada); a origem da diferença não foi apurada.
