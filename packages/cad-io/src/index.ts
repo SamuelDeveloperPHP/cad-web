@@ -9,6 +9,7 @@ export * from "./plot";
 export { aciToHex, trueColorToHex } from "./dxfColors";
 export * from "./dxfExportModern";
 export * from "./roadwayReport";
+export * from "./coordinateReport";
 
 /**
  * Lista de atributos em CSV para quantitativos: uma linha por inserção, com bloco, camada, coordenadas na

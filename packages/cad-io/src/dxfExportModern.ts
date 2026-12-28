@@ -31,6 +31,7 @@ import {
   type Point2D,
   convertUnit
 } from "@cad-web/cad-geometry";
+import { annotationsAsBlocks } from "./dxfAnnotations";
 import { aciToHex } from "./dxfColors";
 import { thicknessToLineweight } from "./dxfLineweight";
 import { buildDimensionExport as buildDimensionExportUnsafe, type DimensionExport, type DimensionPrimitive } from "./dxfDimension";
@@ -166,7 +167,7 @@ type Prepared = {
 
 export function createDxfExport(document: CadDocument, options: DxfExportOptions = {}): DxfExport {
   // Sem validação estrita: entidades inválidas são puladas e contadas no relatório, em vez de bloquear a exportação.
-  const exporter = new DxfExporter(document, options);
+  const exporter = new DxfExporter(annotationsAsBlocks(document), options);
   return { chunks: exporter.chunks(), report: () => exporter.buildReport() };
 }
 
@@ -1217,6 +1218,17 @@ class DxfExporter {
       case "polyline": {
         if (entity.points.length < 2 || !entity.points.every(finitePoint)) {
           return reject("invalid geometry");
+        }
+
+        if (entity.filled === true && entity.points.length >= 3) {
+          // Polígono preenchido convexo (seta de declividade, símbolo de nível): leque de SOLIDs, como no R12.
+          const [first, ...rest] = entity.points;
+
+          for (let index = 0; index + 1 < rest.length; index += 1) {
+            this.dimensionPrimitive({ kind: "solid", points: [first!, rest[index]!, rest[index + 1]!] }, owner, layer, look);
+          }
+
+          return true;
         }
 
         this.lwpolyline(owner, layer, look, entity.points, entity.closed && entity.points.length >= 3, entity.elevation);
