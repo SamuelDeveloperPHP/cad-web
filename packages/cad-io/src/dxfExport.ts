@@ -6,6 +6,7 @@ import {
   dimensionPrimitives,
   findBlockDefinition,
   hatchPatternFill,
+  imageCorners,
   isAttributeDefinition,
   pointLabelTexts,
   resolveDimensionStyle,
@@ -423,6 +424,10 @@ function writeEntity(writer: DxfWriter, entity: CadEntity, context: ExportContex
 
       break;
     }
+    case "image":
+      // O R12 não tem IMAGE: o quadro vai como polyline fechada (a imagem se vê no desenho e no DXF R2000/R2018).
+      writePolyline(writer, entity, layerNameById, imageCorners(entity), true);
+      break;
     default:
       break;
   }

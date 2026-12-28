@@ -49,9 +49,76 @@ function pdfTextString(text: string): string {
   return `<${hex}>`;
 }
 
+/**
+ * Imagem raster de uma página. JPEG de 1 ou 3 componentes entra como está (DCTDecode, sem recomprimir); qualquer outra
+ * (PNG, GIF, BMP, WebP, ou a imagem com brilho e contraste aplicados) chega decodificada em RGB 8 bits, com o canal
+ * alfa opcional (vira uma máscara suave).
+ */
+export type PdfImageData =
+  | Readonly<{ kind: "jpeg"; width: number; height: number; components: 1 | 3; bytes: Uint8Array }>
+  | Readonly<{ kind: "rgb"; width: number; height: number; rgb: Uint8Array; alpha?: Uint8Array }>;
+
+/**
+ * Lê o tamanho e o número de componentes de um JPEG (marcador SOF). Retorna null se não for um JPEG legível.
+ * CMYK (4 componentes) não entra como está: a cor invertida do Adobe varia entre leitores.
+ */
+export function readJpegInfo(bytes: Uint8Array): Readonly<{ width: number; height: number; components: number }> | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    return null;
+  }
+
+  let offset = 2;
+
+  while (offset + 4 <= bytes.length) {
+    if (bytes[offset] !== 0xff) {
+      offset += 1;
+      continue;
+    }
+
+    const marker = bytes[offset + 1]!;
+
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
+
+    // Marcadores sem tamanho: RSTn, SOI, EOI e TEM.
+    if (marker === 0x01 || marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2;
+      continue;
+    }
+
+    const length = (bytes[offset + 2]! << 8) | bytes[offset + 3]!;
+
+    // SOFn (exceto DHT, JPG e DAC): precisão, altura, largura e componentes.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      if (offset + 10 > bytes.length) {
+        return null;
+      }
+
+      const height = (bytes[offset + 5]! << 8) | bytes[offset + 6]!;
+      const width = (bytes[offset + 7]! << 8) | bytes[offset + 8]!;
+      const components = bytes[offset + 9]!;
+
+      return width > 0 && height > 0 ? { width, height, components } : null;
+    }
+
+    if (marker === 0xda) {
+      return null;
+    }
+
+    offset += 2 + length;
+  }
+
+  return null;
+}
+
 export class PdfPage {
   private readonly operations: string[] = [];
   readonly fonts = new Set<PdfFontName>();
+  // Imagens (índices de `PdfDocument.addImage`) e opacidades (centésimos) usadas na página.
+  readonly images = new Set<number>();
+  readonly opacities = new Set<number>();
   missingGlyphs = 0;
 
   constructor(readonly widthMm: number, readonly heightMm: number) {}
@@ -85,6 +152,21 @@ export class PdfPage {
   clip(evenOdd = false): void { this.emit(evenOdd ? "W* n" : "W n"); }
   endPath(): void { this.emit("n"); }
 
+  /** Desenha a imagem no quadrado unitário levado pela matriz (em mm): (0, 0) é o canto inferior esquerdo da imagem. */
+  image(index: number, matrix: readonly [number, number, number, number, number, number], opacity = 1): void {
+    const percent = Math.round(Math.min(1, Math.max(0, opacity)) * 100);
+    this.images.add(index);
+    this.emit("q");
+
+    if (percent < 100) {
+      this.opacities.add(percent);
+      this.emit(`/Op${percent} gs`);
+    }
+
+    this.emit(`${matrix.map(pdfNumber).join(" ")} cm /Im${index} Do`);
+    this.emit("Q");
+  }
+
   /** Uma linha de texto: fonte, matriz do texto (em mm, o tamanho da fonte está nela) e os bytes WinAnsi. */
   text(font: PdfFontName, matrix: readonly [number, number, number, number, number, number], text: string): void {
     const { bytes, missing } = encodeWinAnsi(text);
@@ -111,6 +193,7 @@ export class PdfPage {
 
 export class PdfDocument {
   private readonly pages: PdfPage[] = [];
+  private readonly images: PdfImageData[] = [];
 
   constructor(private readonly info: PdfInfo = {}) {}
 
@@ -118,6 +201,12 @@ export class PdfDocument {
     const page = new PdfPage(widthMm, heightMm);
     this.pages.push(page);
     return page;
+  }
+
+  /** Registra uma imagem para as páginas usarem (uma vez por arquivo, mesmo que apareça em várias páginas). */
+  addImage(data: PdfImageData): number {
+    this.images.push(data);
+    return this.images.length - 1;
   }
 
   get pageCount(): number {
@@ -136,7 +225,17 @@ export class PdfDocument {
     // Numeração: 1 catálogo, 2 páginas, 3 info, depois as fontes usadas e, por página, o objeto e o conteúdo.
     const fontNames = [...new Set(this.pages.flatMap((page) => [...page.fonts]))].sort();
     const fontObject = new Map(fontNames.map((name, index) => [name, 4 + index]));
-    const firstPageObject = 4 + fontNames.length;
+    // Imagens usadas: cada uma ocupa um objeto, e dois quando tem máscara de transparência.
+    const usedImages = [...new Set(this.pages.flatMap((page) => [...page.images]))].sort((left, right) => left - right);
+    const imageObject = new Map<number, number>();
+    let nextObject = 4 + fontNames.length;
+
+    for (const index of usedImages) {
+      imageObject.set(index, nextObject);
+      nextObject += this.images[index]!.kind === "rgb" && this.images[index]!.alpha !== undefined ? 2 : 1;
+    }
+
+    const firstPageObject = nextObject;
     const pageObject = (index: number) => firstPageObject + index * 2;
     const objectCount = firstPageObject - 1 + this.pages.length * 2;
 
@@ -173,14 +272,46 @@ export class PdfDocument {
       endObject();
     }
 
+    for (const index of usedImages) {
+      const data = this.images[index]!;
+      const id = imageObject.get(index)!;
+
+      if (data.kind === "jpeg") {
+        beginObject(id);
+        pushText(`<< /Type /XObject /Subtype /Image /Width ${data.width} /Height ${data.height} /ColorSpace ${data.components === 1 ? "/DeviceGray" : "/DeviceRGB"} /BitsPerComponent 8 /Interpolate true /Filter /DCTDecode /Length ${data.bytes.length} >>\nstream\n`);
+        push(data.bytes);
+        pushText("\nendstream\n");
+        endObject();
+        continue;
+      }
+
+      const pixels = zlibSync(data.rgb, { level: 6 });
+      beginObject(id);
+      pushText(`<< /Type /XObject /Subtype /Image /Width ${data.width} /Height ${data.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate true${data.alpha !== undefined ? ` /SMask ${id + 1} 0 R` : ""} /Filter /FlateDecode /Length ${pixels.length} >>\nstream\n`);
+      push(pixels);
+      pushText("\nendstream\n");
+      endObject();
+
+      if (data.alpha !== undefined) {
+        const mask = zlibSync(data.alpha, { level: 6 });
+        beginObject(id + 1);
+        pushText(`<< /Type /XObject /Subtype /Image /Width ${data.width} /Height ${data.height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate true /Filter /FlateDecode /Length ${mask.length} >>\nstream\n`);
+        push(mask);
+        pushText("\nendstream\n");
+        endObject();
+      }
+    }
+
     this.pages.forEach((page, index) => {
       const id = pageObject(index);
       const fonts = [...page.fonts].sort().map((name) => `/${name} ${fontObject.get(name)} 0 R`).join(" ");
+      const xObjects = [...page.images].sort((left, right) => left - right).map((image) => `/Im${image} ${imageObject.get(image)} 0 R`).join(" ");
+      const states = [...page.opacities].sort((left, right) => left - right).map((percent) => `/Op${percent} << /Type /ExtGState /ca ${pdfNumber(percent / 100)} /CA ${pdfNumber(percent / 100)} >>`).join(" ");
       const width = page.widthMm * POINTS_PER_MM;
       const height = page.heightMm * POINTS_PER_MM;
 
       beginObject(id);
-      pushText(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNumber(width)} ${pdfNumber(height)}] /Resources << /ProcSet [/PDF /Text] /Font << ${fonts} >> >> /Contents ${id + 1} 0 R >>\n`);
+      pushText(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNumber(width)} ${pdfNumber(height)}] /Resources << /ProcSet [/PDF /Text /ImageB /ImageC] /Font << ${fonts} >>${xObjects !== "" ? ` /XObject << ${xObjects} >>` : ""}${states !== "" ? ` /ExtGState << ${states} >>` : ""} >> /Contents ${id + 1} 0 R >>\n`);
       endObject();
 
       const compressed = zlibSync(encoder.encode(page.content()), { level: 6 });

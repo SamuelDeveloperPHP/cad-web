@@ -228,11 +228,12 @@ export function imageDefinitionOf(document: CadDocument, imageId: string): CadIm
   return document.images?.find((definition) => definition.id === imageId);
 }
 
-/** Todas as imagens (do modelo e dos layouts) que o documento usa, por definição. */
+/** Todas as imagens que o documento usa: as do modelo, as dos layouts e as dentro de definições de bloco. */
 export function collectImageEntities(document: CadDocument): ReadonlyArray<ImageEntity> {
   const layoutEntities = (document.layouts ?? []).flatMap((layout) => layout.entities);
+  const blockEntities = (document.blocks ?? []).flatMap((block) => block.entities);
 
-  return [...document.entities, ...layoutEntities].filter(isImageEntity);
+  return [...document.entities, ...layoutEntities, ...blockEntities].filter(isImageEntity);
 }
 
 export type ImageUsage = Readonly<{ definition: CadImageDefinition; uses: number; missing: boolean }>;

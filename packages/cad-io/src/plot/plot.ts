@@ -1,8 +1,15 @@
-import { findLayout, viewportAnchor, viewportAsPolyline, viewportModelWindow, viewportOutline, viewportPaperPerUnit, type CadDocument, type ViewportEntity } from "@cad-web/cad-core";
-import { PdfDocument, type PdfPage } from "./pdfWriter";
-import { PagePainter } from "./plotEntities";
+import { collectImageEntities, findLayout, imageAdjustments, imageDefinitionOf, viewportAnchor, viewportAsPolyline, viewportModelWindow, viewportOutline, viewportPaperPerUnit, type CadDocument, type CadImageDefinition, type ViewportEntity } from "@cad-web/cad-core";
+import { PdfDocument, type PdfImageData, type PdfPage } from "./pdfWriter";
+import { PagePainter, plotImageKey } from "./plotEntities";
 import { DEFAULT_PLOT_LAYOUT, planPlot, type PlotArea, type PlotLayout, type PlotPage } from "./plotPages";
 import { DEFAULT_PLOT_STYLE, type PlotStyle } from "./plotStyle";
+
+/**
+ * Entrega os pixels de um arquivo de imagem para o PDF. `adjustments` traz brilho e contraste (1 = sem ajuste) para o
+ * provedor aplicar nos pixels quando diferem de 1. Retorna null/undefined quando o arquivo não está disponível ou o
+ * formato não é decodificável: a imagem sai só como moldura e o PDF avisa.
+ */
+export type PlotImageSource = (definition: CadImageDefinition, adjustments: Readonly<{ brightness: number; contrast: number }>) => Promise<PdfImageData | null | undefined>;
 
 export type PlotOptions = Readonly<{
   area: PlotArea;
@@ -12,6 +19,8 @@ export type PlotOptions = Readonly<{
   author?: string;
   subject?: string;
   creationDate?: Date;
+  // Fornece os pixels das imagens do desenho; sem ele, as imagens saem só como moldura.
+  imageSource?: PlotImageSource;
 }>;
 
 export type PlotHooks = Readonly<{
@@ -52,18 +61,20 @@ export async function createPlotPdf(document: CadDocument, options: PlotOptions,
     ...(options.creationDate !== undefined ? { creationDate: options.creationDate } : {})
   });
   let missingGlyphs = 0;
+  let missingImages = 0;
+  const images = await registerImages(document, pdf, options.imageSource, hooks);
 
   for (let pageIndex = 0; pageIndex < plan.pages.length; pageIndex += 1) {
     const page = plan.pages[pageIndex]!;
     const pdfPage = pdf.addPage(page.widthMm, page.heightMm);
-    const painter = new PagePainter(document, page, pdfPage, style);
+    const painter = new PagePainter(document, page, pdfPage, style, { images });
 
     pdfPage.save();
     pdfPage.rect(page.clip.x, page.heightMm - page.clip.y - page.clip.height, page.clip.width, page.clip.height);
     pdfPage.clip();
 
     if (page.layoutId !== undefined) {
-      await paintLayoutPage(document, page, pdfPage, style, hooks);
+      missingImages += await paintLayoutPage(document, page, pdfPage, style, hooks, images);
       pdfPage.restore();
       missingGlyphs += pdfPage.missingGlyphs;
       hooks.onProgress?.((pageIndex + 1) / plan.pages.length);
@@ -94,6 +105,11 @@ export async function createPlotPdf(document: CadDocument, options: PlotOptions,
     painter.flush();
     pdfPage.restore();
     missingGlyphs += pdfPage.missingGlyphs;
+    missingImages += painter.counters.missingImages;
+  }
+
+  if (missingImages > 0) {
+    warnings.push(`${missingImages} imagem(ns) sem o arquivo saíram só como moldura.`);
   }
 
   if (missingGlyphs > 0) {
@@ -108,19 +124,21 @@ export async function createPlotPdf(document: CadDocument, options: PlotOptions,
  * retângulo, na escala e no enquadramento da janela, sem as camadas congeladas nela) e por fim as molduras das
  * janelas. Janela em camada oculta não aparece.
  */
-async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: PdfPage, style: PlotStyle, hooks: PlotHooks): Promise<void> {
+async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: PdfPage, style: PlotStyle, hooks: PlotHooks, images: ReadonlyMap<string, number>): Promise<number> {
   const layout = findLayout(document, page.layoutId!);
 
   if (layout === undefined) {
-    return;
+    return 0;
   }
+
+  let missingImages = 0;
 
   // O papel do layout está em mm, então cotas e blocos dele usam estilos e unidade em mm.
   const paperDocument: CadDocument = { ...document, units: "mm", displayUnit: "mm", entities: layout.entities };
   const hiddenLayers = new Set(document.layers.filter((layer) => !layer.visible).map((layer) => layer.id));
   const viewports = layout.entities.filter((entity): entity is ViewportEntity => entity.type === "viewport" && !hiddenLayers.has(entity.layerId));
 
-  const paper = new PagePainter(paperDocument, page, pdfPage, style);
+  const paper = new PagePainter(paperDocument, page, pdfPage, style, { images });
 
   for (const entity of layout.entities) {
     if (entity.type !== "viewport") {
@@ -129,6 +147,7 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
   }
 
   paper.flush();
+  missingImages += paper.counters.missingImages;
 
   const mmPerUnit = viewportPaperPerUnit({ scale: 1 }, document.units);
 
@@ -146,7 +165,7 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
       offsetY: anchor.y,
       clip: { x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height }
     };
-    const painter = new PagePainter(document, viewportPage, pdfPage, style, { hiddenLayerIds: new Set(viewport.frozenLayerIds ?? []), visibleWindow: viewportModelWindow(viewport, document.units) });
+    const painter = new PagePainter(document, viewportPage, pdfPage, style, { hiddenLayerIds: new Set(viewport.frozenLayerIds ?? []), visibleWindow: viewportModelWindow(viewport, document.units), images });
 
     pdfPage.save();
     viewportOutline(viewport).forEach((vertex, index) => {
@@ -170,6 +189,7 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
     }
 
     painter.flush();
+    missingImages += painter.counters.missingImages;
     pdfPage.restore();
 
     if (hooks.yieldToHost !== undefined) {
@@ -186,4 +206,51 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
   }
 
   frames.flush();
+  return missingImages;
+}
+
+/**
+ * Carrega os pixels de cada imagem usada (modelo e layouts), uma vez por arquivo e par de ajustes, e as registra no PDF.
+ * Imagens sem arquivo, ou que o provedor não entrega, ficam de fora (saem como moldura).
+ */
+async function registerImages(document: CadDocument, pdf: PdfDocument, source: PlotImageSource | undefined, hooks: PlotHooks): Promise<ReadonlyMap<string, number>> {
+  const registered = new Map<string, number>();
+
+  if (source === undefined) {
+    return registered;
+  }
+
+  const attempted = new Set<string>();
+
+  for (const entity of collectImageEntities(document)) {
+    const definition = imageDefinitionOf(document, entity.imageId);
+    const adjustments = imageAdjustments(entity);
+
+    if (definition === undefined || definition.hash === undefined) {
+      continue;
+    }
+
+    const key = plotImageKey(definition.id, adjustments.brightness, adjustments.contrast);
+
+    if (attempted.has(key)) {
+      continue;
+    }
+
+    attempted.add(key);
+    const data = await source(definition, { brightness: adjustments.brightness, contrast: adjustments.contrast });
+
+    if (data !== null && data !== undefined) {
+      registered.set(key, pdf.addImage(data));
+    }
+
+    if (hooks.yieldToHost !== undefined) {
+      await hooks.yieldToHost();
+    }
+
+    if (hooks.shouldCancel?.() === true) {
+      break;
+    }
+  }
+
+  return registered;
 }

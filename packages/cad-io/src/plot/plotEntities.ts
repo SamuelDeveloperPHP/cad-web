@@ -5,6 +5,10 @@ import {
   expandBlockReference,
   hatchFillLoopIndexes,
   hatchPatternFill,
+  imageAdjustments,
+  imageCorners,
+  imageDefinitionOf,
+  imagePixelToWorld,
   lineTypeInfo,
   pointLabelHeight,
   pointLabelTexts,
@@ -35,7 +39,7 @@ type PathOp =
 
 type Inherited = Readonly<{ color?: string; thickness?: number; lineType?: LineType }>;
 
-export type PlotCounters = { entities: number; skipped: number; missingGlyphs: number };
+export type PlotCounters = { entities: number; skipped: number; missingGlyphs: number; missingImages: number };
 
 type Command = Readonly<{ priority: number; run: () => void }>;
 
@@ -99,13 +103,21 @@ export type PagePainterOptions = Readonly<{
   hiddenLayerIds?: ReadonlySet<string>;
   // Parte do modelo a desenhar, quando não é a do recorte retangular da página (janela de layout com contorno girado).
   visibleWindow?: BoundingBox;
+  // Imagens já registradas no PDF (`plotImageKey` → índice de `PdfDocument.addImage`); a que falta sai como moldura.
+  images?: ReadonlyMap<string, number>;
 }>;
+
+/** Chave de uma imagem no PDF: o arquivo e os ajustes que mudam os pixels (brilho e contraste). */
+export function plotImageKey(definitionId: string, brightness: number, contrast: number): string {
+  return `${definitionId}|${brightness.toFixed(3)}|${contrast.toFixed(3)}`;
+}
 
 export class PagePainter {
   private readonly layers: ReadonlyMap<string, CadLayer>;
   private readonly hiddenLayerIds: ReadonlySet<string>;
   private readonly commands: Command[] = [];
-  readonly counters: PlotCounters = { entities: 0, skipped: 0, missingGlyphs: 0 };
+  readonly counters: PlotCounters = { entities: 0, skipped: 0, missingGlyphs: 0, missingImages: 0 };
+  private readonly images: ReadonlyMap<string, number>;
   private readonly visibleWindow: BoundingBox;
 
   constructor(
@@ -117,6 +129,7 @@ export class PagePainter {
   ) {
     this.layers = new Map(document.layers.map((layer) => [layer.id, layer]));
     this.hiddenLayerIds = options.hiddenLayerIds ?? new Set();
+    this.images = options.images ?? new Map();
     // A janela visível cobre a área recortada (em escala fixa com ladrilhos o recorte pode ser menor que a janela).
     const { clip, scale, offsetX, offsetY, window } = page;
     this.visibleWindow = options.visibleWindow ?? {
@@ -258,6 +271,52 @@ export class PagePainter {
     });
   }
 
+  /**
+   * Imagem: o bitmap esticado no quadro (matriz da entidade), recortado pelo polígono e com o fade como opacidade, por
+   * baixo de todo o desenho; a moldura vai com as linhas. Sem o arquivo, só a moldura com as diagonais.
+   */
+  private drawImage(entity: Extract<CadEntity, { type: "image" }>, color: string | undefined, thickness: number, lineType: LineType): void {
+    const definition = imageDefinitionOf(this.document, entity.imageId);
+    const adjustments = imageAdjustments(entity);
+    const handle = definition !== undefined ? this.images.get(plotImageKey(definition.id, adjustments.brightness, adjustments.contrast)) : undefined;
+    const corners = imageCorners(entity);
+
+    if (handle === undefined) {
+      this.counters.missingImages += 1;
+      this.strokeShape(polygonOps(corners, true), color, thickness, lineType, false);
+      this.strokeShape([["M", corners[0].x, corners[0].y], ["L", corners[2].x, corners[2].y], ["M", corners[1].x, corners[1].y], ["L", corners[3].x, corners[3].y]], color, thickness, lineType, false);
+      return;
+    }
+
+    // O quadrado unitário do PDF tem (0, 0) no canto inferior esquerdo da imagem: world(s, t) = base + s·X + t·Y.
+    const bottomLeft = corners[3];
+    const X = { x: entity.width * entity.u.x, y: entity.width * entity.u.y };
+    const Y = { x: -entity.height * entity.v.x, y: -entity.height * entity.v.y };
+    const scale = this.page.scale;
+    const matrix: [number, number, number, number, number, number] = [X.x * scale, -X.y * scale, Y.x * scale, -Y.y * scale, this.px(bottomLeft.x), this.py(bottomLeft.y)];
+    const clip = entity.clip !== undefined && entity.clip.length >= 3 ? entity.clip.map((point) => imagePixelToWorld(entity, point)) : null;
+
+    this.commands.push({
+      // Imagens ficam por baixo dos preenchimentos, das linhas e dos textos.
+      priority: -1,
+      run: () => {
+        this.pdf.save();
+
+        if (clip !== null) {
+          this.traceOps(polygonOps(clip, true));
+          this.pdf.clip();
+        }
+
+        this.pdf.image(handle, matrix, adjustments.opacity);
+        this.pdf.restore();
+      }
+    });
+
+    if (entity.showFrame !== false) {
+      this.strokeShape(polygonOps(clip ?? corners, true), color, thickness, lineType, false);
+    }
+  }
+
   /** Enfileira a entidade (e o que ela expande) para desenhar; `flush` emite tudo na ordem de empilhamento. */
   addEntity(entity: CadEntity, inherited: Inherited = {}): void {
     const layer = this.layers.get(entity.layerId);
@@ -376,6 +435,9 @@ export class PagePainter {
 
         break;
       }
+      case "image":
+        this.drawImage(entity, color, thickness, lineType);
+        break;
       case "hatch": {
         if (entity.fill === "solid") {
           const loops = hatchFillLoopIndexes(entity).flatMap((index) => polygonOps(flattenHatchLoop(entity.loops[index]!, Math.PI / 90), true));
