@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { imageBoundingBox, imageCorners, imagePixelToWorld, type ImageEntity } from "@cad-web/cad-core";
-import { parseDxfDocumentWithReport } from "./index";
+import { createEmptyDocument, createImageEntity, imageBoundingBox, imageCorners, imagePixelToWorld, mirrorEntity, rotateEntity, type CadDocument, type ImageEntity } from "@cad-web/cad-core";
+import { createDxfExport, parseDxfDocumentWithReport, serializeCadDocumentToDxfModern } from "./index";
 
 const group = (code: number, value: string | number): string => `${code}\n${value}`;
 
@@ -123,5 +123,66 @@ describe("importação de IMAGE e IMAGEDEF", () => {
 
     expect(document.entities).toHaveLength(0);
     expect(report.skipped["IMAGE (quadro inválido)"]).toBe(1);
+  });
+});
+
+describe("exportação de IMAGE e IMAGEDEF (R2000/R2018)", () => {
+  const definition = { id: "img_1", name: "Planta 1.png", path: "C:\\obra\\Planta 1.png", hash: "ab".repeat(32), format: "png" as const, bytes: 10, width: 200, height: 100 };
+  const base = createImageEntity({ id: "e1", layerId: "layer_0", imageId: "img_1", widthPixels: 200, heightPixels: 100, insertion: { x: 10, y: 300 }, width: 400 });
+  const documentWith = (image: ImageEntity, images = [definition]): CadDocument => ({ ...createEmptyDocument("doc"), images, entities: [image] });
+
+  it("ida e volta mantém o quadro, o recorte e os ajustes (R2018 e R2000)", () => {
+    const image: ImageEntity = { ...base, clip: [{ x: 20, y: 10 }, { x: 180, y: 10 }, { x: 100, y: 90 }], brightness: 60, contrast: 40, fade: 25 };
+
+    for (const version of ["R2018", "R2000"] as const) {
+      const text = serializeCadDocumentToDxfModern(documentWith(image), { version, unit: "mm" });
+      const back = parseDxfDocumentWithReport(text).document;
+      const result = back.entities.find((entity): entity is ImageEntity => entity.type === "image")!;
+
+      for (const [index, corner] of imageCorners(result).entries()) {
+        near(corner, imageCorners(image)[index]!);
+      }
+
+      expect(result.width).toBe(200);
+      expect(result.height).toBe(100);
+      expect(result.clip).toEqual(image.clip);
+      expect([result.brightness, result.contrast, result.fade]).toEqual([60, 40, 25]);
+      expect(back.images).toEqual([{ id: "dxf_img_1", name: "Planta 1.png", path: "Planta 1.png", width: 200, height: 100 }]);
+    }
+  });
+
+  it("imagem girada e espelhada volta igual; o caminho gravado é o do arquivo ou o escolhido", () => {
+    const mirrored = mirrorEntity(rotateEntity(base, { x: 0, y: 0 }, 0.4), { x: 0, y: 0 }, { x: 0, y: 1 }) as ImageEntity;
+    const custom = serializeCadDocumentToDxfModern(documentWith(mirrored), { imagePath: (item) => `imagens/${item.name}` });
+    const result = parseDxfDocumentWithReport(custom).document;
+
+    for (const [index, corner] of imageCorners(result.entities[0] as ImageEntity).entries()) {
+      near(corner, imageCorners(mirrored)[index]!);
+    }
+
+    expect(result.images?.[0]?.path).toBe("imagens/Planta 1.png");
+  });
+
+  it("imagem sem o arquivo grava o caminho original; recorte retangular vira dois cantos", () => {
+    const rectangular: ImageEntity = { ...base, clip: [{ x: 10, y: 5 }, { x: 110, y: 5 }, { x: 110, y: 55 }, { x: 10, y: 55 }] };
+    const text = serializeCadDocumentToDxfModern(documentWith(rectangular, [{ id: "img_1", name: "Planta 1.png", path: "C:\\obra\\Planta 1.png" }]));
+
+    expect(text).toContain("C:\\obra\\Planta 1.png");
+    expect(text).toMatch(/\r\n71\r\n1\r\n91\r\n2\r\n/);
+    expect(parseDxfDocumentWithReport(text).document.entities[0]).toMatchObject({ clip: rectangular.clip });
+  });
+
+  it("o quadro oculto volta oculto (RASTERVARIABLES)", () => {
+    const text = serializeCadDocumentToDxfModern(documentWith({ ...base, showFrame: false }));
+
+    expect((parseDxfDocumentWithReport(text).document.entities[0] as ImageEntity).showFrame).toBe(false);
+  });
+
+  it("imagem sem definição no desenho não é gravada e entra no relatório", () => {
+    // O relatório só fica completo depois de consumir os pedaços.
+    const exported = createDxfExport({ ...createEmptyDocument("doc"), entities: [base] });
+    void Array.from(exported.chunks);
+
+    expect(exported.report().skipped["image (invalid geometry)"]).toBe(1);
   });
 });

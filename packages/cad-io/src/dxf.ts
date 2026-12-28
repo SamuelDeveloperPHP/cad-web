@@ -789,8 +789,15 @@ class DxfConverter {
   private readonly imageIdByPath = new Map<string, string>();
   readonly images: CadImageDefinition[] = [];
 
+  // IMAGEFRAME (objeto RASTERVARIABLES, grupo 70): 0 = os quadros das imagens ficam ocultos.
+  private imageFrameVisible = true;
+
   readImageDefinitions(records: ReadonlyArray<DxfRecord>): void {
     for (const record of records) {
+      if (record.type === "RASTERVARIABLES") {
+        this.imageFrameVisible = record.num(70, 1) !== 0;
+      }
+
       const parsed = record.type === "IMAGEDEF" ? readImageDefinition(record.codes, record.values) : null;
 
       if (parsed !== null) {
@@ -844,7 +851,7 @@ class DxfConverter {
       return [];
     }
 
-    return [entity];
+    return [this.imageFrameVisible ? entity : { ...entity, showFrame: false }];
   }
 
   private mline(record: DxfRecord): CadEntity[] {

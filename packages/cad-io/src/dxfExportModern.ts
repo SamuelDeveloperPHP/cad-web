@@ -4,8 +4,10 @@ import {
   type LineType,
   attributeDefinitions,
   attributeInDrawing,
+  collectImageEntities,
   entityBoundingBox,
   findBlockDefinition,
+  imageDefinitionOf,
   hatchFamilies,
   hatchFillLoopIndexes,
   hatchSeedPoint,
@@ -21,8 +23,10 @@ import {
   type BlockReferenceEntity,
   type CadDocument,
   type CadEntity,
+  type CadImageDefinition,
   type CadLayer,
   type CadLayout,
+  type ImageEntity,
   type DimensionEntity,
   type DimensionStyle,
   type HatchEntity,
@@ -77,6 +81,9 @@ export type DxfExportOptions = Readonly<{
   version?: DxfExportVersion;
   unit?: DxfExportUnit;
   dimensions?: DxfExportDimensionMode;
+  // Caminho que cada IMAGEDEF grava para o arquivo de imagem. Sem ele: o nome do arquivo (a imagem fica ao lado do DXF)
+  // e, para uma imagem sem arquivo, o caminho original que o desenho guardava.
+  imagePath?: (definition: CadImageDefinition) => string;
 }>;
 
 export type DxfExportReport = Readonly<{
@@ -332,6 +339,18 @@ function finitePoint(point: Point2D | undefined): point is Point2D {
   return point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y);
 }
 
+// Polígono em pixels que é um retângulo alinhado aos eixos (quatro vértices em dois valores de x e dois de y).
+function axisRectangle(points: ReadonlyArray<Point2D>): Readonly<{ minX: number; minY: number; maxX: number; maxY: number }> | null {
+  if (points.length !== 4) {
+    return null;
+  }
+
+  const xs = [...new Set(points.map((point) => Math.round(point.x * 1e6) / 1e6))];
+  const ys = [...new Set(points.map((point) => Math.round(point.y * 1e6) / 1e6))];
+
+  return xs.length === 2 && ys.length === 2 ? { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) } : null;
+}
+
 function normalizeRadians(value: number): number {
   const normalized = ((value % TWO_PI) + TWO_PI) % TWO_PI;
   return normalized;
@@ -371,6 +390,11 @@ class DxfExporter {
   private exportedViewports = 0;
   private exportedPaperEntities = 0;
   private warnedColor = false;
+  // Arquivos de imagem gravados: o IMAGEDEF de cada definição (handle sob demanda, antes do OBJECTS) e os reatores.
+  private readonly imageFiles = new Map<string, Readonly<{ handle: string; definition: CadImageDefinition; entityHandles: string[]; reactors: string[]; width: number; height: number }>>();
+  private readonly imagePathOf: (definition: CadImageDefinition) => string;
+  private readonly hasImages: boolean;
+  private readonly frameVisible: boolean;
 
   constructor(private readonly document: CadDocument, options: DxfExportOptions) {
     this.modern = (options.version ?? "R2018") === "R2018";
@@ -379,6 +403,11 @@ class DxfExporter {
     this.us = this.p.scale;
     this.nextHandle = this.p.firstFreeHandle;
     this.version = options.version ?? "R2018";
+    const images = collectImageEntities(document);
+    this.hasImages = images.length > 0;
+    // O quadro das imagens é uma variável do desenho (RASTERVARIABLES): oculto só quando nenhuma imagem o mostra.
+    this.frameVisible = images.some((image) => image.showFrame !== false);
+    this.imagePathOf = options.imagePath ?? ((definition) => (definition.hash === undefined ? definition.path ?? definition.name : definition.name));
   }
 
   private readonly version: DxfExportVersion;
@@ -890,15 +919,22 @@ class DxfExporter {
   private writeClasses(): void {
     this.section("CLASSES");
 
-    for (const [name, className] of [["ACDBDICTIONARYWDFLT", "AcDbDictionaryWithDefault"], ["ACDBPLACEHOLDER", "AcDbPlaceHolder"], ["LAYOUT", "AcDbLayout"]] as const) {
+    const classes: Array<readonly [string, string, number, number]> = [["ACDBDICTIONARYWDFLT", "AcDbDictionaryWithDefault", 0, 0], ["ACDBPLACEHOLDER", "AcDbPlaceHolder", 0, 0], ["LAYOUT", "AcDbLayout", 0, 0]];
+
+    if (this.hasImages) {
+      // 90 = indicadores de proxy do AutoCAD; 281 = 1 quando a classe é de entidade.
+      classes.push(["IMAGE", "AcDbRasterImage", 2175, 1], ["IMAGEDEF", "AcDbRasterImageDef", 0, 0], ["IMAGEDEF_REACTOR", "AcDbRasterImageDefReactor", 1, 0], ["RASTERVARIABLES", "AcDbRasterVariables", 0, 0]);
+    }
+
+    for (const [name, className, flags, isEntity] of classes) {
       this.g(0, "CLASS");
       this.g(1, name);
       this.g(2, className);
-      this.g(3, "ObjectDBX Classes");
-      this.g(90, 0);
+      this.g(3, name === "ACDBDICTIONARYWDFLT" || name === "ACDBPLACEHOLDER" || name === "LAYOUT" ? "ObjectDBX Classes" : "ISM");
+      this.g(90, flags);
       this.g(91, 0);
       this.g(280, 0);
-      this.g(281, 0);
+      this.g(281, isEntity);
     }
 
     this.endSection();
@@ -1598,9 +1634,82 @@ class DxfExporter {
         return this.dimension(entity, owner, layer, look) || reject("invalid geometry");
       case "hatch":
         return this.hatch(entity, owner, layer, look) || reject("invalid geometry");
+      case "image":
+        return this.image(entity, owner, layer, look) || reject("invalid geometry");
       default:
         return reject("unsupported type");
     }
+  }
+
+  /**
+   * IMAGE: o quadro (canto inferior esquerdo, vetor de um pixel ao longo da largura e da altura, Y para cima), o recorte em
+   * pixels (da esquerda e de cima, o centro do primeiro pixel é (0, 0)), os ajustes e a ligação com o IMAGEDEF, cujo
+   * arquivo fica à parte. O AutoCAD exige o IMAGEDEF_REACTOR de cada imagem e o dicionário ACAD_IMAGE_DICT.
+   */
+  private image(entity: ImageEntity, owner: string, layer: string, look: Look | undefined): boolean {
+    const definition = imageDefinitionOf(this.document, entity.imageId);
+    const vectors = [entity.origin, entity.u, entity.v];
+
+    if (definition === undefined || !vectors.every(finitePoint) || !(entity.width >= 1) || !(entity.height >= 1)) {
+      return false;
+    }
+
+    let file = this.imageFiles.get(definition.id);
+
+    if (file === undefined) {
+      file = { handle: this.handle(), definition, entityHandles: [], reactors: [], width: definition.width ?? entity.width, height: definition.height ?? entity.height };
+      this.imageFiles.set(definition.id, file);
+    }
+
+    // V do DXF aponta para cima (de baixo para o alto da imagem): é o oposto do v da entidade, com o Y invertido.
+    const vx = -entity.v.x / this.us;
+    const vy = entity.v.y / this.us;
+    const topLeft = { x: this.x(entity.origin.x), y: this.y(entity.origin.y) };
+
+    this.begin("IMAGE", owner, layer, look);
+    const imageHandle = this.lastHandle;
+    const reactor = this.handle();
+    file.entityHandles.push(imageHandle);
+    file.reactors.push(reactor);
+    this.g(100, "AcDbRasterImage");
+    this.g(90, 0);
+    this.gn(10, topLeft.x - entity.height * vx);
+    this.gn(20, topLeft.y - entity.height * vy);
+    this.gn(30, 0);
+    this.gn(11, entity.u.x / this.us);
+    this.gn(21, -entity.u.y / this.us);
+    this.gn(31, 0);
+    this.gn(12, vx);
+    this.gn(22, vy);
+    this.gn(32, 0);
+    this.gn(13, entity.width);
+    this.gn(23, entity.height);
+    this.g(340, file.handle);
+
+    const clip = entity.clip !== undefined && entity.clip.length >= 3 ? entity.clip : null;
+    const rectangle = clip !== null ? axisRectangle(clip) : null;
+
+    this.g(70, clip !== null ? 7 : 3);
+    this.g(280, clip !== null ? 1 : 0);
+    this.g(281, Math.round(entity.brightness ?? 50));
+    this.g(282, Math.round(entity.contrast ?? 50));
+    this.g(283, Math.round(entity.fade ?? 0));
+    this.g(360, reactor);
+
+    // Sem recorte: o retângulo padrão do quadro inteiro. Recorte retangular: dois cantos opostos. Poligonal: fechado.
+    const vertices = clip === null
+      ? [{ x: 0, y: 0 }, { x: entity.width, y: entity.height }]
+      : rectangle !== null ? [{ x: rectangle.minX, y: rectangle.minY }, { x: rectangle.maxX, y: rectangle.maxY }] : [...clip, clip[0]!];
+
+    this.g(71, vertices.length === 2 ? 1 : 2);
+    this.g(91, vertices.length);
+
+    for (const vertex of vertices) {
+      this.gn(14, vertex.x - 0.5);
+      this.gn(24, vertex.y - 0.5);
+    }
+
+    return true;
   }
 
   /**
@@ -2169,7 +2278,32 @@ class DxfExporter {
       }
     };
 
-    dictionary(H.rootDictionary, "0", [["ACAD_GROUP", H.groupDictionary], ["ACAD_LAYOUT", H.layoutDictionary]]);
+    // Imagens: o dicionário dos IMAGEDEF (pelo nome do arquivo, sem repetição) e as variáveis de exibição.
+    const imageDictionary = this.imageFiles.size > 0 ? this.handle() : null;
+    const rasterVariables = this.imageFiles.size > 0 ? this.handle() : null;
+    const imageEntries: Array<readonly [string, string]> = [];
+    const usedImageNames = new Set<string>();
+
+    for (const file of this.imageFiles.values()) {
+      const stem = file.definition.name.replace(/\.[^.]*$/, "");
+      const base = this.cleanName(stem, "IMAGEM");
+      let name = base;
+      let counter = 1;
+
+      while (usedImageNames.has(name.toUpperCase())) {
+        counter += 1;
+        name = `${base}_${counter}`;
+      }
+
+      usedImageNames.add(name.toUpperCase());
+      imageEntries.push([name, file.handle]);
+    }
+
+    dictionary(H.rootDictionary, "0", [
+      ["ACAD_GROUP", H.groupDictionary],
+      ["ACAD_LAYOUT", H.layoutDictionary],
+      ...(imageDictionary !== null && rasterVariables !== null ? [["ACAD_IMAGE_DICT", imageDictionary] as const, ["ACAD_IMAGE_VARS", rasterVariables] as const] : [])
+    ]);
     dictionary(H.groupDictionary, H.rootDictionary, []);
     dictionary(H.layoutDictionary, H.rootDictionary, [["Model", H.modelLayout], ...this.p.layouts.map((plan) => [plan.name, plan.handle] as const)]);
 
@@ -2178,6 +2312,54 @@ class DxfExporter {
       { handle: H.modelLayout, name: "Model", record: H.modelRecord, tab: 0, isModel: true, width: 420, height: 297 },
       ...this.p.layouts.map((plan, index) => ({ handle: plan.handle, name: plan.name, record: plan.record, tab: index + 1, isModel: false, width: plan.width, height: plan.height }))
     ];
+
+    if (imageDictionary !== null && rasterVariables !== null) {
+      dictionary(imageDictionary, H.rootDictionary, imageEntries);
+
+      this.g(0, "RASTERVARIABLES");
+      this.g(5, rasterVariables);
+      this.g(102, "{ACAD_REACTORS");
+      this.g(330, H.rootDictionary);
+      this.g(102, "}");
+      this.g(330, H.rootDictionary);
+      this.g(100, "AcDbRasterVariables");
+      this.g(90, 0);
+      this.g(70, this.frameVisible ? 1 : 0);
+      this.g(71, 1);
+      this.g(72, 3);
+
+      for (const file of this.imageFiles.values()) {
+        this.g(0, "IMAGEDEF");
+        this.g(5, file.handle);
+        this.g(102, "{ACAD_REACTORS");
+        this.g(330, imageDictionary);
+
+        for (const reactor of file.reactors) {
+          this.g(330, reactor);
+        }
+
+        this.g(102, "}");
+        this.g(330, imageDictionary);
+        this.g(100, "AcDbRasterImageDef");
+        this.g(90, 0);
+        this.s(1, this.imagePathOf(file.definition));
+        this.gn(10, file.width);
+        this.gn(20, file.height);
+        this.gn(11, 0.01);
+        this.gn(21, 0.01);
+        this.g(280, 1);
+        this.g(281, 0);
+
+        file.reactors.forEach((reactor, index) => {
+          this.g(0, "IMAGEDEF_REACTOR");
+          this.g(5, reactor);
+          this.g(330, file.entityHandles[index]!);
+          this.g(100, "AcDbRasterImageDefReactor");
+          this.g(90, 2);
+          this.g(330, file.entityHandles[index]!);
+        });
+      }
+    }
 
     for (const { handle, name, record, tab, isModel, width, height } of layouts) {
       this.g(0, "LAYOUT");
