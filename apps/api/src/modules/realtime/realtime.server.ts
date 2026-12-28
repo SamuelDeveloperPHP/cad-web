@@ -9,6 +9,7 @@ import { findUserById } from '../../repositories/users.repo.js';
 import { isSessionStillValid, resolveSession } from '../auth/session.js';
 import { authorizeDrawing, type AuthUser } from '../rbac/access.js';
 import { recordAudit } from '../audit/audit.service.js';
+import { clientIp } from './clientIp.js';
 import { applyJsonDocumentDelta, DeltaError, validateDeltaItems } from './jsonDelta.js';
 import {
   describeLayerViolations,
@@ -71,6 +72,8 @@ export interface RealtimeOptions {
   logger?: Logger;
   /** Origens aceitas no handshake; ausente aceita qualquer uma (dev/testes). */
   allowedOrigins?: readonly string[];
+  /** Quantos proxies ha na frente (mesma regra do HTTP), para a auditoria guardar o endereco do cliente. */
+  trustProxy?: number;
   /** Tempo maximo entre abrir o socket e o `join`. */
   joinTimeoutMs?: number;
   /** Intervalo do ping de vida (e da releitura de permissoes). */
@@ -614,7 +617,7 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       projectName: '',
       projectId: '',
       restrictions: NO_LAYER_RESTRICTIONS,
-      ip: request.socket.remoteAddress,
+      ip: clientIp(request, options.trustProxy),
       userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : undefined,
       joinedAt: Date.now(),
       opCount: 0,

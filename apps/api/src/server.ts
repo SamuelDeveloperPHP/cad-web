@@ -82,6 +82,7 @@ const realtime = createRealtime({
   jwtSecret,
   logger,
   ...(env.corsOrigins ? { allowedOrigins: env.corsOrigins } : {}),
+  ...(env.trustProxy !== undefined ? { trustProxy: env.trustProxy } : {}),
 });
 
 const deps: AppDeps = { db, jwtSecret, rateLimit: true, logger, mailer, appUrl, realtime, observability };

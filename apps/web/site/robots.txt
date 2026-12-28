@@ -1,8 +1,8 @@
-# NexoCAD — https://nexocad.com.br
+# NexoCAD — __SITE_URL__
 # Buscadores e crawlers de IA são bem-vindos nas páginas públicas.
 User-agent: *
 Allow: /
 Disallow: /app
 Disallow: /api
 
-Sitemap: https://nexocad.com.br/sitemap.xml
+Sitemap: __SITE_URL__/sitemap.xml

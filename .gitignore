@@ -14,6 +14,7 @@ backups/
 # Segredos e certificado da homologacao.
 deploy/homolog/.env
 deploy/homolog/certs/
+deploy/vps/.env
 vendor/
 
 # Testes ponta a ponta (Playwright)

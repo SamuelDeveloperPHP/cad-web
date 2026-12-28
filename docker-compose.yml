@@ -68,6 +68,7 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         APP_RELEASE: ${APP_RELEASE:-}
+        SITE_URL: ${PUBLIC_URL:-http://localhost:8085}
     ports:
       - '8085:80'
     depends_on:
