@@ -46,6 +46,8 @@ import {
 } from "./dynamicInput";
 
 const EMPTY_DRAFT: DynamicInputDraft = ["", ""];
+// Fundo do desenho (--cad-bg-dark): cores quase iguais a ele são clareadas na tela.
+const CANVAS_BACKGROUND = "#101214";
 
 type CadCanvasProps = Readonly<{
   cad: CadStore;
@@ -118,7 +120,7 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
       if (store.gridVisible) {
         renderGrid2D(context, store.viewport, screen);
       }
-      return new DocumentRenderJob(context, store.document, store.viewport, DEFAULT_RENDER_STYLE, { screenSize: screen });
+      return new DocumentRenderJob(context, store.document, store.viewport, DEFAULT_RENDER_STYLE, { screenSize: screen, background: CANVAS_BACKGROUND });
     });
   }, []);
 

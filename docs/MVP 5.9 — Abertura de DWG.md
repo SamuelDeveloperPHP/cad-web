@@ -34,6 +34,15 @@ Três ajustes que valem também para DXF:
 - **Unidade**: `parseDxfDocumentWithReport(fonte, { unitlessUnit })` e `report.unitDeclared`.
 - **Texto de várias linhas**: as propriedades de parágrafo (`\p...;`) deixam de vazar no texto.
 
+## Fidelidade: paredes, hachuras e cotas
+
+Ajustes feitos depois da primeira comparação com o Autodesk Viewer (planta de uma casa com objetos do AutoCAD Architecture):
+
+- **Objetos proxy** (`ACAD_PROXY_ENTITY`: paredes, portas, janelas e aberturas do AutoCAD Architecture e de outros programas): entram pelo desenho pronto que o arquivo traz (`cad-io/src/dxfProxy.ts`), como linhas, arcos, círculos, textos e preenchimentos comuns, na camada e cor de cada traço. Antes eram ignorados e a planta abria sem paredes.
+- **Contornos de hachura** com retas que passam dos cantos ou com brechas pequenas (até 2% da diagonal): `hatchOuterLoops` (`cad-geometry`) corta nos cruzamentos, descarta as sobras e usa o contorno externo.
+- **Camada e estilo de cota correntes** (`$CLAYER`, `$DIMSTYLE`): uma cota nova nasce no estilo do desenho. Antes nascia no Standard, pequeno demais para ser visto.
+- **Visibilidade na tela:** cores quase iguais ao fundo (o cinza 250) são clareadas só no canvas do Modelo (`cad-renderer/src/contrast.ts`); o desenho, o PDF, o SVG e o DXF não mudam.
+
 ## App (`apps/web`)
 
 - **Importar DWG/DXF** (menu Importar e ribbon): o formato é reconhecido pelo conteúdo; a conversão roda em um Web Worker e o WebAssembly só é baixado na primeira vez que um DWG é aberto.
@@ -55,6 +64,10 @@ Três ajustes que valem também para DXF:
 - **Não conferido no AutoCAD.** A comparação foi com o LibreDWG e por inspeção na tela; o responsável técnico deve conferir os desenhos que importam.
 - Testado com arquivos **R11/R12** e **2007**. As demais versões que o `acadrust` declara ler não foram testadas com arquivos reais; anteriores ao R11 provavelmente não abrem.
 - Só leitura: o app não grava DWG (exporte em DXF).
-- Imagens raster e outros objetos que o importador DXF não lê continuam de fora; o relatório da importação lista o que foi ignorado.
+- Imagens raster, sólidos 3D (`3DFACE`) e outros objetos que o importador DXF não lê continuam de fora; o relatório da importação lista o que foi ignorado.
+- Objetos proxy viram geometria solta: não dá para editar a parede ou a porta como um objeto só, e um proxy salvo sem os gráficos não aparece.
+- Contornos de hachura degenerados (sem área) ou com brechas grandes continuam descartados.
+- Na planta comparada, o piso dos banheiros aparece azul no Autodesk e verde no editor (a cor da camada); a origem da diferença não foi apurada.
+- Arquivo que declara uma unidade errada (a planta comparada diz polegadas e foi desenhada em milímetros) é convertido pela unidade declarada: as cotas mostram os números certos, mas as coordenadas ficam 25,4 vezes maiores.
 - Padrões de hachura desconhecidos entram só como contorno; polilinhas com ajuste de curva entram pelos vértices; texto com formatação mista fica com a predominante.
 - A biblioteca ainda é nova (versão 0.x): atualizar a versão exige recompilar e rodar os testes sobre os desenhos.

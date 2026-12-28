@@ -186,3 +186,14 @@ describe("unidade de arquivos sem $INSUNITS", () => {
     expect(result.report.unitDeclared).toBe(true);
   });
 });
+
+describe("estilo de cota corrente ($DIMSTYLE)", () => {
+  it("uma cota nova nasce no estilo corrente do arquivo; sem ele, no Standard", () => {
+    const table = `${standardStyle}`;
+    const withHeader = dxf({ dimStyles: table, entities: "" }).replace("0\nENDSEC\n", "9\n$DIMSTYLE\n2\nISO-25\n0\nENDSEC\n");
+    const { document } = parseDxfDocumentWithReport(withHeader);
+
+    expect(document.dimensionStyles.find((style) => style.id === document.activeDimensionStyleId)?.name).toBe("ISO-25");
+    expect(parseDxfDocumentWithReport(dxf({ dimStyles: table, entities: "" })).document.activeDimensionStyleId).toBe("dimstyle_standard");
+  });
+});

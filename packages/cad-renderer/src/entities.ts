@@ -1,3 +1,4 @@
+import { visibleColor } from "./contrast";
 import { hatchFamilies, hatchFillLoopIndexes, hatchPatternFill, pointLabelTexts, resolveDimensionStyle, type CadDocument, type DimensionEntity, type HatchEntity, type PointEntity, type TextEntity } from "@cad-web/cad-core";
 import { estimateTextLineWidth, textLayout, buildLinearDimensionGeometry, buildAlignedDimensionGeometry, buildRadiusDimensionGeometry, buildDiameterDimensionGeometry, buildAngularDimensionGeometry, hatchBulgeArc, hatchLoopBulge, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
 import { worldToScreen } from "./viewport";
@@ -18,15 +19,17 @@ export function renderDimensionEntity(
   context: CanvasRenderingContext2D,
   document: CadDocument,
   entity: DimensionEntity,
-  viewport: Viewport
+  viewport: Viewport,
+  background?: string
 ): void {
   const resolvedStyle = resolveDimensionStyle(document, entity as any);
+  const visible = (color: string) => (background === undefined ? color : visibleColor(color, background));
 
   // A cota usa a cor sobrescrita quando o estilo a define.
   if (resolvedStyle.lineColor) {
-    context.strokeStyle = resolvedStyle.lineColor;
+    context.strokeStyle = visible(resolvedStyle.lineColor);
   } else if (resolvedStyle.color) {
-    context.strokeStyle = resolvedStyle.color;
+    context.strokeStyle = visible(resolvedStyle.color);
   }
 
   const defaultStyle = {
@@ -160,7 +163,7 @@ export function renderDimensionEntity(
     context.fillStyle = "rgba(17, 19, 21, 0.85)"; // A opacidade reduzida mantem o fundo discreto.
     context.fillRect(-textWidth/2 - padding, -fontSizeScreen/2 - padding, textWidth + padding*2, fontSizeScreen + padding*2);
 
-    context.fillStyle = resolvedStyle.textColor || context.strokeStyle;
+    context.fillStyle = resolvedStyle.textColor ? visible(resolvedStyle.textColor) : context.strokeStyle;
     context.fillText(textVal, 0, 0);
 
     context.restore();
