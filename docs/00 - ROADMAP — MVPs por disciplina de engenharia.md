@@ -70,6 +70,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 7.1 ✅ | Carimbo e legenda             | Bloco de carimbo com atributos (projeto, disciplina, revisão, responsável técnico, CREA/CAU)        | cad-core, web-ui                            |
 | 7.2 ✅ | Exportação PDF                | PDF vetorial com escala real, espessuras e tipos de linha; múltiplas folhas                          | cad-io, cad-renderer                        |
 | 7.3 ✅ | Impressão e plot styles       | Tabela de penas (cor → espessura) e impressão pelo navegador                                        | cad-renderer, web-ui                        |
+| 7.4 ✅ | Layouts completos             | Janelas poligonais e com giro de vista, edição do modelo através da janela (pan e zoom dentro dela), layouts no SVG e no DXF R2000/R2018 | cad-geometry, cad-core, cad-tools, cad-renderer, cad-io, web-ui |
 
 ## Fase 5 — SaaS, colaboração e homologação
 
