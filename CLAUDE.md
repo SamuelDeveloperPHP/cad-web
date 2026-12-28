@@ -61,6 +61,7 @@ npm run test:e2e                             # desenhar, salvar, reabrir, export
 
 ## Estado do projeto
 
+- **Topo do editor em uma linha**: abas do ribbon à esquerda, menu CAD e acesso rápido no centro e nome do desenho à direita (`.cad-header`; o `CadTopMenu` entra no `CadRibbon` pela prop `topMenu`); abaixo de 1140 px as abas descem para uma segunda linha. O editor abre vazio na primeira visita (a linha de exemplo saiu do `createInitialDocument`).
 - **Texto em caixa e MLINE na importação DWG/DXF** (`docs/MVP 5.9 — Abertura de DWG.md`, seção "Texto em caixa e multilinhas"): `^J` e os demais códigos de circunflexo são lidos (e escritos na exportação), o MTEXT com largura de caixa é quebrado em linhas (`cad-io/src/textWrap.ts`) e a MLINE vira linhas e polilinhas com o estilo (`cad-io/src/dxfMline.ts`).
 - **Resumo da importação em português** (`docs/MVP 3.26 — Importação DXF.md`): resumo, avisos, itens ignorados e erros do `cad-io`/`cad-dwg` em português (`apps/web/src/services/importReport.ts`); unidades do relatório continuam como identificadores em inglês (`describeDxfUnit` traduz). O resumo da **exportação** DXF segue em inglês.
 - **Tamanho do texto no DXF/DWG** (`docs/MVP 5.9 — Abertura de DWG.md`, seção "Tamanho do texto"): a altura do arquivo é a das maiúsculas e o importador divide por 0,716 em todo texto; os exportadores multiplicam (o R2000/R2018 passou a fazer isso). Texto de várias linhas tem `lineSpacing` (múltiplo da altura; MTEXT do AutoCAD, painel, PDF, SVG e DXF). Arquivos R2000/R2018 exportados antes voltam com o texto maior.

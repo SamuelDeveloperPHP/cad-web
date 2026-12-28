@@ -41,15 +41,7 @@ export function createInitialDocument(): CadDocument {
     activeLayerId: "layer_0",
     dimensionStyles: [standardStyle],
     activeDimensionStyleId: "dimstyle_standard",
-    entities: [
-      {
-        id: "line_seed_001",
-        layerId: "layer_0",
-        type: "line",
-        start: { x: 0, y: 0 },
-        end: { x: 80, y: 35 }
-      }
-    ]
+    entities: []
   };
 }
 
