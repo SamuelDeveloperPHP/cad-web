@@ -46,3 +46,4 @@ export * from "./profile";
 export * from "./gradeLine";
 export * from "./crossSection";
 export * from "./earthwork";
+export * from "./annotation";

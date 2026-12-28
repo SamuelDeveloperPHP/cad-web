@@ -14,6 +14,7 @@ import {
 } from "./documentDelta";
 import { mirrorHatch, moveHatch, rotateHatch, scaleHatch, stretchHatch } from "./hatchEntity";
 import { mirrorViewport, moveViewport, rotateViewport, scaleViewport, stretchViewport } from "./viewport";
+import { moveAnnotation, transformAnnotation } from "./annotations";
 
 export type EntityId = string;
 
@@ -293,7 +294,7 @@ export type ViewportEntity = BaseEntity & Readonly<{
   showFrame?: boolean;
 }>;
 
-export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity | HatchEntity | ViewportEntity | PointEntity;
+export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity | HatchEntity | ViewportEntity | PointEntity | import("./annotations").AnnotationEntity;
 
 // Tamanho do papel de um layout em mm; `format`/`orientation` só informam (o tamanho manda).
 export type LayoutPaper = Readonly<{
@@ -360,6 +361,7 @@ export type GeoReference = Readonly<{
 }>;
 
 export * from "./lineTypes";
+export * from "./annotations";
 export * from "./survey";
 export * from "./roadway";
 export * from "./roadwayDrawing";
@@ -1856,6 +1858,10 @@ export function moveEntity(entity: CadEntity, displacement: Point2D): CadEntity 
     return moveViewport(entity, displacement);
   }
 
+  if (entity.type === "annotation") {
+    return moveAnnotation(entity, displacement);
+  }
+
   return entity;
 }
 
@@ -2002,6 +2008,11 @@ export function rotateEntity(entity: CadEntity, pivot: Point2D, angleRadians: nu
     return rotateViewport(entity, pivot, angleRadians);
   }
 
+  if (entity.type === "annotation") {
+    const matrix = rotationMatrix(angleRadians, pivot);
+    return transformAnnotation(entity, (point) => transformPoint(point, matrix), { keepTextOffset: true });
+  }
+
   if (entity.type === "point") {
     return { ...entity, position: transformPoint(entity.position, rotationMatrix(angleRadians, pivot)) };
   }
@@ -2115,6 +2126,10 @@ export function scaleEntity(entity: CadEntity, pivot: Point2D, factor: number): 
     return scaleViewport(entity, pivot, factor);
   }
 
+  if (entity.type === "annotation") {
+    return transformAnnotation(entity, (point) => transformPoint(point, matrix), { scale: factor });
+  }
+
   if (entity.type === "point") {
     // O ponto só muda de lugar; o rótulo acompanha a escala (altura própria, quando definida).
     return {
@@ -2221,6 +2236,10 @@ export function mirrorEntity(entity: CadEntity, axisStart: Point2D, axisEnd: Poi
 
   if (entity.type === "viewport") {
     return mirrorViewport(entity, matrix);
+  }
+
+  if (entity.type === "annotation") {
+    return transformAnnotation(entity, (point) => transformPoint(point, matrix));
   }
 
   if (entity.type === "spline") {
@@ -2386,6 +2405,25 @@ export function stretchEntity(entity: CadEntity, window: BoundingBox, displaceme
 
   if (entity.type === "viewport") {
     return stretchViewport(entity, window, displacement);
+  }
+
+  if (entity.type === "annotation") {
+    if (entity.kind === "table") {
+      return boundingBoxContainsPoint(window, entity.position) ? { ...entity, position: move(entity.position) } : entity;
+    }
+
+    if (entity.kind === "level") {
+      // Com o ponto cotado na janela a cota vai inteira; só o texto na janela move só o texto.
+      if (boundingBoxContainsPoint(window, entity.position)) return moveAnnotation(entity, displacement);
+
+      return boundingBoxContainsPoint(window, entity.textPoint) ? { ...entity, textPoint: move(entity.textPoint) } : entity;
+    }
+
+    const inside = [entity.start, entity.end, entity.labelPoint].some((point) => point !== undefined && boundingBoxContainsPoint(window, point));
+
+    return inside
+      ? { ...entity, start: move(entity.start), end: move(entity.end), ...(entity.labelPoint !== undefined ? { labelPoint: move(entity.labelPoint) } : {}) }
+      : entity;
   }
 
   if (entity.type === "dimension") {

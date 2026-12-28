@@ -24,6 +24,7 @@ import {
 } from "@cad-web/cad-geometry";
 import { moveHatch, rotateHatch } from "./hatchEntity";
 import { moveViewport, rotateViewport } from "./viewport";
+import { annotationAnchors, moveAnnotation, transformAnnotation } from "./annotations";
 import type {
   AlignedDimensionDef,
   AngularDimensionDef,
@@ -137,6 +138,10 @@ export function cloneCadEntityWithOffset(
 
   if (entity.type === "dimension") {
     return cloneDimensionWithOffset(entity, offset, newId);
+  }
+
+  if (entity.type === "annotation") {
+    return { ...moveAnnotation(entity, offset), id: newId };
   }
 
   // O fallback retorna a entidade inalterada para qualquer tipo futuro nao suportado.
@@ -397,6 +402,10 @@ export function rotateCadEntityAroundCenter(
     return rotateDimensionAroundCenter(entity, center, angleRadians, newId);
   }
 
+  if (entity.type === "annotation") {
+    return { ...transformAnnotation(entity, (point) => rotatePointAroundCenter(point, center, angleRadians), { keepTextOffset: true }), id: newId };
+  }
+
   return entity;
 }
 
@@ -590,6 +599,10 @@ function referencePointForEntity(entity: CadEntity): Point2D {
 
   if (entity.type === "dimension") {
     return referencePointForDimension(entity);
+  }
+
+  if (entity.type === "annotation") {
+    return annotationAnchors(entity)[0]!;
   }
 
   return { x: 0, y: 0 };

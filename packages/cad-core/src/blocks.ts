@@ -21,6 +21,7 @@ import {
   type Point2D
 } from "@cad-web/cad-geometry";
 import { transformHatchByMatrix } from "./hatchEntity";
+import { annotationPrimitives, levelMarkElevation, slopeMarkRise, transformAnnotation, type AnnotationEntity } from "./annotations";
 import { resolveDimensionStyle } from "./index";
 import type {
   ArcEntity,
@@ -186,11 +187,50 @@ export function transformEntityByMatrix(entity: CadEntity, matrix: Matrix2D): Ca
       return transformText(entity, matrix, linear);
     case "hatch":
       return transformHatchByMatrix(entity, matrix);
+    case "annotation":
+      return transformAnnotationByMatrix(entity, matrix, linear);
     case "dimension":
     case "block":
     case "viewport":
       return null;
   }
+}
+
+/**
+ * A anotação continua sendo anotação numa semelhança, com o valor medido na definição (como as cotas). Girada,
+ * uma leitura que depende da vertical do desenho é congelada no valor que tinha. null sob escala X ≠ Y.
+ */
+function transformAnnotationByMatrix(entity: AnnotationEntity, matrix: Matrix2D, linear: Linear): CadEntity | null {
+  if (!isSimilarity(linear)) {
+    return null;
+  }
+
+  const scale = Math.hypot(linear.a, linear.b);
+  const map = (point: Point2D) => transformPoint(point, matrix);
+  const moved = transformAnnotation(entity, map, { scale });
+  // Sem giro nem inversão da vertical (o espelho de eixo vertical mantém o "para cima").
+  const upright = Math.abs(linear.b) <= 1e-9 * scale && Math.abs(linear.c) <= 1e-9 * scale && linear.d > 0;
+
+  if (entity.kind === "level" && moved.kind === "level") {
+    if (entity.value.source !== "reference") return moved;
+
+    const reference = entity.value.reference;
+
+    return {
+      ...moved,
+      value: upright
+        ? { source: "reference", reference: { y: moved.position.y + (reference.y - entity.position.y) * scale, elevation: reference.elevation, metersPerUnit: reference.metersPerUnit / scale } }
+        : { source: "manual", elevation: levelMarkElevation(entity) }
+    };
+  }
+
+  if (entity.kind === "slope" && moved.kind === "slope") {
+    const rise = entity.value.source === "view" && !upright ? slopeMarkRise(entity) : null;
+
+    return { ...moved, metersPerUnit: entity.metersPerUnit / scale, ...(rise !== null ? { value: { source: "manual", rise } } : {}) };
+  }
+
+  return moved;
 }
 
 function transformRectangle(entity: RectangleEntity, matrix: Matrix2D, linear: Linear): CadEntity {
@@ -465,7 +505,11 @@ function keepReadable(entity: CadEntity): CadEntity {
 }
 
 function transformedDimensionParts(entity: DimensionEntity, matrix: Matrix2D, context: BlockAnnotationContext | undefined): ReadonlyArray<CadEntity> {
-  return dimensionPrimitives(entity, context).flatMap((part) => {
+  return transformedParts(dimensionPrimitives(entity, context), matrix);
+}
+
+function transformedParts(parts: ReadonlyArray<CadEntity>, matrix: Matrix2D): ReadonlyArray<CadEntity> {
+  return parts.flatMap((part) => {
     const transformed = transformEntityByMatrix(part, matrix);
     return transformed === null ? [] : [keepReadable(transformed)];
   });
@@ -1106,8 +1150,10 @@ function expandInto(
       continue;
     }
 
-    if (entity.type === "dimension") {
-      transformedDimensionParts(entity, matrix, context).forEach((part, index) => {
+    if (entity.type === "dimension" || entity.type === "annotation") {
+      const parts = entity.type === "dimension" ? transformedDimensionParts(entity, matrix, context) : transformedParts(annotationPrimitives(entity), matrix);
+
+      parts.forEach((part, index) => {
         out.push({ ...part, id: `${idPrefix}~${entity.id}~${index}`, layerId: inheritedLayer } as CadEntity);
         budget.remaining -= 1;
       });
@@ -1217,6 +1263,10 @@ export function explodeBlockReference(
 
     if (transformed !== null) {
       results.push({ ...transformed, id, layerId } as CadEntity);
+    } else if (entity.type === "annotation") {
+      transformedParts(annotationPrimitives(entity), matrix).forEach((part, partIndex) => {
+        results.push({ ...part, id: `${id}_${partIndex}`, layerId } as CadEntity);
+      });
     }
   });
 

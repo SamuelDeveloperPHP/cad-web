@@ -13,6 +13,7 @@ import {
   type BoundingBox,
   type Point2D
 } from "@cad-web/cad-geometry";
+import { annotationPrimitives, type AnnotationEntity } from "./annotations";
 import { expandBlockReference, type BlockAnnotationContext } from "./blocks";
 import { hatchBoundingBox } from "./hatchEntity";
 import { viewportBoundingBox } from "./viewport";
@@ -181,6 +182,10 @@ function computeEntityBoundingBox(entity: CadEntity): BoundingBox {
     return viewportBoundingBox(entity);
   }
 
+  if (entity.type === "annotation") {
+    return annotationBoundingBox(entity);
+  }
+
   if (entity.type === "point") {
     return { minX: entity.position.x, minY: entity.position.y, maxX: entity.position.x, maxY: entity.position.y };
   }
@@ -196,6 +201,21 @@ function computeEntityBoundingBox(entity: CadEntity): BoundingBox {
   }
 
   return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+}
+
+const annotationBoundingBoxCache = new WeakMap<AnnotationEntity, BoundingBox>();
+
+// A anotação ocupa o que o desenho derivado dela ocupa.
+function annotationBoundingBox(entity: AnnotationEntity): BoundingBox {
+  let bounds = annotationBoundingBoxCache.get(entity);
+
+  if (bounds === undefined) {
+    const boxes = annotationPrimitives(entity).map((part) => (part.type === "polyline" ? polylineBoundingBox(part.points) : part.type === "line" ? polylineBoundingBox([part.start, part.end]) : part.type === "circle" ? { minX: part.center.x - part.radius, minY: part.center.y - part.radius, maxX: part.center.x + part.radius, maxY: part.center.y + part.radius } : entityBoundingBox(part)));
+    bounds = boxes.reduce((total, box) => ({ minX: Math.min(total.minX, box.minX), minY: Math.min(total.minY, box.minY), maxX: Math.max(total.maxX, box.maxX), maxY: Math.max(total.maxY, box.maxY) }));
+    annotationBoundingBoxCache.set(entity, bounds);
+  }
+
+  return bounds;
 }
 
 function polylineBoundingBox(points: ReadonlyArray<Point2D>): BoundingBox {
