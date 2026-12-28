@@ -13,6 +13,7 @@ export function describeDrawingImport(fileName: string, report: DxfImportReport,
     title: `${dwg === null ? "DXF" : "DWG"} importado: ${fileName}`,
     lines: [
       `${count(report.entities, "objeto", "objetos")}, ${count(report.blocks, "bloco", "blocos")}, ${count(report.layers, "camada", "camadas")} (unidade: ${describeDxfUnit(report.sourceUnit)}${scale}).`,
+      ...(report.layouts !== undefined && report.layouts > 0 ? [`${count(report.layouts, "layout", "layouts")} de papel com ${count(report.viewports ?? 0, "janela", "janelas")}.`] : []),
       // Os avisos do leitor de DWG vêm da biblioteca de terceiros, que só escreve em inglês.
       ...(dwg === null ? [] : [`Versão do DWG: AutoCAD ${dwg.release}.`, ...dwg.warnings.map((warning) => `Aviso do leitor de DWG (em inglês): ${warning}`)]),
       ...(skipped.length > 0 ? [`Ignorados ou simplificados: ${skipped.join(", ")}.`] : []),

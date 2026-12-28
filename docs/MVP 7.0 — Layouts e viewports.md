@@ -39,9 +39,8 @@ Espaço de papel: **layouts** (pranchas em mm de papel, A0–A4 ou personalizado
 
 ## Limites conhecidos
 
-- Não há edição do modelo *através* da janela (MSPACE, pan/zoom dentro da janela): o enquadramento se muda por escala/centro numéricos no painel ou por “Ir ao modelo”.
-- A janela é sempre um retângulo e não gira; janelas recortadas por polígono não existem.
-- Layouts saem em JSON e PDF; **não** entram no DXF nem no SVG exportados (só o modelo).
+> Os três primeiros limites originais (edição através da janela, janela só retangular e sem giro, layouts fora de DXF/SVG) foram fechados no **MVP 7.4** (`MVP 7.4 — Layouts completos.md`).
+
 - A grade não é desenhada no espaço de papel.
 - A numeração de folhas dos layouts é pontual (ao criar/“Numerar”); não se refaz sozinha ao excluir ou mover.
 - Impressoras reais e conferência no AutoCAD continuam não testadas.

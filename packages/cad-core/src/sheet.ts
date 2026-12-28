@@ -951,7 +951,7 @@ function shortenViewports(entities: ReadonlyArray<CadEntity>, sheet: BlockRefere
   let changed = false;
 
   const next = entities.map((entity) => {
-    if (entity.type !== "viewport") {
+    if (entity.type !== "viewport" || entity.clip !== undefined) {
       return entity;
     }
 

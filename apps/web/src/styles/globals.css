@@ -1964,6 +1964,23 @@ button {
   padding: 5px 8px;
 }
 
+/* Alternador PAPEL / MODELO (MSPACE): em âmbar quando o modelo está sendo editado pela janela. */
+.cad-layout-tab.cad-layout-space {
+  margin-left: 8px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.cad-layout-tab.cad-layout-space.active {
+  border-bottom-color: #f59e0b;
+  color: #f59e0b;
+}
+
+.cad-layout-tab.cad-layout-space:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .cad-layout-info {
   align-self: center;
   padding: 0 10px;

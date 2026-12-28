@@ -5,10 +5,13 @@ import {
   blockReferenceMatrix,
   createEmptyDocument,
   decomposeBlockLinear,
+  entityBoundingBox,
   findBlockDefinition,
   isAttributeDefinition,
+  moveEntity,
   normalizeAttributeTag,
   pointInBlockDefinition,
+  scaleEntity,
   type AttributeDefinitionEntity,
   type AttributeValue,
   type BlockDefinition,
@@ -17,6 +20,7 @@ import {
   type CadDocument,
   type CadEntity,
   type CadLayer,
+  type CadLayout,
   type DimensionEntity,
   type DimensionStyle,
   type TextEntity
@@ -31,6 +35,7 @@ import { decodeProxyGraphic, readProxyGraphicData, type ProxyPrimitive } from ".
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
 import { decodeDxfName, decodeDxfText, parseMtext, DXF_TEXT_CAP_RATIO, DXF_MTEXT_LINE_RATIO } from "./dxfText";
 import { describeDxfUnit } from "./dxfUnitNames";
+import { clipBoundaryPoints, readPaperLayouts, recordStrings, viewportFromDxf, type PaperLayoutInfo } from "./dxfLayouts";
 import { buildMline, parseMline, readMlineStyle, type MlineElementStyle, type MlineStyle } from "./dxfMline";
 import { wrapText } from "./textWrap";
 import { pdfFontName } from "./plot/pdfFonts";
@@ -51,7 +56,9 @@ import { validateCadDocument } from "./json";
  * - MTEXT com largura de caixa é quebrado em linhas na importação.
  * - Atributos: ATTDEF vira definição de atributo, os ATTRIB viram os valores (e ajustes) de cada inserção e
  *   $ATTMODE vira a exibição dos atributos.
- * - Entidades do espaço papel e invisíveis são ignoradas.
+ * - Espaço papel: cada layout (LAYOUT, com os blocos `*Paper_Space[N]` e as entidades com grupo 67) vira um layout do
+ *   documento, em mm de papel, com as janelas (VIEWPORT: escala, centro, giro da vista, recorte poligonal, trava e
+ *   camadas congeladas). Entidades invisíveis são ignoradas.
  */
 
 export class DxfImportError extends Error {
@@ -66,6 +73,9 @@ export type DxfImportReport = Readonly<{
   entities: number;
   blocks: number;
   layers: number;
+  // Layouts de papel importados e, neles, as janelas (VIEWPORT).
+  layouts?: number;
+  viewports?: number;
   // Tipos não suportados ou ignorados, com a contagem.
   skipped: Readonly<Record<string, number>>;
   warnings: ReadonlyArray<string>;
@@ -362,6 +372,8 @@ class DxfConverter {
   readonly pendingAttributes = new WeakMap<BlockReferenceEntity, PendingAttributes>();
   // Nomes da tabela de camadas na ordem do arquivo: os objetos proxy se referem à camada pela posição.
   private readonly layerTable: string[] = [];
+  // Camadas pelo handle (tabela LAYER): as janelas de layout citam as camadas congeladas por handle (grupo 331).
+  private readonly layerNameByHandle = new Map<string, string>();
   // O formato das polilinhas dos objetos proxy muda a partir do DXF 2010 (AC1024).
   atLeast2010 = false;
 
@@ -498,6 +510,11 @@ class DxfConverter {
 
       const name = decodeDxfName(record.str(2) ?? "").trim();
       this.layerTable.push(record.str(2) ?? "0");
+      const layerHandle = record.str(5)?.trim().toUpperCase();
+
+      if (layerHandle !== undefined && layerHandle !== "" && name !== "") {
+        this.layerNameByHandle.set(layerHandle, name);
+      }
 
       if (name === "" || this.layerIds.has(name)) {
         continue;
@@ -579,6 +596,42 @@ class DxfConverter {
     return id;
   }
 
+  // Id da camada pelo nome (registrando-a, como a camada de uma entidade, se a tabela não a trouxe).
+  layerIdOfName(name: string): string {
+    const known = this.layerIds.has(name);
+    const id = this.registerLayer(name);
+
+    if (!known) {
+      this.layers.push({ id, name, color: "#ffffff", visible: true, locked: false, order: this.layers.length });
+    }
+
+    return id;
+  }
+
+  // Camada da janela de layout. A "Defpoints" (que o AutoCAD não plota) é a das janelas sem moldura e não vira camada.
+  viewportLayer(record: DxfRecord): Readonly<{ layerId: string; showFrame: boolean }> {
+    const name = decodeDxfName(record.str(8) ?? "0").trim() || "0";
+
+    if (name.toLowerCase() === "defpoints") {
+      return { layerId: this.layerIdOfName("0"), showFrame: false };
+    }
+
+    return { layerId: this.layerOf(record), showFrame: true };
+  }
+
+  // Camadas congeladas na janela (grupos 331, por handle); handles desconhecidos são ignorados.
+  frozenLayerIds(record: DxfRecord): string[] {
+    const ids = recordStrings(record, 331)
+      .map((handle) => this.layerNameByHandle.get(handle.toUpperCase()))
+      .filter((name): name is string => name !== undefined)
+      .map((name) => this.layerIdOfName(name));
+    return [...new Set(ids)];
+  }
+
+  viewportId(record: DxfRecord): string {
+    return this.nextId("viewport", record);
+  }
+
   ensureDefaultLayer(): void {
     if (!this.layers.some((layer) => layer.id === "layer_0")) {
       this.registerLayer("0");
@@ -655,8 +708,8 @@ class DxfConverter {
 
   // ---- entidades ----
 
-  convert(record: DxfRecord, children: ReadonlyArray<DxfRecord> = []): CadEntity[] {
-    if (record.num(67, 0) === 1) {
+  convert(record: DxfRecord, children: ReadonlyArray<DxfRecord> = [], paper = false): CadEntity[] {
+    if (!paper && record.num(67, 0) === 1) {
       this.skip("objetos das folhas (espaço papel)");
       return [];
     }
@@ -1808,19 +1861,46 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   }
 
   const objects = sections.get("OBJECTS");
+  const objectRecords = objects !== undefined ? splitRecords(groups, objects.start, objects.end) : [];
 
   if (objects !== undefined) {
-    converter.readMlineStyles(splitRecords(groups, objects.start, objects.end));
+    converter.readMlineStyles(objectRecords);
   }
 
   const tables = sections.get("TABLES");
+  const tableRecords = tables !== undefined ? splitRecords(groups, tables.start, tables.end) : [];
 
   if (tables !== undefined) {
-    const records = splitRecords(groups, tables.start, tables.end);
-    converter.readStyleTable(records);
-    converter.readDimStyleTable(records);
-    converter.readLayerTable(records);
+    converter.readStyleTable(tableRecords);
+    converter.readDimStyleTable(tableRecords);
+    converter.readLayerTable(tableRecords);
   }
+
+  // Espaço papel: os layouts (objetos LAYOUT) e o registro de bloco de cada `*Paper_Space[N]`; as entidades do papel
+  // vêm da seção ENTITIES (grupo 67 = 1) e dos blocos `*Paper_Space`, agrupadas pelo layout dono.
+  const paperLayouts = readPaperLayouts(objectRecords);
+  const layoutByRecord = new Map(paperLayouts.map((layout) => [layout.record, layout] as const));
+  const layoutByName = new Map(paperLayouts.map((layout) => [layout.name.toLowerCase(), layout] as const));
+  const recordHandleByName = new Map<string, string>();
+
+  for (const record of tableRecords) {
+    if (record.type === "BLOCK_RECORD") {
+      recordHandleByName.set(decodeDxfName(record.str(2) ?? "").trim().toLowerCase(), (record.str(5) ?? "").trim().toUpperCase());
+    }
+  }
+
+  type PaperItem = Readonly<{ record: DxfRecord; children: ReadonlyArray<DxfRecord> }>;
+  // Chave: handle do registro de bloco do layout; "" = papel sem objeto LAYOUT (arquivo R12).
+  const paperItems = new Map<string, PaperItem[]>();
+  const addPaperItem = (item: PaperItem, ownerHandle: string): void => {
+    const own = ownerHandle !== "" ? ownerHandle : (item.record.str(330) ?? "").trim().toUpperCase();
+    const named = layoutByName.get(decodeDxfName(item.record.str(410) ?? "").trim().toLowerCase());
+    const layout = layoutByRecord.get(own) ?? named ?? paperLayouts[0];
+    const key = layout?.record ?? "";
+    const list = paperItems.get(key) ?? [];
+    list.push(item);
+    paperItems.set(key, list);
+  };
 
   const header = readHeaderVariables(groups, sections.get("HEADER"));
   converter.readHeaderDimStyle(header);
@@ -1852,6 +1932,14 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
       const name = decodeDxfName(record.str(2) ?? record.str(3) ?? "").trim();
       const lower = name.toLowerCase();
 
+      if (lower.startsWith("*paper_space")) {
+        const ownerHandle = (record.str(330) ?? recordHandleByName.get(lower) ?? "").trim().toUpperCase();
+
+        for (const item of entityStream(records.slice(index + 1, end))) {
+          addPaperItem(item, ownerHandle);
+        }
+      }
+
       if (name !== "" && !IGNORED_BLOCK_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
         const basePoint = { x: record.num(10, 0) * scale, y: -record.num(20, 0) * scale };
         const entities: CadEntity[] = [];
@@ -1882,6 +1970,11 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
 
   if (entitiesSection !== undefined) {
     for (const { record, children } of entityStream(splitRecords(groups, entitiesSection.start, entitiesSection.end))) {
+      if (record.num(67, 0) === 1) {
+        addPaperItem({ record, children }, "");
+        continue;
+      }
+
       entities.push(...converter.convert(record, children).filter(isValidEntity));
     }
   }
@@ -1919,7 +2012,150 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   // O texto fixo de cada cota só fica se diferir do valor medido; senão a cota continua recalculando.
   const finalDimensions = (list: ReadonlyArray<CadEntity>) => list.map((entity) => (entity.type === "dimension" ? normalizeDimensionText(styled, entity) : entity));
   const finalEntities = finalDimensions(cleanedEntities);
-  const finalBlocks = dropUnusedAnonymousBlocks(cleanedBlocks.map((block) => ({ ...block, entities: finalDimensions(block.entities) })), finalEntities);
+
+  // Layouts de papel: as entidades (converidas como as do modelo) vão para mm de papel — escala da unidade do papel
+  // sobre a do modelo, Y medido da base da folha e margem não imprimível — e cada VIEWPORT vira uma janela de layout.
+  const layouts: CadLayout[] = [];
+  const usedLayoutNames = new Set<string>();
+  let importedViewports = 0;
+
+  const buildLayout = (info: PaperLayoutInfo | null, items: ReadonlyArray<PaperItem>): CadLayout | null => {
+    const clipHandles = new Set<string>();
+
+    for (const { record } of items) {
+      const handle = record.type === "VIEWPORT" ? (record.str(340) ?? "").trim().toUpperCase() : "";
+
+      if (handle !== "" && handle !== "0") {
+        clipHandles.add(handle);
+      }
+    }
+
+    const clipPoints = new Map<string, Point2D[]>();
+    type Piece = Readonly<{ entities: CadEntity[] } | { viewport: DxfRecord }>;
+    const pieces: Piece[] = [];
+
+    for (const { record, children } of items) {
+      if (record.type === "VIEWPORT") {
+        pieces.push({ viewport: record });
+        continue;
+      }
+
+      // A entidade de recorte de uma janela é a própria janela; não entra como desenho do papel.
+      const handle = (record.str(5) ?? "").trim().toUpperCase();
+      const points = handle !== "" && clipHandles.has(handle) ? clipBoundaryPoints(record, children) : null;
+
+      if (points !== null) {
+        clipPoints.set(handle, points);
+        continue;
+      }
+
+      pieces.push({ entities: resolve(converter.convert(record, children, true).filter(isValidEntity)) });
+    }
+
+    let paper = info;
+
+    if (paper === null) {
+      // Sem objeto LAYOUT (R12): a folha é a caixa das entidades, e o papel usa a unidade do desenho.
+      let maxX = 0;
+      let minY = 0;
+
+      for (const piece of pieces) {
+        for (const entity of "entities" in piece ? piece.entities : []) {
+          try {
+            const box = entityBoundingBox(entity, cleanedBlocks);
+            maxX = Math.max(maxX, box.maxX);
+            minY = Math.min(minY, box.minY);
+          } catch {
+            // Entidade sem caixa calculável: não conta para o tamanho da folha.
+          }
+        }
+      }
+
+      paper = { handle: "", name: "Layout1", tab: 1, record: "", widthMm: Math.max(100, Math.ceil(maxX)), heightMm: Math.max(100, Math.ceil(-minY)), unitMm: scale, offsetX: 0, offsetBottom: 0 };
+    }
+
+    const factor = paper.unitMm / scale;
+    const displacement = { x: paper.offsetX, y: paper.heightMm - paper.offsetBottom };
+    const placed = (entity: CadEntity): CadEntity => moveEntity(Math.abs(factor - 1) > 1e-12 ? scaleEntity(entity, { x: 0, y: 0 }, factor) : entity, displacement);
+    const layoutEntities: CadEntity[] = [];
+    let viewportCount = 0;
+
+    for (const piece of pieces) {
+      if ("entities" in piece) {
+        layoutEntities.push(...finalDimensions(piece.entities.map(placed)));
+        continue;
+      }
+
+      const { layerId, showFrame } = converter.viewportLayer(piece.viewport);
+      const handle = (piece.viewport.str(340) ?? "").trim().toUpperCase();
+      const result = viewportFromDxf(piece.viewport, {
+        id: converter.viewportId(piece.viewport),
+        layerId,
+        showFrame,
+        frozenLayerIds: converter.frozenLayerIds(piece.viewport),
+        paper,
+        modelScale: scale,
+        clip: clipPoints.get(handle) ?? null
+      });
+
+      if (result.kind === "skip") {
+        converter.skip(result.reason);
+      } else if (result.kind === "viewport") {
+        layoutEntities.push(result.viewport);
+        viewportCount += 1;
+
+        if (result.clipRejected) {
+          converter.warn(`O recorte de uma janela do layout "${paper.name}" se cruza ou é inválido; a janela foi importada como retângulo.`);
+        } else if (handle !== "" && handle !== "0" && !clipPoints.has(handle)) {
+          converter.warn(`Uma janela do layout "${paper.name}" tem recorte que não é uma polilinha ou um círculo; ela foi importada como retângulo.`);
+        }
+      }
+    }
+
+    // Layout só com a janela principal (o vazio que o AutoCAD cria em todo desenho) não vira layout.
+    if (layoutEntities.length === 0) {
+      return null;
+    }
+
+    importedViewports += viewportCount;
+    const base = paper.name.trim() === "" ? "Layout" : paper.name.trim();
+    let name = base;
+    let suffix = 2;
+
+    while (usedLayoutNames.has(name.toLowerCase())) {
+      name = `${base} (${suffix})`;
+      suffix += 1;
+    }
+
+    usedLayoutNames.add(name.toLowerCase());
+    return {
+      id: `dxf_layout_${layouts.length + 1}`,
+      name,
+      paper: { widthMm: paper.widthMm, heightMm: paper.heightMm, format: "custom", orientation: paper.widthMm >= paper.heightMm ? "landscape" : "portrait" },
+      entities: layoutEntities
+    };
+  };
+
+  for (const info of paperLayouts) {
+    const layout = buildLayout(info, paperItems.get(info.record) ?? []);
+
+    if (layout !== null) {
+      layouts.push(layout);
+    }
+  }
+
+  if (paperItems.has("")) {
+    const layout = buildLayout(null, paperItems.get("")!);
+
+    if (layout !== null) {
+      layouts.push(layout);
+    }
+  }
+
+  const finalBlocks = dropUnusedAnonymousBlocks(
+    cleanedBlocks.map((block) => ({ ...block, entities: finalDimensions(block.entities) })),
+    [...finalEntities, ...layouts.flatMap((layout) => layout.entities)]
+  );
 
   const document: CadDocument = {
     ...styled,
@@ -1930,6 +2166,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     activeLayerId: converter.currentLayerId(header.get("$CLAYER")),
     activeDimensionStyleId: converter.currentDimStyleId(header.get("$DIMSTYLE")) ?? styled.activeDimensionStyleId,
     ...(finalBlocks.length > 0 ? { blocks: finalBlocks } : {}),
+    ...(layouts.length > 0 ? { layouts } : {}),
     entities: finalEntities
   };
 
@@ -1941,6 +2178,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
       entities: finalEntities.length,
       blocks: finalBlocks.length,
       layers: converter.layers.length,
+      ...(layouts.length > 0 ? { layouts: layouts.length, viewports: importedViewports } : {}),
       skipped: converter.skippedReport,
       warnings: converter.warningList,
       sourceUnit: unit?.name ?? "unspecified",

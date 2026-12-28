@@ -90,7 +90,7 @@ export function CadTopMenu(props: CadTopMenuProps) {
             </button>
             <div className="cad-qat-dropdown" role="menu">
               <button type="button" role="menuitem" onClick={props.onSave}>Exportar JSON</button>
-              <button type="button" role="menuitem" onClick={props.onExportSvg}>Exportar SVG</button>
+              <button type="button" role="menuitem" onClick={props.onExportSvg} title="No Modelo, o desenho inteiro; com um layout aberto, a folha dele">Exportar SVG</button>
               <button type="button" role="menuitem" onClick={props.onExportDxf}>Exportar DXF…</button>
               <button type="button" role="menuitem" onClick={props.onPlot}>Exportar PDF…</button>
             </div>

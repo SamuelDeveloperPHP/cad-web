@@ -1,6 +1,6 @@
-import { AddLayoutCommand, CommandHistory, createEmptyDocument, createLayout, type CadDocument, type ViewportEntity } from "@cad-web/cad-core";
+import { AddLayoutCommand, CommandHistory, createEmptyDocument, createLayout, withViewportOutline, type CadDocument, type ViewportEntity } from "@cad-web/cad-core";
 import { describe, expect, it } from "vitest";
-import { LayoutRenderJob, viewportContentViewport } from "./layoutRender";
+import { LayoutRenderJob, viewportContentViewport, viewportFromContentViewport, viewportTwistPivot } from "./layoutRender";
 import { worldToScreen } from "./viewport";
 
 // Canvas simulado: guarda os retângulos de recorte, os traços (com o recorte ativo) e as pilhas de estado.
@@ -10,7 +10,8 @@ function createContext() {
   const fills: number[][] = [];
   const stack: Array<number[] | null> = [];
   let activeClip: number[] | null = null;
-  let lastRect: number[] = [];
+  let path: number[][] = [];
+  const rotations: number[] = [];
   let firstPoint: number[] = [];
   let depth = 0;
   const state: Record<string, unknown> = {};
@@ -21,17 +22,25 @@ function createContext() {
       if (typeof key === "string" && key in state) return state[key];
       if (key === "save") return () => { depth += 1; stack.push(activeClip); };
       if (key === "restore") return () => { depth -= 1; activeClip = stack.pop() ?? null; };
-      if (key === "rect") return (...args: number[]) => { lastRect = args; };
-      if (key === "clip") return () => { activeClip = lastRect; clips.push(lastRect); };
+      if (key === "beginPath") return () => { path = []; };
+      if (key === "rect") return (x: number, y: number, w: number, h: number) => { path.push([x, y], [x + w, y + h]); };
+      if (key === "lineTo") return (x: number, y: number) => { path.push([x, y]); };
+      if (key === "rotate") return (angle: number) => { rotations.push(angle); };
+      if (key === "clip") return () => {
+        const xs = path.map((point) => point[0]!);
+        const ys = path.map((point) => point[1]!);
+        activeClip = [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+        clips.push(activeClip);
+      };
       if (key === "fillRect") return (...args: number[]) => { fills.push(args); };
-      if (key === "moveTo") return (x: number, y: number) => { firstPoint = [x, y]; };
+      if (key === "moveTo") return (x: number, y: number) => { firstPoint = [x, y]; path.push([x, y]); };
       if (key === "stroke") return () => { strokes.push({ start: firstPoint, clip: activeClip }); };
       if (key === "measureText") return () => ({ width: 10 });
       return () => undefined;
     },
     set(_o, key, value) { state[String(key)] = value; return true; }
   }) as unknown as CanvasRenderingContext2D;
-  return { context, clips, strokes, fills, depth: () => depth };
+  return { context, clips, strokes, fills, rotations, depth: () => depth };
 }
 
 function setup(): { document: CadDocument; vp: ViewportEntity } {
@@ -57,6 +66,40 @@ describe("desenho de layout", () => {
     expect(viewportContentViewport(vp, "m", paper).scale).toBeCloseTo(30, 9);
   });
 
+  it("o enquadramento desejado do modelo volta como escala e centro da janela (ida e volta)", () => {
+    const { vp } = setup();
+    const paper = { origin: { x: -10, y: -20 }, scale: 3 };
+    const content = viewportContentViewport(vp, "mm", paper);
+    const same = viewportFromContentViewport(vp, "mm", paper, content);
+
+    expect(same?.scale).toBeCloseTo(vp.scale, 12);
+    expect(same?.center.x).toBeCloseTo(vp.center.x, 6);
+    expect(same?.center.y).toBeCloseTo(vp.center.y, 6);
+
+    // Dar zoom de 2× em volta de um ponto da tela: o ponto do modelo sob ele continua sob ele na janela atualizada.
+    const pivot = { x: 150, y: 120 };
+    const before = { x: content.origin.x + pivot.x / content.scale, y: content.origin.y + pivot.y / content.scale };
+    const zoomed = { scale: content.scale * 2, origin: { x: before.x - pivot.x / (content.scale * 2), y: before.y - pivot.y / (content.scale * 2) } };
+    const next = viewportFromContentViewport(vp, "mm", paper, zoomed)!;
+    const moved = { ...vp, ...next };
+    const again = viewportContentViewport(moved, "mm", paper);
+
+    expect(next.scale).toBeCloseTo(vp.scale * 2, 12);
+    expect(again.scale).toBeCloseTo(zoomed.scale, 12);
+    expect(again.origin.x).toBeCloseTo(zoomed.origin.x, 6);
+    expect(again.origin.y).toBeCloseTo(zoomed.origin.y, 6);
+  });
+
+  it("limita a escala da janela e recusa enquadramentos inválidos", () => {
+    const { vp } = setup();
+    const paper = { origin: { x: 0, y: 0 }, scale: 1 };
+
+    expect(viewportFromContentViewport(vp, "mm", paper, { origin: { x: 0, y: 0 }, scale: 1e9 })?.scale).toBe(1000);
+    expect(viewportFromContentViewport(vp, "mm", paper, { origin: { x: 0, y: 0 }, scale: 1e-12 })?.scale).toBe(1e-6);
+    expect(viewportFromContentViewport(vp, "mm", paper, { origin: { x: 0, y: 0 }, scale: Number.NaN })).toBeNull();
+    expect(viewportFromContentViewport(vp, "mm", { origin: { x: 0, y: 0 }, scale: 0 }, { origin: { x: 0, y: 0 }, scale: 1 })).toBeNull();
+  });
+
   it("desenha papel, entidades e a janela recortada, e restaura o estado do canvas", () => {
     const { document } = setup();
     const layout = document.layouts![0]!;
@@ -74,6 +117,31 @@ describe("desenho de layout", () => {
     // O traço do modelo sai dentro do recorte da janela.
     const inViewport = strokes.filter((stroke) => stroke.clip !== null && stroke.clip[0] === 20);
     expect(inViewport.length).toBeGreaterThan(0);
+  });
+
+  it("a janela poligonal recorta pelo contorno e a vista girada roda em volta da âncora", () => {
+    const { document, vp } = setup();
+    const polygon = withViewportOutline({ ...vp, twist: Math.PI / 2 }, [{ x: 10, y: 10 }, { x: 110, y: 10 }, { x: 60, y: 90 }]);
+    const layout = { ...document.layouts![0]!, entities: document.layouts![0]!.entities.map((entity) => (entity.id === "vp" ? polygon : entity)) };
+    const { context, clips, rotations, strokes, depth } = createContext();
+    const job = new LayoutRenderJob(context, document, layout, { origin: { x: 0, y: 0 }, scale: 2 }, undefined, { screenSize: { width: 1000, height: 800 } });
+
+    expect(job.step()).toBe(true);
+    expect(depth()).toBe(0);
+    // Caixa do triângulo em pixels (10 mm → 20 px; 100 mm de largura → 200 px).
+    expect(clips.some((rect) => rect[0] === 20 && rect[1] === 20 && rect[2] === 200 && rect[3] === 160)).toBe(true);
+    expect(rotations).toEqual([Math.PI / 2]);
+    expect(strokes.length).toBeGreaterThan(0);
+  });
+
+  it("o viewport do conteúdo usa a âncora e o ponto do modelo no centro cai nela", () => {
+    const { vp } = setup();
+    const anchored = { ...vp, anchor: { x: 50, y: 40 } };
+    const paper = { origin: { x: 0, y: 0 }, scale: 2 };
+    const onScreen = worldToScreen(anchored.center, viewportContentViewport(anchored, "mm", paper));
+
+    expect(onScreen).toEqual({ x: 100, y: 80 });
+    expect(viewportTwistPivot(anchored, paper)).toEqual({ x: 100, y: 80 });
   });
 
   it("cancelar interrompe e deixa o estado equilibrado", () => {

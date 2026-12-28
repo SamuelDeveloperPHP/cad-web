@@ -76,6 +76,8 @@ export class PdfPage {
     this.emit(`${pdfNumber(x1)} ${pdfNumber(y1)} ${pdfNumber(x2)} ${pdfNumber(y2)} ${pdfNumber(x3)} ${pdfNumber(y3)} c`);
   }
   closePath(): void { this.emit("h"); }
+  // Matriz de transformação (cm) aplicada ao que vem depois, até o restore.
+  concat(a: number, b: number, c: number, d: number, e: number, f: number): void { this.emit(`${pdfNumber(a)} ${pdfNumber(b)} ${pdfNumber(c)} ${pdfNumber(d)} ${pdfNumber(e)} ${pdfNumber(f)} cm`); }
   rect(x: number, y: number, width: number, height: number): void { this.emit(`${pdfNumber(x)} ${pdfNumber(y)} ${pdfNumber(width)} ${pdfNumber(height)} re`); }
   stroke(): void { this.emit("S"); }
   fill(evenOdd = false): void { this.emit(evenOdd ? "f*" : "f"); }

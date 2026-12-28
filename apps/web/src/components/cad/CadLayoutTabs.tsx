@@ -1,5 +1,6 @@
 import { Copy, Hash, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { viewportScaleLabel } from "@cad-web/cad-core";
 import { loadSheetNumbering } from "../../services/sheetNumberingStore";
 import type { CadStore } from "../../state/useCadStore";
 
@@ -83,7 +84,23 @@ export function CadLayoutTabs({ cad, onNew }: { cad: CadStore; onNew(): void }) 
       <button type="button" className="cad-layout-tab add" title="Novo layout" aria-label="Novo layout" onClick={onNew} disabled={cad.blockEdit !== null}>
         <Plus size={13} />
       </button>
-      {active !== null && <span className="cad-layout-info">Papel {active.paper.widthMm} × {active.paper.heightMm} mm · unidades em mm de papel</span>}
+      {active !== null && (
+        <button
+          type="button"
+          className={`cad-layout-tab cad-layout-space${cad.activeViewport !== null ? " active" : ""}`}
+          aria-pressed={cad.activeViewport !== null}
+          disabled={!active.entities.some((entity) => entity.type === "viewport") || cad.blockEdit !== null}
+          title={cad.activeViewport !== null ? "Editando o modelo através da janela (MSPACE). Clique para voltar ao papel (PSPACE)." : "Editando o papel. Clique para editar o modelo pela janela (MSPACE); duplo clique numa janela também a ativa."}
+          onClick={() => (cad.activeViewport !== null ? cad.leaveModelSpace() : cad.enterModelSpace())}
+        >
+          {cad.activeViewport !== null ? "MODELO" : "PAPEL"}
+        </button>
+      )}
+      {active !== null && (
+        <span className="cad-layout-info">
+          {cad.activeViewport !== null ? `Janela ativa ${viewportScaleLabel(cad.activeViewport.scale)}${cad.activeViewport.locked === true ? " (travada)" : ""} · unidades do modelo` : `Papel ${active.paper.widthMm} × ${active.paper.heightMm} mm · unidades em mm de papel`}
+        </span>
+      )}
     </nav>
   );
 }

@@ -38,6 +38,9 @@ export type RenderJobOptions = Readonly<{
   screenSize?: ScreenSize;
   // Cor do fundo da tela: cores quase iguais a ela são ajustadas para continuarem visíveis. Sem ela, nada muda.
   background?: string;
+  // Parte do modelo (unidades do desenho) a desenhar; sem ela, a que cabe na tela. Serve às janelas de layout, cujo
+  // recorte pode estar girado em relação à tela.
+  visibleWorld?: BoundingBox;
 }>;
 
 type StrokeBucket = {
@@ -114,12 +117,15 @@ export class DocumentRenderJob {
     const width = options.screenSize?.width ?? context.canvas.width;
     const height = options.screenSize?.height ?? context.canvas.height;
     const margin = VIEW_MARGIN_PX / viewport.scale;
-    this.viewBounds = {
-      minX: viewport.origin.x - margin,
-      minY: viewport.origin.y - margin,
-      maxX: viewport.origin.x + width / viewport.scale + margin,
-      maxY: viewport.origin.y + height / viewport.scale + margin
-    };
+    this.viewBounds =
+      options.visibleWorld === undefined
+        ? {
+            minX: viewport.origin.x - margin,
+            minY: viewport.origin.y - margin,
+            maxX: viewport.origin.x + width / viewport.scale + margin,
+            maxY: viewport.origin.y + height / viewport.scale + margin
+          }
+        : { minX: options.visibleWorld.minX - margin, minY: options.visibleWorld.minY - margin, maxX: options.visibleWorld.maxX + margin, maxY: options.visibleWorld.maxY + margin };
 
     this.result = {
       visibleEntities: 0,

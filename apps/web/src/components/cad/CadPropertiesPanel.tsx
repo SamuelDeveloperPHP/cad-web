@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { restrictedLayerIds, VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportScale, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { restrictedLayerIds, VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportToBounds, isClippedViewport, viewportToRectangle, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
 import { HATCH_PATTERNS, formatDecimal, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
 import { downloadCoordinateTableCsv } from "../../services/surveyFiles";
 import { workingLengthFormat } from "../../services/workingUnits";
@@ -1012,6 +1012,9 @@ function ViewportProperties({ cad, viewport, locked, onUpdate }: { cad: CadStore
   const readOnly = locked || viewport.locked === true;
   const [custom, setCustom] = useState(false);
 
+  const clipped = isClippedViewport(viewport);
+  const twistDegrees = worldRadiansToVisualDegrees(viewport.twist ?? 0);
+
   const fit = () => {
     const bounds = documentBoundingBox(cad.modelDocument);
 
@@ -1019,7 +1022,22 @@ function ViewportProperties({ cad, viewport, locked, onUpdate }: { cad: CadStore
       return;
     }
 
-    onUpdate({ scale: fitViewportScale(viewport.width, viewport.height, bounds, cad.modelDocument.units), center: { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 } });
+    // O ajuste considera o giro da vista e, na janela poligonal, o contorno (o cálculo mora no kernel).
+    onUpdate(fitViewportToBounds(viewport, bounds, cad.modelDocument.units));
+  };
+
+  // Giro da vista em graus, positivo anti-horário na tela como no AutoCAD; zero tira o campo do desenho.
+  const setTwist = (text: string) => {
+    const degrees = Number(text.replace(",", "."));
+
+    if (!Number.isFinite(degrees)) {
+      return;
+    }
+
+    const radians = ((visualDegreesToWorldRadians(degrees) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const { twist: _twist, ...rest } = viewport;
+    const near = Math.min(radians, Math.PI * 2 - radians) < 1e-9;
+    cad.executeCommand(new ReplaceEntityCommand(viewport, [near ? rest : { ...rest, twist: radians }], "Changes the view twist of a layout viewport."));
   };
 
   return (
@@ -1053,10 +1071,15 @@ function ViewportProperties({ cad, viewport, locked, onUpdate }: { cad: CadStore
       )}
       <PropertyRow label={`Centro X (${model.unit})`}><PropertyInput value={model.format(viewport.center.x)} readOnly={readOnly} type="number" onChange={(text) => onUpdate({ center: { ...viewport.center, x: model.parse(text, viewport.center.x) } })} /></PropertyRow>
       <PropertyRow label={`Centro Y (${model.unit})`}><PropertyInput value={model.format(viewport.center.y === 0 ? 0 : -viewport.center.y)} readOnly={readOnly} type="number" onChange={(text) => { const y = model.parse(text, viewport.center.y === 0 ? 0 : -viewport.center.y); onUpdate({ center: { ...viewport.center, y: y === 0 ? 0 : -y } }); }} /></PropertyRow>
-      <PropertyRow label="X (mm)"><PropertyInput value={paper.format(viewport.x)} type="number" onChange={(text) => onUpdate({ x: paper.parse(text, viewport.x) })} /></PropertyRow>
-      <PropertyRow label="Y (mm)"><PropertyInput value={paper.format(viewport.y)} type="number" onChange={(text) => onUpdate({ y: paper.parse(text, viewport.y) })} /></PropertyRow>
-      <PropertyRow label="Largura (mm)"><PropertyInput value={paper.format(viewport.width)} type="number" onChange={(text) => { const width = paper.parse(text, viewport.width); if (width >= 1) onUpdate({ width }); }} /></PropertyRow>
-      <PropertyRow label="Altura (mm)"><PropertyInput value={paper.format(viewport.height)} type="number" onChange={(text) => { const height = paper.parse(text, viewport.height); if (height >= 1) onUpdate({ height }); }} /></PropertyRow>
+      <PropertyRow label="Giro da vista (°)"><PropertyInput value={twistDegrees.toFixed(2)} readOnly={readOnly} type="number" onChange={setTwist} /></PropertyRow>
+      <PropertyRow label="Forma">
+        <span style={{ fontSize: '11px' }}>{clipped ? `Poligonal (${viewport.clip!.length} vértices)` : "Retangular"}</span>
+      </PropertyRow>
+      {/* Na janela poligonal a caixa é consequência do contorno: mexer nela sem o contorno o desfaria, então só se lê. */}
+      <PropertyRow label="X (mm)"><PropertyInput value={paper.format(viewport.x)} type="number" readOnly={clipped} onChange={(text) => onUpdate({ x: paper.parse(text, viewport.x) })} /></PropertyRow>
+      <PropertyRow label="Y (mm)"><PropertyInput value={paper.format(viewport.y)} type="number" readOnly={clipped} onChange={(text) => onUpdate({ y: paper.parse(text, viewport.y) })} /></PropertyRow>
+      <PropertyRow label="Largura (mm)"><PropertyInput value={paper.format(viewport.width)} type="number" readOnly={clipped} onChange={(text) => { const width = paper.parse(text, viewport.width); if (width >= 1) onUpdate({ width }); }} /></PropertyRow>
+      <PropertyRow label="Altura (mm)"><PropertyInput value={paper.format(viewport.height)} type="number" readOnly={clipped} onChange={(text) => { const height = paper.parse(text, viewport.height); if (height >= 1) onUpdate({ height }); }} /></PropertyRow>
       <PropertyRow label="Travada">
         <input type="checkbox" aria-label="Janela travada" checked={viewport.locked === true} onChange={(event) => onUpdate({ locked: event.target.checked })} />
       </PropertyRow>
@@ -1085,6 +1108,19 @@ function ViewportProperties({ cad, viewport, locked, onUpdate }: { cad: CadStore
         <button type="button" className="cad-cloud-btn" disabled={readOnly || cad.modelDocument.entities.length === 0} onClick={fit} title="Escolhe a maior escala padrão em que o modelo cabe e o centraliza">Ajustar à extensão</button>
         <button type="button" className="cad-cloud-btn" onClick={() => cad.goToViewportModel(viewport)} title="Abre o Modelo enquadrando o que esta janela mostra">Ir ao modelo</button>
       </div>
+      {clipped && (
+        <div style={{ display: 'flex', gap: '6px', padding: '0 8px 6px' }}>
+          <button
+            type="button"
+            className="cad-cloud-btn"
+            disabled={readOnly}
+            onClick={() => cad.executeCommand(new ReplaceEntityCommand(viewport, [viewportToRectangle(viewport)], "Turns a polygonal layout viewport back into a rectangle."))}
+            title="A janela volta a ser o retângulo da caixa do contorno; a vista não muda"
+          >
+            Voltar a retângulo
+          </button>
+        </div>
+      )}
     </>
   );
 }

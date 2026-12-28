@@ -100,7 +100,7 @@ describe("DXF basics", () => {
     expect((document.entities[1] as { elevation?: number }).elevation).toBeUndefined();
   });
 
-  it("skips paper space, invisible and unsupported entities and reports them", () => {
+  it("moves paper space entities to a layout and skips invisible and unsupported entities, reporting them", () => {
     const { document, report } = importEntities(
       [0, "LINE"], [8, "0"], [67, 1], [10, 0], [20, 0], [11, 1], [21, 0],
       [0, "LINE"], [8, "0"], [60, 1], [10, 0], [20, 0], [11, 1], [21, 0],
@@ -110,7 +110,9 @@ describe("DXF basics", () => {
     );
 
     expect(document.entities).toHaveLength(1);
-    expect(report.skipped).toEqual({ "objetos das folhas (espaço papel)": 1, "objetos invisíveis": 1, RAY: 1, XLINE: 1 });
+    expect(document.layouts).toHaveLength(1);
+    expect(document.layouts![0]!.entities).toHaveLength(1);
+    expect(report.skipped).toEqual({ "objetos invisíveis": 1, RAY: 1, XLINE: 1 });
   });
 });
 

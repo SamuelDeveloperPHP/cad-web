@@ -80,7 +80,9 @@ describe("estrutura do arquivo DXF exportado", () => {
     const modelHandle = pairs[recordIndex + 1]![1];
     const start = pairs.findIndex(([code, value]) => code === 2 && value === "ENTITIES");
     const end = pairs.findIndex(([code, value], index) => index > start && code === 0 && value === "ENDSEC");
-    const owners = pairs.slice(start, end).filter(([code]) => code === 330).map(([, value]) => value);
+    // Depois das entidades do modelo vêm as do espaço papel (a janela principal do layout), com outro dono.
+    const paperStart = pairs.findIndex(([code, value], index) => index > start && code === 0 && value === "VIEWPORT");
+    const owners = pairs.slice(start, Math.min(end, paperStart === -1 ? end : paperStart)).filter(([code]) => code === 330).map(([, value]) => value);
 
     expect(recordIndex).toBeGreaterThan(-1);
     expect(owners).toEqual([modelHandle, modelHandle]);

@@ -19,6 +19,15 @@ describe("resumo da importação", () => {
     });
   });
 
+  it("informa os layouts e as janelas lidos do espaço papel", () => {
+    const withPaper = ["0", "SECTION", "2", "ENTITIES", "0", "LINE", "8", "0", "10", "0", "20", "0", "11", "1", "21", "0",
+      "0", "LINE", "8", "0", "67", "1", "10", "0", "20", "0", "11", "100", "21", "0", "0", "ENDSEC", "0", "EOF"].join("\n");
+    const { report } = parseDxfDocumentWithReport(withPaper);
+
+    expect(report.layouts).toBe(1);
+    expect(describeDrawingImport("folha.dxf", report, null).lines).toContain("1 layout de papel com 0 janelas.");
+  });
+
   it("no DWG mostra a versão e identifica os avisos do leitor", () => {
     const { report } = parseDxfDocumentWithReport(DXF);
     const summary = describeDrawingImport("casa.dwg", report, { release: "2004-2006", warnings: ["Unsupported object"] });

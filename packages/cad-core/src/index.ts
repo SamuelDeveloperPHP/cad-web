@@ -294,6 +294,13 @@ export type ViewportEntity = BaseEntity & Readonly<{
   frozenLayerIds?: ReadonlyArray<string>;
   // Moldura desenhada no papel; ausente = visível.
   showFrame?: boolean;
+  // Janela poligonal: contorno em mm de papel (3 ou mais vértices, sem cruzamentos). Com ele, x/y/width/height guardam
+  // sempre a caixa do contorno; sem ele, a janela é o retângulo x/y/width/height.
+  clip?: ReadonlyArray<Point2D>;
+  // Giro da vista (radianos, mesma convenção da rotação das entidades): o modelo aparece girado dentro da janela.
+  twist?: number;
+  // Ponto do papel em que `center` (modelo) aparece; ausente = centro do retângulo. Editar o contorno não o move.
+  anchor?: Point2D;
 }>;
 
 export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity | HatchEntity | ViewportEntity | PointEntity | import("./annotations").AnnotationEntity;

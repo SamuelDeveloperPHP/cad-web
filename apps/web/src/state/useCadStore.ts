@@ -19,7 +19,12 @@ import {
   layoutWorkingDocument,
   numberLayoutSheets,
   uniqueLayoutName,
+  viewportBoundingBox,
+  viewportContainsPaperPoint,
   viewportModelWindow,
+  viewportScaleLabel,
+  fitViewportToBounds,
+  UpdateEntityCommand,
   ReplaceDocumentCommand,
   CommandHistory,
   MarkBreaklinesCommand,
@@ -54,7 +59,11 @@ import {
   createViewport,
   panViewport,
   screenToWorld,
+  viewportContentViewport,
+  viewportFromContentViewport,
+  worldToScreen,
   zoomExtents,
+  zoomViewportAtScreenPoint,
   type ScreenSize,
   type Viewport
 } from "@cad-web/cad-renderer";
@@ -219,6 +228,21 @@ export type CadStore = Readonly<{
   numberLayouts(numbering?: SheetNumbering): Readonly<{ count: number; changed: number }> | null;
   // Abre o Modelo enquadrando o trecho que a janela mostra.
   goToViewportModel(viewport: ViewportEntity): void;
+  // O layout aberto com a vista da janela ativa em andamento (pan/zoom ainda não gravados), para desenhar.
+  activeLayout: CadLayout | undefined;
+  // Edição do modelo através de uma janela (MSPACE, como no AutoCAD): a janela ativa, ou null no espaço papel.
+  // Com ela ativa, `document` é o desenho (modelo) e `workViewport` o enquadramento do modelo dentro da janela.
+  activeViewport: ViewportEntity | null;
+  // Enquadramento em que o desenho é editado: o do papel/modelo ou, no MSPACE, o do modelo dentro da janela.
+  workViewport: Viewport;
+  // Ativa a janela (a primeira do layout sem id); false se não houver layout, janela ou se a vista dela estiver girada.
+  enterModelSpace(viewportId?: string): boolean;
+  // Volta ao espaço papel do layout.
+  leaveModelSpace(): void;
+  // Zoom em volta de um ponto da tela, no espaço papel/modelo ou dentro da janela ativa.
+  zoomAt(screenPoint: Point2D, factor: number): void;
+  // Janela do layout (ponto no papel) em que o ponto cai, para o clique ativá-la.
+  viewportAtPaperPoint(point: Point2D): ViewportEntity | null;
   // Executa no desenho inteiro (sem o escopo do layout aberto): layouts, folhas, templates.
   // false quando o guarda do histórico recusou (entidade bloqueada por outra pessoa).
   executeModelCommand(command: CadCommand): boolean;
@@ -324,6 +348,8 @@ export type CadStore = Readonly<{
 }>;
 
 const DEFAULT_VIEWPORT_SCALE = 8;
+// Tempo parado depois de um pan ou zoom dentro da janela ativa até a vista ser gravada no layout (um desfazer só).
+const VIEW_FLUSH_DELAY_MS = 450;
 
 // Largura física alvo (em mm) mostrada ao abrir um documento vazio, para o enquadramento inicial não
 // depender de um scale fixo arbitrário e a escala exibida começar próxima de 1:1.
@@ -372,11 +398,49 @@ export function useCadStore(): CadStore {
   const activeLayoutRef = useRef<string | null>(null);
   // Enquadramento de cada espaço (modelo e cada layout), para voltar a ele ao trocar de aba.
   const spaceViewportsRef = useRef(new Map<string, Viewport>());
-  // O documento de trabalho: no Modelo é o próprio desenho; num layout, o desenho com as entidades dele em mm de papel.
-  const document = useMemo<CadDocument>(
-    () => (activeLayoutId === null ? modelDocument : layoutWorkingDocument(modelDocument, activeLayoutId) ?? modelDocument),
-    [activeLayoutId, modelDocument]
-  );
+  // MSPACE: a janela do layout ativa para editar o modelo através dela (null = espaço papel). O ref acompanha o estado.
+  const [mspaceViewportId, setMspaceViewportId] = useState<string | null>(null);
+  const mspaceRef = useRef<string | null>(null);
+  // Vista da janela ativa em andamento (pan e zoom dentro dela): vira um único comando depois de um tempo parada.
+  const [viewOverride, setViewOverride] = useState<Readonly<{ id: string; scale: number; center: Point2D }> | null>(null);
+  const viewOverrideRef = useRef<Readonly<{ id: string; scale: number; center: Point2D }> | null>(null);
+  const viewFlushTimerRef = useRef<number | null>(null);
+  // O layout aberto, com a vista em andamento da janela ativa já aplicada (só para desenhar e converter ponteiro).
+  const activeLayout = useMemo<CadLayout | undefined>(() => {
+    const layout = activeLayoutId === null ? undefined : findLayout(modelDocument, activeLayoutId);
+
+    if (layout === undefined || viewOverride === null) {
+      return layout;
+    }
+
+    return {
+      ...layout,
+      entities: layout.entities.map((entity) => (entity.type === "viewport" && entity.id === viewOverride.id ? { ...entity, scale: viewOverride.scale, center: viewOverride.center } : entity))
+    };
+  }, [activeLayoutId, modelDocument, viewOverride]);
+  const activeViewport = useMemo<ViewportEntity | null>(() => {
+    if (mspaceViewportId === null || activeLayout === undefined) {
+      return null;
+    }
+
+    const found = activeLayout.entities.find((entity) => entity.type === "viewport" && entity.id === mspaceViewportId);
+    return found === undefined || found.type !== "viewport" ? null : found;
+  }, [activeLayout, mspaceViewportId]);
+  // O documento de trabalho: no Modelo (e no MSPACE) é o próprio desenho; num layout, o desenho com as entidades dele em mm de papel.
+  const frozenInActive = activeViewport?.frozenLayerIds;
+  const document = useMemo<CadDocument>(() => {
+    if (activeLayoutId === null) {
+      return modelDocument;
+    }
+
+    if (activeViewport !== null) {
+      // As camadas congeladas na janela não aparecem nela: nem para a seleção e os snaps, como se estivessem ocultas.
+      const frozen = new Set(frozenInActive ?? []);
+      return frozen.size === 0 ? modelDocument : { ...modelDocument, layers: modelDocument.layers.map((layer) => (frozen.has(layer.id) ? { ...layer, visible: false } : layer)) };
+    }
+
+    return layoutWorkingDocument(modelDocument, activeLayoutId) ?? modelDocument;
+  }, [activeLayoutId, activeViewport !== null, frozenInActive, modelDocument]);
   // Pilha do editor de blocos; o ref acompanha o estado para os comandos usarem sempre o histórico do topo.
   const [editStack, setEditStack] = useState<ReadonlyArray<BlockEditLevel>>([]);
   const editStackRef = useRef<ReadonlyArray<BlockEditLevel>>([]);
@@ -393,6 +457,13 @@ export function useCadStore(): CadStore {
   // A hidratação sinaliza que o documento persistido já foi carregado; antes disso nada é regravado.
   const [hydrated, setHydrated] = useState(false);
   const [viewport, setViewport] = useState<Viewport>(() => createViewport({ x: -50, y: -30 }, DEFAULT_VIEWPORT_SCALE));
+  // O enquadramento em que o desenho é editado: o do papel/modelo ou, no MSPACE, o do modelo dentro da janela ativa.
+  const workViewport = useMemo<Viewport>(
+    () => (activeViewport === null ? viewport : viewportContentViewport(activeViewport, modelDocument.units, viewport)),
+    [activeViewport, modelDocument.units, viewport]
+  );
+  const mspaceStateRef = useRef<Readonly<{ viewport: ViewportEntity; paper: Viewport; units: CadDocument["units"] }> | null>(null);
+  mspaceStateRef.current = activeViewport === null ? null : { viewport: activeViewport, paper: viewport, units: modelDocument.units };
   const [screenSize, setScreenSizeState] = useState<ScreenSize>({ width: 1, height: 1 });
   // A flag garante que a centralização inicial na origem aconteça só uma vez (não desfaz o pan/zoom do usuário depois).
   const viewportInitializedRef = useRef(false);
@@ -639,7 +710,8 @@ export function useCadStore(): CadStore {
   const applyCommand = useCallback(
     (command: CadCommand) => {
       const layoutId = activeLayoutRef.current;
-      executeModelCommand(layoutId === null ? command : new LayoutScopedCommand(layoutId, command));
+      // No MSPACE a edição é do modelo, não do papel: o comando vale no desenho, sem o escopo do layout.
+      executeModelCommand(layoutId === null || mspaceRef.current !== null ? command : new LayoutScopedCommand(layoutId, command));
     },
     [executeModelCommand]
   );
@@ -666,7 +738,7 @@ export function useCadStore(): CadStore {
     (): ToolContext => ({
       document,
       selection: { entityIds: selectedEntityIds },
-      viewport,
+      viewport: workViewport,
       snapService,
       commandBus: {
         execute: applyCommand
@@ -674,7 +746,7 @@ export function useCadStore(): CadStore {
       orthoMode,
       blockEdit: blockEdit === null ? null : { name: blockEdit.names[blockEdit.names.length - 1]!, forbiddenBlockNames: blockEdit.forbiddenBlockNames },
       // Os limites do modelo só são calculados quando a ferramenta de janela os pede.
-      layout: activeLayoutId === null
+      layout: activeLayoutId === null || activeViewport !== null
         ? null
         : {
             id: activeLayoutId,
@@ -721,7 +793,7 @@ export function useCadStore(): CadStore {
       },
       cancelCurrentTool: () => setPreview(null)
     }),
-    [activeLayoutId, applyCommand, blockEdit, document, modelDocument, orthoMode, selectedEntityIds, snapService, terrainLayerIdsState, viewport]
+    [activeLayoutId, activeViewport, applyCommand, blockEdit, document, modelDocument, orthoMode, selectedEntityIds, snapService, terrainLayerIdsState, workViewport]
   );
 
   const updateSnapResultFromPointer = useCallback((event: ToolPointerEvent, context: ToolContext) => {
@@ -785,6 +857,12 @@ export function useCadStore(): CadStore {
 
   const setActiveTool = useCallback(
     (tool: ActiveCadTool) => {
+      // As janelas são do papel: com uma delas ativa (MSPACE) a ferramenta não cabe.
+      if (tool === "viewport" && mspaceRef.current !== null) {
+        showMessage("Volte ao papel (botão MODELO nas abas ou PSPACE) para criar janelas.");
+        return;
+      }
+
       const context = createToolContext();
 
       if (activeTool !== "pan") {
@@ -799,7 +877,7 @@ export function useCadStore(): CadStore {
         toolRegistry.resolve(tool)?.activate(context);
       }
     },
-    [activeTool, createToolContext, toolRegistry]
+    [activeTool, createToolContext, showMessage, toolRegistry]
   );
 
   const startBlockInsert = useCallback(
@@ -882,9 +960,102 @@ export function useCadStore(): CadStore {
     [activeTool, createToolContext, processToolResult]
   );
 
-  const panByScreenDelta = useCallback((delta: Point2D) => {
-    setViewport((current) => panViewport(current, delta));
+  // ----- Vista da janela ativa (MSPACE) -----
+
+  // Grava no layout a vista em andamento da janela ativa, num único comando que o usuário desfaz de uma vez.
+  const flushViewOverride = useCallback(() => {
+    if (viewFlushTimerRef.current !== null) {
+      window.clearTimeout(viewFlushTimerRef.current);
+      viewFlushTimerRef.current = null;
+    }
+
+    const pending = viewOverrideRef.current;
+    const layoutId = activeLayoutRef.current;
+    viewOverrideRef.current = null;
+    setViewOverride(null);
+
+    if (pending === null || layoutId === null) {
+      return;
+    }
+
+    executeModelCommand(new LayoutScopedCommand(layoutId, new UpdateEntityCommand(pending.id, { scale: pending.scale, center: pending.center })));
+  }, [executeModelCommand]);
+  const flushViewOverrideRef = useRef(flushViewOverride);
+  flushViewOverrideRef.current = flushViewOverride;
+
+  // Define o enquadramento em que o desenho é editado: o do papel/modelo, ou, no MSPACE, o do modelo dentro da janela
+  // (a escala e o centro dela mudam; a janela travada não deixa).
+  const setWorkViewport = useCallback(
+    (next: Viewport) => {
+      const state = mspaceStateRef.current;
+
+      if (state === null) {
+        setViewport(next);
+        return;
+      }
+
+      if (state.viewport.locked === true) {
+        showMessage("Janela travada: destrave-a nas propriedades para mudar a vista.");
+        return;
+      }
+
+      const applied = viewportFromContentViewport(state.viewport, state.units, state.paper, next);
+
+      if (applied === null) {
+        return;
+      }
+
+      const override = { id: state.viewport.id, ...applied };
+      viewOverrideRef.current = override;
+      setViewOverride(override);
+
+      if (viewFlushTimerRef.current !== null) {
+        window.clearTimeout(viewFlushTimerRef.current);
+      }
+
+      viewFlushTimerRef.current = window.setTimeout(() => flushViewOverrideRef.current(), VIEW_FLUSH_DELAY_MS);
+    },
+    [showMessage]
+  );
+
+  // O enquadramento atual da edição lido na hora (sem esperar a próxima renderização).
+  const currentWorkViewport = useCallback((): Viewport | null => {
+    const state = mspaceStateRef.current;
+    return state === null ? null : viewportContentViewport(state.viewport, state.units, state.paper);
   }, []);
+
+  const updateWorkViewport = useCallback(
+    (update: (current: Viewport) => Viewport) => {
+      const content = currentWorkViewport();
+
+      if (content === null) {
+        setViewport(update);
+        return;
+      }
+
+      setWorkViewport(update(content));
+    },
+    [currentWorkViewport, setWorkViewport]
+  );
+
+  // O ponto da tela em volta do qual o zoom por botão gira: o centro da tela ou, no MSPACE, o centro da janela.
+  const workPivot = useCallback((): Point2D => {
+    const state = mspaceStateRef.current;
+
+    if (state === null) {
+      return { x: screenSize.width / 2, y: screenSize.height / 2 };
+    }
+
+    const box = viewportBoundingBox(state.viewport);
+    return worldToScreen({ x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }, state.paper);
+  }, [screenSize]);
+
+  const panByScreenDelta = useCallback(
+    (delta: Point2D) => {
+      updateWorkViewport((current) => panViewport(current, delta));
+    },
+    [updateWorkViewport]
+  );
 
   // O histórico guarda o viewport anterior a cada zoom discreto para alimentar o Zoom Previous.
   const pushViewportHistory = useCallback((previous: Viewport) => {
@@ -903,62 +1074,55 @@ export function useCadStore(): CadStore {
     }
   }, []);
 
-  const setZoomScale = useCallback(
-    (nextScale: number) => {
-      // O zoom manual mantém fixo o ponto de mundo que está no centro da tela, evitando saltos de posição.
-      setViewport((current) => {
+  const zoomAround = useCallback(
+    (pivot: Point2D, factorOrScale: Readonly<{ factor: number } | { scale: number }>) => {
+      updateWorkViewport((current) => {
         pushViewportHistory(current);
-        const clampedScale = clamp(nextScale, MIN_VIEWPORT_SCALE, MAX_VIEWPORT_SCALE);
-        const screenCenter = { x: screenSize.width / 2, y: screenSize.height / 2 };
-        const worldCenter = screenToWorld(screenCenter, current);
+        const target = "factor" in factorOrScale ? current.scale * factorOrScale.factor : factorOrScale.scale;
+        const clampedScale = clamp(target, MIN_VIEWPORT_SCALE, MAX_VIEWPORT_SCALE);
+        // O zoom mantém fixo o ponto de mundo sob o pivô, evitando saltos de posição.
+        const worldPivot = screenToWorld(pivot, current);
 
         return {
           scale: clampedScale,
           origin: {
-            x: worldCenter.x - screenCenter.x / clampedScale,
-            y: worldCenter.y - screenCenter.y / clampedScale
+            x: worldPivot.x - pivot.x / clampedScale,
+            y: worldPivot.y - pivot.y / clampedScale
           }
         };
       });
     },
-    [pushViewportHistory, screenSize]
+    [pushViewportHistory, updateWorkViewport]
   );
 
-  const zoomIn = useCallback(() => {
-    setViewport((current) => {
-      pushViewportHistory(current);
-      const clampedScale = clamp(current.scale * 1.25, MIN_VIEWPORT_SCALE, MAX_VIEWPORT_SCALE);
-      const screenCenter = { x: screenSize.width / 2, y: screenSize.height / 2 };
-      const worldCenter = screenToWorld(screenCenter, current);
+  const setZoomScale = useCallback((nextScale: number) => zoomAround(workPivot(), { scale: nextScale }), [workPivot, zoomAround]);
+  const zoomIn = useCallback(() => zoomAround(workPivot(), { factor: 1.25 }), [workPivot, zoomAround]);
+  const zoomOut = useCallback(() => zoomAround(workPivot(), { factor: 1 / 1.25 }), [workPivot, zoomAround]);
 
-      return {
-        scale: clampedScale,
-        origin: {
-          x: worldCenter.x - screenCenter.x / clampedScale,
-          y: worldCenter.y - screenCenter.y / clampedScale
-        }
-      };
-    });
-  }, [pushViewportHistory, screenSize]);
-
-  const zoomOut = useCallback(() => {
-    setViewport((current) => {
-      pushViewportHistory(current);
-      const clampedScale = clamp(current.scale / 1.25, MIN_VIEWPORT_SCALE, MAX_VIEWPORT_SCALE);
-      const screenCenter = { x: screenSize.width / 2, y: screenSize.height / 2 };
-      const worldCenter = screenToWorld(screenCenter, current);
-
-      return {
-        scale: clampedScale,
-        origin: {
-          x: worldCenter.x - screenCenter.x / clampedScale,
-          y: worldCenter.y - screenCenter.y / clampedScale
-        }
-      };
-    });
-  }, [pushViewportHistory, screenSize]);
+  // Zoom da roda do mouse: em volta do cursor, no papel/modelo ou dentro da janela ativa.
+  const zoomAt = useCallback(
+    (screenPoint: Point2D, factor: number) => {
+      updateWorkViewport((current) => zoomViewportAtScreenPoint(current, screenPoint, factor));
+    },
+    [updateWorkViewport]
+  );
 
   const zoomToExtents = useCallback(() => {
+    const state = mspaceStateRef.current;
+
+    // No MSPACE o "extents" enquadra o modelo inteiro dentro da janela, na maior escala padrão que cabe.
+    if (state !== null) {
+      const bounds = documentBoundingBox(activeHistory().currentDocument);
+
+      if (bounds === null) {
+        return;
+      }
+
+      const fit = fitViewportToBounds(state.viewport, bounds, state.units);
+      setWorkViewport(viewportContentViewport({ ...state.viewport, scale: fit.scale, center: fit.center }, state.units, state.paper));
+      return;
+    }
+
     const layout = activeLayoutId === null ? undefined : findLayout(modelDocument, activeLayoutId);
     const bounds = layout === undefined ? documentBoundingBox(document) : { minX: 0, minY: 0, maxX: layout.paper.widthMm, maxY: layout.paper.heightMm };
 
@@ -972,7 +1136,7 @@ export function useCadStore(): CadStore {
 
       return zoomExtents({ bounds, screenSize, paddingPixels: 48 });
     });
-  }, [activeLayoutId, document, modelDocument, pushViewportHistory, screenSize]);
+  }, [activeHistory, activeLayoutId, document, modelDocument, pushViewportHistory, screenSize, setWorkViewport]);
 
   const zoomToWindow = useCallback(
     (worldBounds: { minX: number; minY: number; maxX: number; maxY: number }) => {
@@ -984,21 +1148,32 @@ export function useCadStore(): CadStore {
         return;
       }
 
+      const state = mspaceStateRef.current;
+
+      // No MSPACE a janela do mouse é do modelo: a escala exata em que ela preenche a janela do layout.
+      if (state !== null) {
+        const fit = fitViewportToBounds(state.viewport, worldBounds, state.units, { fill: 1, standard: false });
+        const content = viewportContentViewport({ ...state.viewport, scale: fit.scale, center: fit.center }, state.units, state.paper);
+        pushViewportHistory(viewportContentViewport(state.viewport, state.units, state.paper));
+        setWorkViewport(content);
+        return;
+      }
+
       setViewport((current) => {
         pushViewportHistory(current);
         return zoomExtents({ bounds: worldBounds, screenSize, paddingPixels: 8 });
       });
     },
-    [pushViewportHistory, screenSize]
+    [pushViewportHistory, screenSize, setWorkViewport]
   );
 
   const zoomPrevious = useCallback(() => {
     const previous = viewportHistoryRef.current.pop();
 
     if (previous !== undefined) {
-      setViewport(previous);
+      setWorkViewport(previous);
     }
-  }, []);
+  }, [setWorkViewport]);
 
   const dispatchPointerDown = useCallback(
     (event: ToolPointerEvent) => {
@@ -1151,6 +1326,10 @@ export function useCadStore(): CadStore {
 
     activeLayoutRef.current = null;
     setActiveLayoutId(null);
+    mspaceRef.current = null;
+    setMspaceViewportId(null);
+    viewOverrideRef.current = null;
+    setViewOverride(null);
     viewportHistoryRef.current = [];
     const saved = spaceViewportsRef.current.get("model");
     spaceViewportsRef.current.clear();
@@ -1348,13 +1527,17 @@ export function useCadStore(): CadStore {
     }
 
     resetInteraction();
+    // Trocar de aba encerra o MSPACE (a vista em andamento da janela é gravada antes).
+    flushViewOverride();
+    mspaceRef.current = null;
+    setMspaceViewportId(null);
     spaceViewportsRef.current.set(activeLayoutRef.current ?? "model", viewport);
     activeLayoutRef.current = id;
     setActiveLayoutId(id);
     viewportHistoryRef.current = [];
     const saved = spaceViewportsRef.current.get(id ?? "model");
     setViewport(saved ?? (layout === undefined ? initialViewport(screenSize, current) : paperViewportFor(layout)));
-  }, [activeHistory, paperViewportFor, resetInteraction, screenSize, showMessage, viewport]);
+  }, [activeHistory, flushViewOverride, paperViewportFor, resetInteraction, screenSize, showMessage, viewport]);
 
   // Desfazer/remover o layout aberto devolve a tela ao Modelo.
   useEffect(() => {
@@ -1435,6 +1618,95 @@ export function useCadStore(): CadStore {
     openLayout(null);
     setViewport(zoomExtents({ bounds: viewportModelWindow(target, units), screenSize, paddingPixels: 24 }));
   }, [activeHistory, openLayout, screenSize]);
+
+  // ----- MSPACE: editar o modelo através de uma janela do layout -----
+
+  const viewportAtPaperPoint = useCallback(
+    (point: Point2D): ViewportEntity | null => {
+      const layout = activeLayoutRef.current === null ? undefined : findLayout(activeHistory().currentDocument, activeLayoutRef.current);
+      // A última da lista fica por cima, como no desenho.
+      const hits = (layout?.entities ?? []).filter((entity): entity is ViewportEntity => entity.type === "viewport" && viewportContainsPaperPoint(entity, point));
+      return hits[hits.length - 1] ?? null;
+    },
+    [activeHistory]
+  );
+
+  const leaveModelSpace = useCallback(() => {
+    if (mspaceRef.current === null) {
+      return;
+    }
+
+    flushViewOverride();
+    resetInteraction();
+    mspaceRef.current = null;
+    setMspaceViewportId(null);
+    viewportHistoryRef.current = [];
+  }, [flushViewOverride, resetInteraction]);
+
+  const enterModelSpace = useCallback(
+    (viewportId?: string): boolean => {
+      const layoutId = activeLayoutRef.current;
+
+      if (layoutId === null) {
+        showMessage("Abra um layout para editar o modelo por uma janela.");
+        return false;
+      }
+
+      if (editStackRef.current.length > 0) {
+        showMessage("Salve ou cancele a edição do bloco antes.");
+        return false;
+      }
+
+      const layout = findLayout(activeHistory().currentDocument, layoutId);
+      const viewports = (layout?.entities ?? []).filter((entity): entity is ViewportEntity => entity.type === "viewport");
+      const target = viewportId === undefined ? viewports[0] : viewports.find((entity) => entity.id === viewportId);
+
+      if (target === undefined) {
+        showMessage(viewports.length === 0 ? "Este layout não tem janela. Crie uma com o comando MVIEW." : "Janela não encontrada.");
+        return false;
+      }
+
+      // Com a vista girada o clique no papel não corresponde ao ponto do modelo que o desenho mostra na tela do
+      // modelo: a edição por essa janela fica de fora (limite conhecido); o Modelo faz o mesmo trabalho.
+      if (Math.abs(target.twist ?? 0) > 1e-9) {
+        showMessage("A vista desta janela está girada: edite o modelo na aba Modelo (Ir ao modelo nas propriedades da janela).");
+        return false;
+      }
+
+      if (mspaceRef.current === target.id) {
+        return true;
+      }
+
+      flushViewOverride();
+      resetInteraction();
+      viewportHistoryRef.current = [];
+      mspaceRef.current = target.id;
+      setMspaceViewportId(target.id);
+      showMessage(`Janela ativa: o modelo pode ser editado (${viewportScaleLabel(target.scale)}). Clique fora dela ou use PSPACE para voltar ao papel.`);
+      return true;
+    },
+    [activeHistory, flushViewOverride, resetInteraction, showMessage]
+  );
+
+  // A janela ativa some (desfeita ou apagada) ou fica com a vista girada: volta ao papel.
+  useEffect(() => {
+    if (mspaceViewportId !== null && (activeViewport === null || Math.abs(activeViewport.twist ?? 0) > 1e-9)) {
+      mspaceRef.current = null;
+      setMspaceViewportId(null);
+      viewOverrideRef.current = null;
+      setViewOverride(null);
+    }
+  }, [activeViewport, mspaceViewportId]);
+
+  // Ao desmontar, o timer pendente não pode gravar num histórico que a tela já largou.
+  useEffect(
+    () => () => {
+      if (viewFlushTimerRef.current !== null) {
+        window.clearTimeout(viewFlushTimerRef.current);
+      }
+    },
+    []
+  );
 
   const closeAttributeDialog = useCallback(() => setAttributeDialog(null), []);
 
@@ -1717,6 +1989,31 @@ export function useCadStore(): CadStore {
         return;
       }
 
+      // MSPACE [n]: edita o modelo pela janela (a primeira do layout ou a de número n); PSPACE: volta ao papel.
+      const mspaceCommand = /^(?:mspace|ms|modelospace|espacomodelo)(?:\s+(\d+))?$/i.exec(command.trim());
+
+      if (mspaceCommand !== null) {
+        const layout = activeLayoutRef.current === null ? undefined : findLayout(activeHistory().currentDocument, activeLayoutRef.current);
+        const viewports = (layout?.entities ?? []).filter((entity) => entity.type === "viewport");
+        const chosen = mspaceCommand[1] === undefined ? undefined : viewports[Number(mspaceCommand[1]) - 1];
+
+        if (mspaceCommand[1] !== undefined && chosen === undefined) {
+          showMessage(`Este layout tem ${viewports.length} janela(s); a de número ${mspaceCommand[1]} não existe.`);
+        } else {
+          enterModelSpace(chosen?.id);
+        }
+        return;
+      }
+
+      if (normalizedCommand === "pspace" || normalizedCommand === "ps" || normalizedCommand === "espacopapel") {
+        if (mspaceRef.current === null) {
+          showMessage("Já está no espaço papel.");
+        } else {
+          leaveModelSpace();
+        }
+        return;
+      }
+
       const layoutCommand = /^(?:layout|layouts|papel)(?:\s+(.+))?$/i.exec(command.trim());
 
       if (layoutCommand !== null) {
@@ -1860,7 +2157,7 @@ export function useCadStore(): CadStore {
         processToolResult(toolRegistry.resolve(activeTool)?.onCommandInput(command, context) ?? { type: "none" });
       }
     },
-    [activeTool, cancelBlockEditor, markBreaklines, refreshAnnotations, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
+    [activeTool, activeHistory, enterModelSpace, leaveModelSpace, cancelBlockEditor, markBreaklines, refreshAnnotations, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
   );
 
   const getActiveToolContextMenu = useCallback((): ReadonlyArray<ToolMenuItem> | null => {
@@ -1897,6 +2194,13 @@ export function useCadStore(): CadStore {
       setLayoutPaper,
       numberLayouts,
       goToViewportModel,
+      activeLayout,
+      activeViewport,
+      workViewport,
+      enterModelSpace,
+      leaveModelSpace,
+      zoomAt,
+      viewportAtPaperPoint,
       executeModelCommand,
       viewport,
       screenSize,
@@ -1998,6 +2302,13 @@ export function useCadStore(): CadStore {
       setLayoutPaper,
       numberLayouts,
       goToViewportModel,
+      activeLayout,
+      activeViewport,
+      workViewport,
+      enterModelSpace,
+      leaveModelSpace,
+      zoomAt,
+      viewportAtPaperPoint,
       executeModelCommand,
       applyCommand,
       historyAvailability.canRedo,
