@@ -6,6 +6,7 @@ import {
   createPlatform,
   diffDocumentDelta,
   diffDocuments,
+  findPlatformByOutline,
   mergeDocuments,
   planPlatform,
   platformPlane,
@@ -169,6 +170,26 @@ describe("plataforma de terraplanagem no desenho", () => {
 
     expect(plan.report!.minElevation).toBeCloseTo(100, 9);
     expect(plan.report!.maxElevation).toBeCloseTo(102, 9);
+  });
+});
+
+describe("plataforma pelo contorno selecionado", () => {
+  const platform = platformAt(103);
+
+  it("reconhece o mesmo polígono em outro ponto de partida e sentido", () => {
+    const outline = platform.outline;
+
+    expect(findPlatformByOutline([platform], outline)).toBe(platform);
+    expect(findPlatformByOutline([platform], [...outline.slice(2), ...outline.slice(0, 2)])).toBe(platform);
+    expect(findPlatformByOutline([platform], [...outline].reverse())).toBe(platform);
+    expect(findPlatformByOutline([platform], [...outline, outline[0]!])).toBe(platform);
+  });
+
+  it("não confunde com outro polígono nem com contorno vazio", () => {
+    expect(findPlatformByOutline([platform], [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }, { x: 0, y: 5 }])).toBeUndefined();
+    expect(findPlatformByOutline([platform], platform.outline.slice(0, 3))).toBeUndefined();
+    expect(findPlatformByOutline([], platform.outline)).toBeUndefined();
+    expect(findPlatformByOutline([platform], [])).toBeUndefined();
   });
 });
 

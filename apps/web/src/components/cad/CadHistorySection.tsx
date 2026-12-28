@@ -172,10 +172,10 @@ export function CadHistorySection({ cad, drawingId, permissions, beforeCommit, o
       const result = diffDocuments(before, after);
       setDiff({
         commitId: commit.id,
-        // Um layout (espaço de papel) conta como um objeto alterado, adicionado ou removido.
-        added: result.added.length + result.layouts.added.length + result.alignments.added.length,
-        removed: result.removed.length + result.layouts.removed.length + result.alignments.removed.length,
-        modified: result.modified.length + result.layouts.modified.length + result.alignments.modified.length,
+        // Um layout (espaço de papel), alinhamento ou plataforma conta como um objeto alterado, adicionado ou removido.
+        added: result.added.length + result.layouts.added.length + result.alignments.added.length + result.platforms.added.length,
+        removed: result.removed.length + result.layouts.removed.length + result.alignments.removed.length + result.platforms.removed.length,
+        modified: result.modified.length + result.layouts.modified.length + result.alignments.modified.length + result.platforms.modified.length,
       });
     } catch (err) {
       onError(err instanceof Error ? err.message : "Erro ao calcular as mudancas.");

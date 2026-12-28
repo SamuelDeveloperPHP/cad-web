@@ -97,6 +97,26 @@ export function createPlatform(id: string, name: string, outline: ReadonlyArray<
   };
 }
 
+/** Plataforma cujo contorno é este polígono (mesmos vértices, em qualquer ponto de partida e sentido), ou undefined. */
+export function findPlatformByOutline(platforms: ReadonlyArray<CadPlatform>, polygon: ReadonlyArray<Point2D>): CadPlatform | undefined {
+  const target = normalizeOutline(polygon);
+  const same = (a: Point2D, b: Point2D): boolean => Math.abs(a.x - b.x) <= 1e-6 && Math.abs(a.y - b.y) <= 1e-6;
+
+  return platforms.find((platform) => {
+    const outline = normalizeOutline(platform.outline);
+
+    if (outline.length !== target.length || outline.length < 3) return false;
+
+    for (const direction of [1, -1]) {
+      for (let shift = 0; shift < outline.length; shift++) {
+        if (outline.every((point, index) => same(point, target[(shift + direction * index + outline.length * 2) % outline.length]!))) return true;
+      }
+    }
+
+    return false;
+  });
+}
+
 export type PlatformValidation = Readonly<{ errors: ReadonlyArray<string>; warnings: ReadonlyArray<string> }>;
 
 const positive = (value: number): boolean => Number.isFinite(value) && value > 0;
