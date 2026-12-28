@@ -423,12 +423,13 @@ export class ImportSurveyPointsCommand implements CadCommand {
 }
 
 /** Pontos do desenho como entradas UTM (para exportar CSV). Só os que têm cota. */
-export function surveyPointsOfDocument(document: CadDocument, entityIds?: ReadonlyArray<string>): SurveyPointInput[] {
+export function surveyPointsOfDocument(document: CadDocument, entityIds?: ReadonlyArray<string>, layerIds?: ReadonlyArray<string>): SurveyPointInput[] {
   const wanted = entityIds === undefined ? null : new Set(entityIds);
+  const layers = layerIds !== undefined && layerIds.length > 0 ? new Set(layerIds) : null;
   const result: SurveyPointInput[] = [];
 
   for (const entity of document.entities) {
-    if (entity.type !== "point" || (wanted !== null && !wanted.has(entity.id))) {
+    if (entity.type !== "point" || (wanted !== null && !wanted.has(entity.id)) || (layers !== null && !layers.has(entity.layerId))) {
       continue;
     }
 

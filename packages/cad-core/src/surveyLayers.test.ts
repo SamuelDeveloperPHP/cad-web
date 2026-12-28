@@ -15,6 +15,7 @@ import {
   planSurfaceVolume,
   planSurveyImport,
   resolveSurveyLayer,
+  surveyPointsOfDocument,
   surveyOutputLayerId,
   terrainLayers,
   type CadAlignment,
@@ -395,5 +396,16 @@ describe("tabela de coordenadas por camada", () => {
     expect(rows.rows).toHaveLength(25);
     expect(rows.rows.every((row) => row.elevation === 100)).toBe(true);
     expect(coordinateRows(document, { type: "points" })!.rows).toHaveLength(50);
+  });
+});
+
+describe("exportar pontos por camada", () => {
+  it("devolve só os pontos das camadas escolhidas", () => {
+    const document = twoSurveys();
+    const depois = layerIdOf(document, "LEV_DEPOIS");
+
+    expect(surveyPointsOfDocument(document)).toHaveLength(50);
+    expect(surveyPointsOfDocument(document, undefined, [depois])).toHaveLength(25);
+    expect(surveyPointsOfDocument(document, undefined, [depois]).every((point) => point.elevation === 105)).toBe(true);
   });
 });
