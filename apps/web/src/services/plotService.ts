@@ -1,6 +1,7 @@
 import { documentBoundingBox, entityBoundingBox, type CadDocument } from "@cad-web/cad-core";
 import { createPlotPdf, DEFAULT_PLOT_STYLE, normalizePlotStyle, PLOT_PAPER_SIZES, type PlotArea, type PlotPaperFormat, type PlotResult, type PlotStyle } from "@cad-web/cad-io";
 import type { BoundingBox } from "@cad-web/cad-geometry";
+import { plotImageSource } from "./plotImages";
 import { yieldToMain } from "./cadDocumentStorage";
 
 /**
@@ -172,7 +173,8 @@ export async function plotDocument(
       tile: settings.tile
     },
     style: settings.style,
-    title: "Desenho NexoCAD"
+    title: "Desenho NexoCAD",
+    imageSource: plotImageSource
   }, { ...hooks, yieldToHost: yieldToMain });
 }
 

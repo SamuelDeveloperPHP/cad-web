@@ -225,9 +225,21 @@ export function CadEditor() {
       return;
     }
 
-    if (cad.activeLayoutId === null || !downloadLayoutSvg(cad.modelDocument, cad.activeLayoutId)) {
-      downloadSvgDocument(cad.modelDocument);
-    }
+    const document = cad.modelDocument;
+    const layoutId = cad.activeLayoutId;
+
+    void (async () => {
+      try {
+        const result = (layoutId === null ? null : await downloadLayoutSvg(document, layoutId)) ?? (await downloadSvgDocument(document));
+
+        // Imagem sem o arquivo neste navegador sai como moldura com o nome; a pessoa precisa saber.
+        if (result.missingImages > 0) {
+          setDxfReport({ title: "SVG exportado", error: false, lines: [`${result.missingImages} imagem(ns) sem o arquivo neste navegador saíram só como moldura com o nome. Forneça os arquivos em Inserir → Arquivos e exporte de novo.`] });
+        }
+      } catch (error) {
+        setDxfReport({ title: "Não foi possível exportar o SVG", error: true, lines: [error instanceof Error ? error.message : "Erro inesperado ao gerar o arquivo."] });
+      }
+    })();
   };
 
   const handleOpenPlot = () => {
@@ -259,10 +271,9 @@ export function CadEditor() {
 
     exportDxfDocument(cad.modelDocument, choices)
       .then((result) => {
-        const filename = "cad-web-drawing.dxf";
-        downloadBlob(result.blob, filename);
+        downloadBlob(result.blob, result.filename);
         setDxfExportChoices(null);
-        setDxfReport({ title: "DXF exported", error: false, lines: describeDxfExport(result, filename) });
+        setDxfReport({ title: "DXF exported", error: false, lines: describeDxfExport(result, result.filename) });
       })
       .catch((error: unknown) => {
         setDxfExportChoices(null);

@@ -29,7 +29,8 @@ const MIN_CLICK_WIDTH = 1e-6;
 export class InsertImageTool implements CadTool {
   readonly id = "insertImage";
   readonly name = "Insert image";
-  readonly aliases = ["imageattach", "iattach", "imagem", "inseririmagem", "image"];
+  // O registro compara em minúsculas, então o id em camelCase também entra como apelido (como nas demais ferramentas).
+  readonly aliases = ["insertimage", "imageattach", "iattach", "imagem", "inseririmagem", "image"];
 
   private imageId: string | null = null;
   private presetImageId: string | null = null;

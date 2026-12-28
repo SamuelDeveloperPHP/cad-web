@@ -86,7 +86,7 @@ export function CadDxfExportDialog(props: CadDxfExportDialogProps) {
 
         <p className="cad-dialog-hint">
           Y para cima, camadas, blocos com atributos, estilos de texto e de cota são gravados. A espessura de linha da tela não é gravada.
-          {choices.version === "R12" ? " O R12 grava em milímetros e sempre com cotas nativas." : ""}
+          {choices.version === "R12" ? " O R12 grava em milímetros e sempre com cotas nativas e não tem objeto de imagem." : " Com imagens no desenho, o resultado é um ZIP com o DXF e as imagens: extraia tudo antes de abrir."}
         </p>
 
         <div className="cad-dialog-actions">
