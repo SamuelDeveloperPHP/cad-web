@@ -26,6 +26,7 @@ import {
 } from "@cad-web/cad-geometry";
 import type { BaseEntity, CadCommand, CadDocument, CadEntity, EntityId } from "./index";
 import { collectTerrainSource, modelToUtm } from "./survey";
+import { profileView } from "./roadwayDrawing";
 
 /**
  * Anotações de nível e inclinação: cota de nível, declividade e tabela de coordenadas. A entidade guarda os
@@ -42,8 +43,9 @@ export type LevelValue =
   | Readonly<{ source: "manual"; elevation: number }>
   // Cota lida do terreno (ponto, curva de nível ou TIN); relida quando a anotação muda de lugar.
   | Readonly<{ source: "terrain"; elevation: number }>
-  // Corte ou vista: a cota sai da altura Y em relação a uma referência e acompanha a anotação.
-  | Readonly<{ source: "reference"; reference: LevelReference }>;
+  // Corte ou vista: a cota sai da altura Y em relação a uma referência e acompanha a anotação. Sobre o perfil
+  // de um alinhamento a referência fica vinculada a ele e é relida quando o perfil é refeito ou movido.
+  | Readonly<{ source: "reference"; reference: LevelReference; alignmentId?: string }>;
 
 export type LevelMarkEntity = BaseEntity & Readonly<{
   type: "annotation";
@@ -67,7 +69,7 @@ export type SlopeValue =
   | Readonly<{ source: "points"; startElevation: number; endElevation: number }>
   | Readonly<{ source: "terrain"; startElevation: number; endElevation: number }>
   // Perfil ou corte: a declividade sai do próprio desenho (Δy/Δx, descontado o exagero vertical).
-  | Readonly<{ source: "view"; verticalExaggeration: number }>
+  | Readonly<{ source: "view"; verticalExaggeration: number; alignmentId?: string }>
   // Desnível por distância do início para o fim (0,02 = 2% subindo).
   | Readonly<{ source: "manual"; rise: number }>;
 
@@ -148,6 +150,18 @@ export function isAnnotation(entity: Readonly<{ type: string }>): entity is Anno
 /** A anotação tira o valor do terreno (e precisa relê-lo quando muda de lugar). */
 export function followsTerrain(entity: CadEntity): entity is LevelMarkEntity | SlopeMarkEntity {
   return entity.type === "annotation" && entity.kind !== "table" && entity.value.source === "terrain";
+}
+
+/** O alinhamento de cujo perfil a anotação tira a referência, se houver. */
+function linkedProfile(entity: CadEntity): string | undefined {
+  if (entity.type !== "annotation" || entity.kind === "table") return undefined;
+
+  return entity.value.source === "reference" || entity.value.source === "view" ? entity.value.alignmentId : undefined;
+}
+
+/** A anotação depende do desenho (terreno ou perfil) e pode precisar de releitura. */
+function followsDrawing(entity: CadEntity): entity is LevelMarkEntity | SlopeMarkEntity {
+  return followsTerrain(entity) || linkedProfile(entity) !== undefined;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -658,6 +672,26 @@ function refreshedAnnotation(entity: AnnotationEntity, model: CadDocument, sampl
     return JSON.stringify([next.rows, next.georeferenced, next.closed]) === JSON.stringify([entity.rows, entity.georeferenced, entity.closed === true]) ? null : next;
   }
 
+  const alignmentId = linkedProfile(entity);
+
+  if (alignmentId !== undefined) {
+    const view = profileView(model, alignmentId);
+
+    if (view === null) return "missing";
+
+    if (entity.kind === "level" && entity.value.source === "reference") {
+      return JSON.stringify(view.reference) === JSON.stringify(entity.value.reference)
+        ? null
+        : { ...entity, value: { source: "reference", reference: view.reference, alignmentId } };
+    }
+
+    if (entity.kind === "slope" && entity.value.source === "view") {
+      return view.verticalExaggeration === entity.value.verticalExaggeration
+        ? null
+        : { ...entity, value: { source: "view", verticalExaggeration: view.verticalExaggeration, alignmentId } };
+    }
+  }
+
   if (entity.value.source !== "terrain") return null;
 
   if (entity.kind === "level") {
@@ -744,7 +778,7 @@ export function planAnnotationRefresh(entities: ReadonlyArray<CadEntity>, model:
   let missing = 0;
 
   for (const entity of entities) {
-    if (entity.type !== "annotation" || (entity.kind === "table" ? entity.source === undefined : entity.value.source !== "terrain")) continue;
+    if (entity.type !== "annotation" || (entity.kind === "table" ? entity.source === undefined : !followsDrawing(entity))) continue;
 
     checked += 1;
     const result = refreshedAnnotation(entity, model, lazy);
@@ -844,15 +878,18 @@ const terrainKey = (entity: LevelMarkEntity | SlopeMarkEntity): string =>
  * próprio comando quando nenhuma anotação ligada ao terreno foi afetada.
  */
 export function withTerrainFollow(command: CadCommand, document: CadDocument): CadCommand {
-  if (!document.entities.some(followsTerrain)) {
+  if (!document.entities.some(followsDrawing)) {
     return command;
   }
 
   const moved = (before: CadDocument, after: CadDocument): AnnotationEntity[] => {
-    const previous = new Map(before.entities.flatMap((entity) => (followsTerrain(entity) ? [[entity.id, entity] as const] : [])));
+    const previous = new Map(before.entities.flatMap((entity) => (followsDrawing(entity) ? [[entity.id, entity] as const] : [])));
 
     return after.entities.flatMap((entity) => {
-      if (!followsTerrain(entity)) return [];
+      if (!followsDrawing(entity)) return [];
+
+      // O perfil pode mudar sem a anotação mudar: a releitura só altera o que ficou diferente.
+      if (linkedProfile(entity) !== undefined) return [entity];
 
       const old = previous.get(entity.id);
 

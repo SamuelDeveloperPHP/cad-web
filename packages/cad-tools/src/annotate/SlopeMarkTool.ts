@@ -252,7 +252,10 @@ export class SlopeMarkTool implements CadTool {
 
     if (this.mode === "view") {
       if (Math.abs(point.x - this.start.x) <= 1e-9) return { type: "error", message: "[Declividade] Num perfil os pontos precisam ter X diferentes." };
-      this.value = { source: "view", verticalExaggeration: profileViewAt(context.document, this.start)?.verticalExaggeration ?? this.exaggeration };
+      const view = profileViewAt(context.document, this.start);
+      this.value = view === null
+        ? { source: "view", verticalExaggeration: this.exaggeration }
+        : { source: "view", verticalExaggeration: view.verticalExaggeration, alignmentId: view.alignmentId };
       return this.askPosition(context);
     }
 

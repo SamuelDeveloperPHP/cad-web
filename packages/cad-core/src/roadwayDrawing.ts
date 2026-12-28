@@ -672,16 +672,36 @@ export function profileViewMapping(document: CadDocument, alignment: CadAlignmen
   };
 }
 
+export type ProfileView = Readonly<{ reference: LevelReference; verticalExaggeration: number }>;
+
+/** A referência vertical e o exagero do perfil desenhado de um alinhamento; null sem perfil. */
+export function profileView(document: CadDocument, alignmentId: string): ProfileView | null {
+  const alignment = (document.alignments ?? []).find((candidate) => candidate.id === alignmentId);
+
+  if (alignment === undefined) return null;
+
+  const mapping = profileViewMapping(document, alignment);
+  const datum = alignment.drawing.profileDatum;
+
+  if (mapping === null || datum === undefined) return null;
+
+  const exaggeration = alignment.drawing.verticalExaggeration;
+
+  return {
+    reference: { y: mapping.toView(alignment.startStation, datum).y, elevation: datum, metersPerUnit: 1 / (convertUnit(1, "m", document.units) * exaggeration) },
+    verticalExaggeration: exaggeration
+  };
+}
+
 /**
  * O perfil desenhado sob o ponto, se houver: a referência vertical (altura do datum) e o exagero, para as cotas
  * e declividades anotadas sobre ele lerem as cotas reais.
  */
-export function profileViewAt(document: CadDocument, point: Point2D): Readonly<{ reference: LevelReference; verticalExaggeration: number }> | null {
+export function profileViewAt(document: CadDocument, point: Point2D): (ProfileView & Readonly<{ alignmentId: string }>) | null {
   for (const alignment of document.alignments ?? []) {
-    const mapping = profileViewMapping(document, alignment);
-    const datum = alignment.drawing.profileDatum;
+    const view = profileView(document, alignment.id);
 
-    if (mapping === null || datum === undefined) continue;
+    if (view === null) continue;
 
     const prefix = `${groupPrefix(alignment.id, "profile")}:`;
     let inside: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
@@ -697,12 +717,7 @@ export function profileViewAt(document: CadDocument, point: Point2D): Readonly<{
 
     if (inside === null || point.x < inside.minX || point.x > inside.maxX || point.y < inside.minY || point.y > inside.maxY) continue;
 
-    const exaggeration = alignment.drawing.verticalExaggeration;
-
-    return {
-      reference: { y: mapping.toView(alignment.startStation, datum).y, elevation: datum, metersPerUnit: 1 / (convertUnit(1, "m", document.units) * exaggeration) },
-      verticalExaggeration: exaggeration
-    };
+    return { ...view, alignmentId: alignment.id };
   }
 
   return null;

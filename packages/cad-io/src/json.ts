@@ -940,6 +940,7 @@ function validateAnnotation(entity: Record<string, unknown>, path: string): void
       assertFiniteNumber(reference.y, `${path}.value.reference.y`);
       assertFiniteNumber(reference.elevation, `${path}.value.reference.elevation`);
       assertPositiveNumber(reference.metersPerUnit, `${path}.value.reference.metersPerUnit`);
+      assertOptionalString(value.alignmentId, `${path}.value.alignmentId`);
     } else {
       assertFiniteNumber(value.elevation, `${path}.value.elevation`);
     }
@@ -964,6 +965,7 @@ function validateAnnotation(entity: Record<string, unknown>, path: string): void
 
     if (value.source === "view") {
       assertPositiveNumber(value.verticalExaggeration, `${path}.value.verticalExaggeration`);
+      assertOptionalString(value.alignmentId, `${path}.value.alignmentId`);
     } else if (value.source === "manual") {
       assertFiniteNumber(value.rise, `${path}.value.rise`);
     } else {

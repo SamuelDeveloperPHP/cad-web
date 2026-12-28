@@ -11,16 +11,22 @@ import {
   createEmptyDocument,
   diffDocumentDelta,
   formatStation,
+  levelMarkElevation,
   MarkBreaklinesCommand,
+  MoveEntitiesCommand,
   mergeDocuments,
   planAlignmentDrawing,
+  planAnnotationRefresh,
+  profileViewAt,
   profileViewMapping,
   RemoveAlignmentCommand,
   SaveAlignmentCommand,
   suggestGradeLine,
+  withTerrainFollow,
   type CadAlignment,
   type CadDocument,
-  type CadEntity
+  type CadEntity,
+  type LevelMarkEntity
 } from "./index";
 
 // Plano inclinado z = 100 + x/100 (x em metros), 200 m × 100 m, desenho em mm.
@@ -215,5 +221,49 @@ describe("volumes pelas seções", () => {
     expect(after.layers.some((layer) => layer.name === "PERFIL_TERRENO")).toBe(false);
     expect(after.alignments![0]!.drawing.volumesOrigin).toBeDefined();
     expect(command.undo(after)).toEqual(document);
+  });
+});
+
+describe("cota vinculada ao perfil", () => {
+  const drawn = (document: CadDocument, alignment: CadAlignment) => {
+    const drawing = planAlignmentDrawing(document, alignment, ["profile"]);
+    return new SaveAlignmentCommand(drawing.alignment, drawing);
+  };
+
+  it("é relida quando o perfil é redesenhado com outra base ou movido junto", () => {
+    const base = terrain();
+    const history = new CommandHistory(base);
+    history.execute(drawn(base, alignmentFor(base)));
+    const saved = history.currentDocument.alignments![0]!;
+    const view = profileViewMapping(history.currentDocument, saved)!;
+    const point = view.toView(50, 101);
+    const found = profileViewAt(history.currentDocument, point)!;
+    const mark: LevelMarkEntity = {
+      id: "n", type: "annotation", kind: "level", layerId: base.activeLayerId, position: point, textPoint: point, textHeight: 100, symbol: "section", decimals: 2,
+      value: { source: "reference", reference: found.reference, alignmentId: found.alignmentId }
+    };
+    const withMark = { ...history.currentDocument, entities: [...history.currentDocument.entities, mark] };
+    const elevationOf = (document: CadDocument) => levelMarkElevation(document.entities.find((entity) => entity.id === "n") as LevelMarkEntity);
+
+    expect(elevationOf(withMark)).toBeCloseTo(101, 6);
+
+    // Um greide bem mais baixo muda a base do perfil: a cota passa a ser a do que está desenhado no ponto.
+    const lower = { ...saved, grade: [{ station: 0, elevation: 80, curveLength: 0 }, { station: 100, elevation: 80, curveLength: 0 }] };
+    const redraw = new CommandHistory(withMark);
+    redraw.execute(withTerrainFollow(drawn(withMark, lower), withMark));
+    const after = redraw.currentDocument;
+    const expected = profileViewMapping(after, after.alignments![0]!)!.fromView(point).elevation;
+
+    expect(expected).not.toBeCloseTo(101, 1);
+    expect(elevationOf(after)).toBeCloseTo(expected, 6);
+    expect(planAnnotationRefresh(after.entities, after).updated).toBe(0);
+    redraw.undo();
+    expect(elevationOf(redraw.currentDocument)).toBeCloseTo(101, 6);
+
+    // Movendo o perfil junto com a cota, o valor não muda.
+    const move = new MoveEntitiesCommand(withMark.entities.filter((entity) => entity.id === "n" || entity.id.startsWith("al1:profile:")).map((entity) => entity.id), { x: 500, y: 700 });
+    const moving = new CommandHistory(withMark);
+    moving.execute(withTerrainFollow(move, withMark));
+    expect(elevationOf(moving.currentDocument)).toBeCloseTo(101, 6);
   });
 });

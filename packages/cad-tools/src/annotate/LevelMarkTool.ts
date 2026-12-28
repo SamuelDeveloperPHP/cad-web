@@ -239,8 +239,11 @@ export class LevelMarkTool implements CadTool {
     if (this.mode === "manual") return { position: point, value: { source: "manual", elevation: this.lastElevation } };
 
     if (this.mode === "reference") {
-      const reference = profileViewAt(context.document, point)?.reference ?? this.reference;
-      return reference === null ? null : { position: point, value: { source: "reference", reference } };
+      const view = profileViewAt(context.document, point);
+      const reference = view?.reference ?? this.reference;
+      return reference === null
+        ? null
+        : { position: point, value: { source: "reference", reference, ...(view !== null ? { alignmentId: view.alignmentId } : {}) } };
     }
 
     const reading = terrainSampler(context.document).elevationAt(point, CONTOUR_PICK_PIXELS / context.viewport.scale);
