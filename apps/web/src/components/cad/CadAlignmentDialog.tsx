@@ -1,5 +1,6 @@
 import {
   ALIGNMENT_DRAWING_GROUPS,
+  DEFAULT_MAX_SWATH,
   RemoveAlignmentCommand,
   SaveAlignmentCommand,
   alignmentDrawnGroups,
@@ -34,6 +35,8 @@ import { useEffect, useMemo, useState } from "react";
 import { downloadBlob } from "../../services/dxfExportService";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { EarthworkDetails, HaulPanel, MaterialsPanel } from "./CadEarthworkPanels";
+import { NumberField, parseText, toText } from "./CadNumberField";
 import { ScaleSelect } from "./CadTemplateDialog";
 
 /**
@@ -60,47 +63,7 @@ const GROUP_LABELS: Readonly<Record<AlignmentDrawingGroup, string>> = {
   volumes: "Quadro de volumes e diagrama de massas"
 };
 
-const toText = (value: number | undefined): string => (value === undefined ? "" : String(Number(value.toFixed(4))).replace(".", ","));
-
-const parseText = (text: string): number | null => {
-  const trimmed = text.trim().replace(",", ".");
-
-  if (trimmed === "") return null;
-
-  const value = Number(trimmed);
-
-  return Number.isFinite(value) ? value : null;
-};
-
 const meters = (value: number | null, decimals = 2): string => (value === null ? "—" : value.toFixed(decimals).replace(".", ","));
-
-/** Campo numérico que aceita vírgula e só avisa quando o texto vira um número. */
-function NumberField({ label, value, onChange, optional }: { label: string; value: number | undefined; onChange(value: number | undefined): void; optional?: boolean }) {
-  const [text, setText] = useState(() => toText(value));
-
-  // Valor mudado por fora (sugerir, trocar de alinhamento) substitui o texto digitado.
-  useEffect(() => {
-    setText((current) => (parseText(current) === (value ?? null) ? current : toText(value)));
-  }, [value]);
-
-  return (
-    <label className="cad-modal-field">
-      <span>{label}</span>
-      <input
-        className="cad-cloud-input"
-        aria-label={label}
-        inputMode="decimal"
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-          const parsed = parseText(event.target.value);
-          if (parsed !== null) onChange(parsed);
-          else if (optional === true && event.target.value.trim() === "") onChange(undefined);
-        }}
-      />
-    </label>
-  );
-}
 
 function newId(): string {
   return `al_${crypto.randomUUID().slice(0, 8)}`;
@@ -173,6 +136,9 @@ function MassPreview({ earthwork }: { earthwork: EarthworkResult }) {
     <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="Diagrama de massas" style={{ width: "100%", height: 140, background: "#0b1220", borderRadius: 4 }}>
       <line x1={0} x2={width} y1={y(0)} y2={y(0)} stroke="#64748b" strokeWidth={1} vectorEffect="non-scaling-stroke" />
       <polyline points={rows.map((row) => `${x(row.station)},${y(row.mass)}`).join(" ")} fill="none" stroke="#22d3ee" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+      {(earthwork.haul?.lobes ?? []).filter((lobe) => lobe.economic).map((lobe) => (
+        <line key={`${lobe.from}-${lobe.to}`} x1={x(lobe.from)} x2={x(lobe.to)} y1={y(lobe.level)} y2={y(lobe.level)} stroke="#fbbf24" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+      ))}
     </svg>
   );
 }
@@ -317,7 +283,13 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
   };
   const gradeError = validateGradeLine(draft.grade);
   const earthworkSettings = draft.earthwork ?? DEFAULT_EARTHWORK;
-  const setEarthwork = (changes: Partial<EarthworkSettings>): void => patch({ earthwork: { ...earthworkSettings, ...changes } });
+  const setEarthwork = (changes: Partial<EarthworkSettings>, remove: ReadonlyArray<keyof EarthworkSettings> = []): void => {
+    const merged: Record<string, unknown> = { ...earthworkSettings, ...changes };
+
+    for (const key of remove) delete merged[key];
+
+    patch({ earthwork: merged as unknown as EarthworkSettings });
+  };
   const toggleOutput = (group: AlignmentDrawingGroup, checked: boolean): void =>
     setOutputs(checked ? ALIGNMENT_DRAWING_GROUPS.filter((item) => item === group || selectedOutputs.includes(item)) : selectedOutputs.filter((item) => item !== group));
   const volumes = analysis?.earthwork ?? null;
@@ -530,6 +502,29 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
               <label className="cad-template-check">
                 <input type="checkbox" aria-label="Seções nas concordâncias" checked={draft.sections.atJoints} onChange={(event) => patch({ sections: { ...draft.sections, atJoints: event.target.checked } })} /> Seções também no início e no fim das curvas (PC/PT) e nos vértices
               </label>
+              <div className="cad-modal-grid">
+                <NumberField
+                  label="Faixa máxima do alargamento automático (m)"
+                  value={draft.sections.maxSwath ?? DEFAULT_MAX_SWATH}
+                  onChange={(value) => patch({ sections: { ...draft.sections, maxSwath: Math.max(value!, 1) } })}
+                />
+                <label className="cad-modal-field">
+                  <span>Terreno além do levantamento</span>
+                  <select
+                    className="cad-cloud-input"
+                    aria-label="Terreno além do levantamento"
+                    value={draft.sections.terrainExtension ?? "none"}
+                    onChange={(event) => patch({ sections: { ...draft.sections, terrainExtension: event.target.value as "none" | "flat" } })}
+                  >
+                    <option value="none">Não prolongar (o talude fica aberto e é avisado)</option>
+                    <option value="flat">Prolongar na horizontal (estimativa)</option>
+                  </select>
+                </label>
+              </div>
+              <p className="cad-template-hint">
+                Onde o talude não alcança o terreno dentro da faixa levantada, a seção é alargada sozinha até a faixa máxima. Se o levantamento termina antes, a seção fica aberta (volume subestimado) e é avisada;
+                "Prolongar na horizontal" fecha o talude no último ponto levantado e marca a seção como estimada.
+              </p>
             </fieldset>
           </div>
         )}
@@ -613,6 +608,12 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
             <p className="cad-template-hint">
               Homogeneização: m³ de corte no terreno para 1 m³ de aterro compactado (1 = sem ajuste). Empolamento: aumento de volume do material solto, para o transporte.
             </p>
+            <label className="cad-template-check">
+              <input type="checkbox" aria-label="Correção de curvatura" checked={earthworkSettings.curvature === true} onChange={(event) => (event.target.checked ? setEarthwork({ curvature: true }) : setEarthwork({}, ["curvature"]))} />{" "}
+              Correção de curvatura (Pappus): o volume de um trecho em curva usa o caminho do centro de gravidade da seção, e não o do eixo
+            </label>
+            <MaterialsPanel settings={earthworkSettings} setEarthwork={setEarthwork} />
+            <HaulPanel settings={earthworkSettings} setEarthwork={setEarthwork} />
             <table className="cad-alignment-table" data-testid="volume-totals">
               <tbody>
                 <tr><td>Corte</td><td>{meters(volumes.totals.cut)} m³</td><td>Corte solto</td><td>{meters(volumes.totals.looseCut)} m³</td></tr>
@@ -626,6 +627,7 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
               </tbody>
             </table>
             <MassPreview earthwork={volumes} />
+            <EarthworkDetails alignment={draft} earthwork={volumes} settings={earthworkSettings} />
             {analysis.warnings.map((warning) => <p key={warning} className="cad-template-hint">{warning}</p>)}
             <div className="cad-alignment-scroll">
               <table className="cad-alignment-table">

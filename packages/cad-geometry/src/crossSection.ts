@@ -165,20 +165,54 @@ export function designCrossSection(terrain: ReadonlyArray<SectionPoint>, centerE
   };
 }
 
-/** Áreas (m²) entre o terreno e o projeto, na faixa em que os dois existem. */
-export function sectionAreas(terrain: ReadonlyArray<SectionPoint>, design: ReadonlyArray<SectionPoint>): Readonly<{ cut: number; fill: number }> {
-  if (terrain.length < 2 || design.length < 2) return { cut: 0, fill: 0 };
+/** Área e primeiro momento (em relação ao afastamento 0) de uma faixa de altura linear entre `a` e `b`. */
+function trapezoidPiece(a: number, b: number, heightA: number, heightB: number): Readonly<{ area: number; moment: number }> {
+  const width = b - a;
+  const area = (width * (heightA + heightB)) / 2;
+
+  // Centroide medido de `a`: width (hA + 2 hB) / (3 (hA + hB)); o momento é área × posição do centroide.
+  return { area, moment: a * area + (width * width * (heightA + 2 * heightB)) / 6 };
+}
+
+export type AreaMoment = Readonly<{ area: number; moment: number }>;
+
+export type SectionAreaDetails = Readonly<{
+  cut: number;
+  fill: number;
+  // Primeiro momento (m³) das áreas em relação ao eixo; momento / área = afastamento do centroide.
+  cutMoment: number;
+  fillMoment: number;
+}>;
+
+/** Faixa de afastamentos em que o terreno e o projeto existem, com os vértices dos dois. */
+function sharedOffsets(terrain: ReadonlyArray<SectionPoint>, design: ReadonlyArray<SectionPoint>): number[] {
+  if (terrain.length < 2 || design.length < 2) return [];
 
   const from = Math.max(terrain[0]!.offset, design[0]!.offset);
   const to = Math.min(terrain[terrain.length - 1]!.offset, design[design.length - 1]!.offset);
-  const offsets = [...new Set([from, to, ...terrain.map((p) => p.offset), ...design.map((p) => p.offset)])]
+
+  return [...new Set([from, to, ...terrain.map((p) => p.offset), ...design.map((p) => p.offset)])]
     .filter((offset) => offset >= from && offset <= to)
     .sort((a, b) => a - b);
+}
+
+/** Áreas (m²) de corte e aterro entre o terreno e o projeto, com os momentos para achar os centroides. */
+export function sectionAreaDetails(terrain: ReadonlyArray<SectionPoint>, design: ReadonlyArray<SectionPoint>): SectionAreaDetails {
+  const offsets = sharedOffsets(terrain, design);
   let cut = 0;
   let fill = 0;
-  const add = (height: number, width: number): void => {
-    if (height > 0) cut += height * width;
-    else fill -= height * width;
+  let cutMoment = 0;
+  let fillMoment = 0;
+  const add = (a: number, b: number, heightA: number, heightB: number): void => {
+    if (heightA + heightB > 0) {
+      const piece = trapezoidPiece(a, b, heightA, heightB);
+      cut += piece.area;
+      cutMoment += piece.moment;
+    } else {
+      const piece = trapezoidPiece(a, b, -heightA, -heightB);
+      fill += piece.area;
+      fillMoment += piece.moment;
+    }
   };
 
   for (let i = 0; i + 1 < offsets.length; i++) {
@@ -190,12 +224,102 @@ export function sectionAreas(terrain: ReadonlyArray<SectionPoint>, design: Reado
     if (ha * hb < 0) {
       // O terreno cruza o projeto no meio do intervalo: dois triângulos.
       const middle = a + ((b - a) * ha) / (ha - hb);
-      add(ha / 2, middle - a);
-      add(hb / 2, b - middle);
+      add(a, middle, ha, 0);
+      add(middle, b, 0, hb);
     } else {
-      add((ha + hb) / 2, b - a);
+      add(a, b, ha, hb);
     }
   }
 
+  return { cut, fill, cutMoment, fillMoment };
+}
+
+/** Áreas (m²) entre o terreno e o projeto, na faixa em que os dois existem. */
+export function sectionAreas(terrain: ReadonlyArray<SectionPoint>, design: ReadonlyArray<SectionPoint>): Readonly<{ cut: number; fill: number }> {
+  const { cut, fill } = sectionAreaDetails(terrain, design);
+
   return { cut, fill };
+}
+
+/**
+ * Topo de uma camada de material abaixo da primeira: cota fixa (camada horizontal) ou profundidade abaixo do
+ * terreno (camada paralela ao terreno).
+ */
+export type LayerBoundary = Readonly<{ kind: "elevation" | "depth"; value: number }>;
+
+/**
+ * Área de corte (m²) e momento de cada camada de material. A camada 0 começa no terreno; a camada k começa no
+ * topo `boundaries[k − 1]` (nunca acima do terreno nem da camada de cima) e vai até o topo da seguinte; a última
+ * segue para baixo. Só entra o que está acima do projeto (o corte). A soma das camadas é a área de corte da seção.
+ */
+export function sectionMaterialCuts(terrain: ReadonlyArray<SectionPoint>, design: ReadonlyArray<SectionPoint>, boundaries: ReadonlyArray<LayerBoundary>): AreaMoment[] {
+  const layers = boundaries.length + 1;
+  const area = new Array<number>(layers).fill(0);
+  const moment = new Array<number>(layers).fill(0);
+  const offsets = sharedOffsets(terrain, design);
+
+  // Em cada trecho entre vértices o terreno, o projeto e as camadas são retas; os pontos onde duas retas se
+  // cruzam separam trechos em que a espessura de cada camada é linear.
+  const thickness = (x: number): number[] => {
+    const ground = sectionElevationAt(terrain, x)!;
+    const floor = sectionElevationAt(design, x)!;
+    const tops = [ground];
+
+    boundaries.forEach((boundary) => {
+      const raw = boundary.kind === "elevation" ? boundary.value : ground - boundary.value;
+      tops.push(Math.min(tops[tops.length - 1]!, raw));
+    });
+
+    return tops.map((top, k) => {
+      const bottom = k + 1 < tops.length ? Math.max(tops[k + 1]!, floor) : floor;
+
+      return Math.max(0, top - bottom);
+    });
+  };
+
+  for (let i = 0; i + 1 < offsets.length; i++) {
+    const a = offsets[i]!;
+    const b = offsets[i + 1]!;
+    const lines: Array<readonly [number, number]> = [
+      [sectionElevationAt(terrain, a)!, sectionElevationAt(terrain, b)!],
+      [sectionElevationAt(design, a)!, sectionElevationAt(design, b)!]
+    ];
+
+    boundaries.forEach((boundary) => {
+      lines.push(boundary.kind === "elevation" ? [boundary.value, boundary.value] : [lines[0]![0] - boundary.value, lines[0]![1] - boundary.value]);
+    });
+
+    const breaks = [0, 1];
+
+    for (let p = 0; p < lines.length; p++) {
+      for (let q = p + 1; q < lines.length; q++) {
+        const slope = lines[p]![1] - lines[p]![0] - (lines[q]![1] - lines[q]![0]);
+
+        if (Math.abs(slope) < 1e-12) continue;
+
+        const t = (lines[q]![0] - lines[p]![0]) / slope;
+        if (t > 1e-9 && t < 1 - 1e-9) breaks.push(t);
+      }
+    }
+
+    breaks.sort((x, y) => x - y);
+
+    for (let j = 0; j + 1 < breaks.length; j++) {
+      const x0 = a + (b - a) * breaks[j]!;
+      const x1 = a + (b - a) * breaks[j + 1]!;
+
+      if (x1 - x0 < 1e-12) continue;
+
+      const h0 = thickness(x0);
+      const h1 = thickness(x1);
+
+      for (let k = 0; k < layers; k++) {
+        const piece = trapezoidPiece(x0, x1, h0[k]!, h1[k]!);
+        area[k]! += piece.area;
+        moment[k]! += piece.moment;
+      }
+    }
+  }
+
+  return area.map((value, k) => ({ area: value, moment: moment[k]! }));
 }

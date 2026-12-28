@@ -365,6 +365,7 @@ export type GeoReference = Readonly<{
 export * from "./lineTypes";
 export * from "./annotations";
 export * from "./survey";
+export * from "./surfaceVolumes";
 export * from "./roadway";
 export * from "./roadwayDrawing";
 export * from "./documentTemplate";

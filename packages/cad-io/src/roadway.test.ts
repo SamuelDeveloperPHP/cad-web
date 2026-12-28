@@ -15,6 +15,7 @@ import {
   serializeCadDocumentToDxf,
   serializeCadDocumentToSvg,
   serializeEarthworkToCsv,
+  serializeSurfaceVolumeToCsv,
   serializeProfileToCsv,
   serializeSectionAreasToCsv,
   serializeSectionPointsToCsv,
@@ -94,6 +95,62 @@ describe("roadway files", () => {
     expect(serializeEarthworkToCsv(alignment, analyzeAlignment(document, alignment, { sections: false })).split("\r\n")).toHaveLength(2);
   });
 
+  it("keeps curvature, materials and haul settings and rejects invalid ones", () => {
+    const document = project();
+    const earthwork = {
+      method: "prismoidal" as const,
+      homogenization: 1.25,
+      swell: 20,
+      curvature: true,
+      materials: [
+        { id: "solo", name: "Solo", reusable: true },
+        { id: "rocha", name: "Rocha", reusable: false, swell: 40, homogenization: 1.1, boundary: { kind: "depth" as const, points: [{ station: 0, value: 1.5 }, { station: 100, value: 2 }] } }
+      ],
+      haul: { freeHaul: 50, wasteDistance: 800, borrowDistance: 1200, maxHaul: 400, levels: [{ from: 0, ordinate: 0 }] }
+    };
+    const alignment = { ...document.alignments![0]!, earthwork, sections: { ...document.alignments![0]!.sections, maxSwath: 150, terrainExtension: "flat" as const } };
+
+    expect(parseCadDocument(serializeCadDocument({ ...document, alignments: [alignment] })).alignments![0]).toEqual(alignment);
+
+    const broken = (patch: object) => serializeCadDocument({ ...document, alignments: [{ ...alignment, earthwork: { ...earthwork, ...patch } }] });
+
+    expect(() => broken({ curvature: "sim" })).toThrow(/earthwork.curvature/);
+    expect(() => broken({ materials: [{ id: "a", name: " ", reusable: true }] })).toThrow(/name/);
+    expect(() => broken({ materials: [{ id: "a", name: "A", reusable: true, boundary: { kind: "depth", points: [{ station: 0, value: -1 }] } }] })).toThrow(/value/);
+    expect(() => broken({ haul: { ...earthwork.haul, freeHaul: -1 } })).toThrow(/freeHaul/);
+    expect(() => serializeCadDocument({ ...document, alignments: [{ ...alignment, sections: { ...alignment.sections, terrainExtension: "x" as never } }] })).toThrow(/terrainExtension/);
+  });
+
+  it("writes materials, curvature and haul to the earthwork spreadsheet", () => {
+    const document = project();
+    const earthwork = {
+      method: "average" as const,
+      homogenization: 1.25,
+      swell: 10,
+      curvature: true,
+      materials: [
+        { id: "solo", name: "Solo", reusable: true },
+        { id: "rocha", name: "Rocha", reusable: false, swell: 30, boundary: { kind: "depth" as const, points: [{ station: 0, value: 0.5 }] } }
+      ],
+      haul: { freeHaul: 30, wasteDistance: 500, borrowDistance: 700, maxHaul: 0 }
+    };
+    const alignment = { ...document.alignments![0]!, earthwork };
+    const analysis = analyzeAlignment(document, alignment);
+    const text = serializeEarthworkToCsv(alignment, analysis);
+    const lines = text.split("\r\n");
+
+    expect(lines[0]).toContain("Corte Solo (m³);Corte Rocha (m³);Correção de curvatura no corte (m³)");
+    expect(lines).toContain("Materiais;Aproveitável;Homogeneização;Empolamento (%);Corte (m³);Corte solto (m³)");
+    expect(lines.some((line) => line.startsWith("Rocha;não;"))).toBe(true);
+    expect(lines).toContain("Distribuição do transporte (diagrama de massas)");
+    expect(lines).toContain("Transporte livre (m);30,00");
+    expect(lines.some((line) => line.startsWith("Momento total de transporte (m³·m);"))).toBe(true);
+    // Mesmo número de colunas em todas as linhas de estaca.
+    const widths = new Set(lines.slice(1, 1 + analysis.earthwork!.rows.length).map((line) => line.split(";").length));
+
+    expect(widths.size).toBe(1);
+  });
+
   it("writes spreadsheet reports and neutralizes formulas", () => {
     const document = project();
     const alignment = document.alignments![0]!;
@@ -103,5 +160,27 @@ describe("roadway files", () => {
     expect(profile.split("\r\n")[1]).toBe("'=Eixo;0+0,00;0,000;100,000;101,000;-1,000");
     expect(serializeSectionAreasToCsv(alignment, analysis).split("\r\n").length).toBe(analysis.sections.length + 2);
     expect(serializeSectionPointsToCsv(alignment, analysis)).toContain(";projeto;");
+  });
+});
+
+describe("volume entre superfícies em CSV", () => {
+  it("escreve o resultado em planilha e neutraliza fórmulas nos nomes", () => {
+    const text = serializeSurfaceVolumeToCsv({
+      baseName: "=Antes",
+      compareName: "Depois; final",
+      basePoints: 25,
+      comparePoints: 30,
+      region: true,
+      isopachInterval: 0.5,
+      result: { area: 100, cutArea: 40, fillArea: 60, cut: 12.5, fill: 25, net: 12.5, maxCut: 0.3, maxFill: 0.6, pieces: 8 }
+    });
+    const lines = text.split("\r\n");
+
+    expect(text.startsWith("\uFEFF")).toBe(true);
+    expect(lines).toContain("Superfície de referência;'=Antes;25 pontos");
+    expect(lines).toContain('Superfície comparada;"Depois; final";30 pontos');
+    expect(lines).toContain("Limite;área escolhida");
+    expect(lines).toContain("Aterro — comparada acima da referência (m³);25,00");
+    expect(lines).toContain("Saldo aterro − corte (m³);12,50");
   });
 });

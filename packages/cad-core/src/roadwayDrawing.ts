@@ -30,7 +30,7 @@ import { collectTerrainSource } from "./survey";
 export type AlignmentDrawingGroup = "plan" | "profile" | "sections" | "volumes";
 export const ALIGNMENT_DRAWING_GROUPS: ReadonlyArray<AlignmentDrawingGroup> = ["plan", "profile", "sections", "volumes"];
 
-type RoadLayer = "axis" | "stations" | "ground" | "grade" | "frame" | "text" | "sectionGround" | "sectionDesign" | "sectionText" | "volumeFrame" | "volumeText" | "volumeMass";
+type RoadLayer = "axis" | "stations" | "ground" | "grade" | "frame" | "text" | "sectionGround" | "sectionDesign" | "sectionText" | "volumeFrame" | "volumeText" | "volumeMass" | "volumeHaul";
 
 const LAYERS: Readonly<Record<RoadLayer, Readonly<{ id: string; name: string; color: string; lineThickness?: number }>>> = {
   axis: { id: "layer_road_axis", name: "ALINHAMENTO", color: "#f87171", lineThickness: 2 },
@@ -44,7 +44,8 @@ const LAYERS: Readonly<Record<RoadLayer, Readonly<{ id: string; name: string; co
   sectionText: { id: "layer_section_text", name: "SECAO_TEXTOS", color: "#e2e8f0" },
   volumeFrame: { id: "layer_volume_frame", name: "VOLUME_QUADRO", color: "#64748b" },
   volumeText: { id: "layer_volume_text", name: "VOLUME_TEXTOS", color: "#e2e8f0" },
-  volumeMass: { id: "layer_volume_mass", name: "VOLUME_MASSA", color: "#22d3ee", lineThickness: 2 }
+  volumeMass: { id: "layer_volume_mass", name: "VOLUME_MASSA", color: "#22d3ee", lineThickness: 2 },
+  volumeHaul: { id: "layer_volume_haul", name: "VOLUME_TRANSPORTE", color: "#fbbf24" }
 };
 
 type TextOptions = Readonly<{ align?: TextHorizontalAlign; valign?: TextVerticalAlign; rotation?: number; size?: number }>;
@@ -451,7 +452,7 @@ function drawVolumes(sheet: Sheet, alignment: CadAlignment, analysis: AlignmentA
   sheet.text(
     "volumeText",
     { x: origin.x, y: origin.y - h },
-    `Método ${settings.method === "prismoidal" ? "prismoidal" : "da média das áreas"}   Homogeneização ${number(settings.homogenization)}   Empolamento ${number(settings.swell, 1)} %`,
+    `Método ${settings.method === "prismoidal" ? "prismoidal" : "da média das áreas"}   Homogeneização ${number(settings.homogenization)}   Empolamento ${number(settings.swell, 1)} %${settings.curvature === true ? "   Correção de curvatura (Pappus)" : ""}`,
     { valign: "bottom" }
   );
 
@@ -498,16 +499,20 @@ function drawVolumes(sheet: Sheet, alignment: CadAlignment, analysis: AlignmentA
   }
 
   const { totals } = earthwork;
+  const haul = earthwork.haul;
   const summary = [
     `Corte ${number(totals.cut)} m³   Aterro ${number(totals.fill)} m³   Aterro homogeneizado ${number(totals.adjustedFill)} m³`,
-    totals.balance >= 0 ? `Bota-fora ${number(totals.waste)} m³ (solto ${number(totals.looseWaste)} m³)` : `Empréstimo ${number(totals.borrow)} m³ (solto ${number(totals.looseBorrow)} m³)`,
+    totals.balance >= 0 ? `Bota-fora ${number(totals.waste)} m³ (solto ${number(totals.looseWaste)} m³)` : `Empréstimo ${number(totals.borrow)} m³ (solto ${number(totals.looseBorrow)} m³)${totals.unusable > 0 ? `   Bota-fora do que não serve ${number(totals.unusable)} m³` : ""}`,
     `Corte solto (transporte) ${number(totals.looseCut)} m³`,
+    ...(totals.materials.length > 0 ? totals.materials.map((material) => `${material.name}: ${number(material.cut)} m³${material.reusable ? "" : " (não reaproveitável)"}`) : []),
+    ...(settings.curvature === true ? [`Correção de curvatura: corte ${number(totals.curvatureCut)} m³, aterro ${number(totals.curvatureFill)} m³`] : []),
+    ...(haul !== null ? [`Transporte: compensação longitudinal ${number(haul.compensated)} m³ (DMT média ${number(haul.averageDmt, 1)} m), momento total ${number(haul.totalMoment, 0)} m³·m, além do transporte livre ${number(haul.overhaulMoment, 0)} m³·m`] : []),
     ...(earthwork.missingLength > 0.01 ? [`ATENÇÃO: ${number(earthwork.missingLength)} m do eixo sem volume.`] : [])
   ];
   sheet.text("volumeText", { x: origin.x, y: y + h }, summary.join("\n"), { valign: "top" });
 
   // Diagrama de massas: estaca na horizontal, ordenada (positiva = sobra de corte) na vertical.
-  const top = y + 12 * h;
+  const top = y + Math.max(12, summary.length * 1.6 + 5.6) * h;
   const height = 30 * h;
   const masses = earthwork.rows.map((row) => row.mass);
   const max = Math.max(0, ...masses);
@@ -522,6 +527,15 @@ function drawVolumes(sheet: Sheet, alignment: CadAlignment, analysis: AlignmentA
   sheet.line("volumeFrame", { x: left, y: top }, { x: left, y: top + height });
   sheet.line("volumeFrame", { x: left, y: py(0) }, { x: right, y: py(0) });
   sheet.polyline("volumeMass", earthwork.rows.map((row) => ({ x: px(row.station), y: py(row.mass) })));
+
+  // Linhas de compensação: uma por lobe, com o volume e a distância média de transporte.
+  for (const lobe of haul?.lobes ?? []) {
+    if (!lobe.economic) continue;
+
+    sheet.line("volumeHaul", { x: px(lobe.from), y: py(lobe.level) }, { x: px(lobe.to), y: py(lobe.level) });
+    sheet.line("volumeHaul", { x: px(lobe.peakStation), y: py(lobe.level) }, { x: px(lobe.peakStation), y: py(lobe.level + (lobe.direction === "forward" ? lobe.volume : -lobe.volume)) });
+    sheet.text("volumeText", { x: (px(lobe.from) + px(lobe.to)) / 2, y: py(lobe.level) + (lobe.direction === "forward" ? 1.2 * h : -1.2 * h) }, `${number(lobe.volume, 0)} m³ · DMT ${number(lobe.dmt, 0)} m`, { align: "center", valign: lobe.direction === "forward" ? "top" : "bottom", size: 0.8 });
+  }
 
   for (const value of new Set([max, 0, min])) {
     sheet.text("volumeText", { x: left - h, y: py(value) }, number(value, 0), { align: "right" });
