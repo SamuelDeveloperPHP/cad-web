@@ -1,4 +1,4 @@
-import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, lineTypePattern, resolveLineType, type CadDocument, type CadEntity, type DimensionEntity, type HatchEntity, type PointEntity, type PolylineEntity, type TextEntity } from "@cad-web/cad-core";
+import { entityBoundingBox, annotationPrimitives, expandBlockReference, getDocumentSpatialIndex, lineTypePattern, resolveLineType, type CadDocument, type CadEntity, type DimensionEntity, type HatchEntity, type PointEntity, type PolylineEntity, type TextEntity } from "@cad-web/cad-core";
 import type { BoundingBox } from "@cad-web/cad-geometry";
 import { visibleColor } from "./contrast";
 import { appendTextGreekingPath, LOD_TEXT_MIN_PX, renderDimensionEntity, renderHatchEntity, renderPointEntity, renderTextEntity } from "./entities";
@@ -334,6 +334,14 @@ export class DocumentRenderJob {
     // Espessura e tipo de linha: os da entidade, senão os da camada ("por camada"), senão os do estilo.
     const lineWidth = override ? this.style.lineWidth : entity.lineThickness ?? layer?.lineThickness ?? this.style.lineWidth;
     const dash = override ? this.style.lineDash ?? NO_DASH : lineTypePattern(resolveLineType(entity.lineType, layer?.lineType));
+
+    // Cota de nível, declividade e tabela: desenhadas pelas linhas e textos derivados.
+    if (entity.type === "annotation") {
+      for (const part of annotationPrimitives(entity)) {
+        this.classifyEntity(part);
+      }
+      return;
+    }
 
     if (entity.type === "hatch") {
       this.hatches.push({ entity, strokeStyle: color, lineWidth, dash });

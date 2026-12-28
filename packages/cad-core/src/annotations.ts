@@ -586,6 +586,36 @@ export function coordinateRows(document: CadDocument, source: CoordinateSource):
   };
 }
 
+/** Textos com o nome de cada vértice, um pouco para fora do polígono. */
+export function vertexLabelTexts(
+  positions: ReadonlyArray<Point2D>,
+  labels: ReadonlyArray<string>,
+  textHeight: number,
+  layerId: string,
+  makeId: (index: number) => string
+): CadEntity[] {
+  const center = positions.reduce((sum, point) => ({ x: sum.x + point.x / positions.length, y: sum.y + point.y / positions.length }), { x: 0, y: 0 });
+
+  return positions.map((point, index): CadEntity => {
+    const dx = point.x - center.x;
+    const dy = point.y - center.y;
+    const length = Math.hypot(dx, dy);
+    const ux = length > 1e-9 ? dx / length : 1;
+    const uy = length > 1e-9 ? dy / length : 0;
+
+    return {
+      id: makeId(index),
+      type: "text",
+      layerId,
+      position: { x: point.x + ux * textHeight * 0.8, y: point.y + uy * textHeight * 0.8 },
+      content: labels[index] ?? "",
+      height: textHeight,
+      horizontalAlign: ux > 0.4 ? "left" : ux < -0.4 ? "right" : "center",
+      verticalAlign: uy > 0.4 ? "top" : uy < -0.4 ? "bottom" : "middle"
+    };
+  });
+}
+
 // ------------------------------------------------------------------------------------------------
 // Atualização
 // ------------------------------------------------------------------------------------------------

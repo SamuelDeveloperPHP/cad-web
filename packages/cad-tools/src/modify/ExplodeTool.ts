@@ -1,6 +1,6 @@
 import {
   ExplodeEntitiesCommand,
-  explodeBlockReference,
+  annotationPrimitives, explodeBlockReference,
   hatchPatternFill,
   type CadDocument,
   type CadEntity,
@@ -205,6 +205,12 @@ function explodeEntityToPair(entity: CadEntity, document: CadDocument, burst = f
 
   if (entity.type === "hatch") {
     return explodeHatch(entity);
+  }
+
+  if (entity.type === "annotation") {
+    // Cota, declividade e tabela viram o seu desenho em linhas e textos.
+    const results = annotationPrimitives(entity).map((part, index) => ({ ...part, id: createExplodeId(part.type, entity.id, index) }) as CadEntity);
+    return { originalEntity: entity, resultEntities: results };
   }
 
   return null;

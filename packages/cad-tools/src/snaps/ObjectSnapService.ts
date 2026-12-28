@@ -8,7 +8,7 @@ import {
   type SnapResult,
   type SnapSettings
 } from "@cad-web/cad-geometry";
-import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, type BlockAnnotationContext, type BlockDefinition, type CadEntity } from "@cad-web/cad-core";
+import { entityBoundingBox, annotationAnchors, annotationPrimitives, expandBlockReference, getDocumentSpatialIndex, type BlockAnnotationContext, type BlockDefinition, type CadEntity } from "@cad-web/cad-core";
 import type { ToolContext } from "../contracts/ToolContext";
 import type { ToolPointerEvent } from "../contracts/ToolEvent";
 import type { SnapService } from "../contracts/ToolContext";
@@ -81,6 +81,19 @@ export class ObjectSnapService implements SnapService {
 
     if (candidates.length > MAX_SNAP_CANDIDATES) {
       candidates = nearestCandidates(candidates, event.worldPoint, MAX_SNAP_CANDIDATES);
+    }
+
+    // Cotas de nível e declividades oferecem o snap Node nos pontos anotados; a tabela, os cantos das células.
+    if (candidates.some((entity) => entity.type === "annotation")) {
+      candidates = candidates.flatMap((entity): ReadonlyArray<CadEntity> => {
+        if (entity.type !== "annotation") return [entity];
+
+        if (entity.kind === "table") {
+          return annotationPrimitives(entity).filter((part) => part.type === "polyline" || part.type === "line");
+        }
+
+        return annotationAnchors(entity).map((position, index): CadEntity => ({ id: `${entity.id}~${index}`, layerId: entity.layerId, type: "point", position }));
+      });
     }
 
     // A janela de layout (viewport) oferece os snaps do seu retângulo (cantos, meios das arestas, interseções).

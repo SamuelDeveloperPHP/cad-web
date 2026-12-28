@@ -10,12 +10,14 @@ import {
   segmentLength,
   validateGradeLine,
   verticalCurves,
+  type LevelReference,
   type Point2D,
   type SectionPoint,
   type TextHorizontalAlign,
   type TextVerticalAlign
 } from "@cad-web/cad-geometry";
 import type { CadCommand, CadDocument, CadEntity, CadLayer } from "./index";
+import { entityBoundingBox } from "./spatial";
 import { alignmentLengthMeters, analyzeAlignment, formatStation, type AlignmentAnalysis, type CadAlignment, type CrossSectionResult } from "./roadway";
 import { collectTerrainSource } from "./survey";
 
@@ -668,6 +670,42 @@ export function profileViewMapping(document: CadDocument, alignment: CadAlignmen
     toView: (station, elevation) => ({ x: origin.x + (station - alignment.startStation) * u, y: origin.y - (elevation - datum) * vertical }),
     fromView: (point) => ({ station: alignment.startStation + (point.x - origin.x) / u, elevation: datum + (origin.y - point.y) / vertical })
   };
+}
+
+/**
+ * O perfil desenhado sob o ponto, se houver: a referência vertical (altura do datum) e o exagero, para as cotas
+ * e declividades anotadas sobre ele lerem as cotas reais.
+ */
+export function profileViewAt(document: CadDocument, point: Point2D): Readonly<{ reference: LevelReference; verticalExaggeration: number }> | null {
+  for (const alignment of document.alignments ?? []) {
+    const mapping = profileViewMapping(document, alignment);
+    const datum = alignment.drawing.profileDatum;
+
+    if (mapping === null || datum === undefined) continue;
+
+    const prefix = `${groupPrefix(alignment.id, "profile")}:`;
+    let inside: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
+
+    for (const entity of document.entities) {
+      if (!entity.id.startsWith(prefix)) continue;
+
+      const box = entityBoundingBox(entity);
+      inside = inside === null
+        ? { ...box }
+        : { minX: Math.min(inside.minX, box.minX), minY: Math.min(inside.minY, box.minY), maxX: Math.max(inside.maxX, box.maxX), maxY: Math.max(inside.maxY, box.maxY) };
+    }
+
+    if (inside === null || point.x < inside.minX || point.x > inside.maxX || point.y < inside.minY || point.y > inside.maxY) continue;
+
+    const exaggeration = alignment.drawing.verticalExaggeration;
+
+    return {
+      reference: { y: mapping.toView(alignment.startStation, datum).y, elevation: datum, metersPerUnit: 1 / (convertUnit(1, "m", document.units) * exaggeration) },
+      verticalExaggeration: exaggeration
+    };
+  }
+
+  return null;
 }
 
 /** Fim do alinhamento (estaca em metros). */
