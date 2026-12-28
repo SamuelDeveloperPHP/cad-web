@@ -1,5 +1,6 @@
 import { entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, lineTypePattern, resolveLineType, type CadDocument, type CadEntity, type DimensionEntity, type HatchEntity, type PointEntity, type PolylineEntity, type TextEntity } from "@cad-web/cad-core";
 import type { BoundingBox } from "@cad-web/cad-geometry";
+import { visibleColor } from "./contrast";
 import { appendTextGreekingPath, LOD_TEXT_MIN_PX, renderDimensionEntity, renderHatchEntity, renderPointEntity, renderTextEntity } from "./entities";
 import { rotationMatrix, transformPoint, ellipseArcPoints, type Point2D } from "@cad-web/cad-geometry";
 import { DEFAULT_RENDER_STYLE, type RenderStyle, type ScreenSize, type Viewport } from "./types";
@@ -35,6 +36,8 @@ export type RenderStats = {
 export type RenderJobOptions = Readonly<{
   // Tamanho da janela em pixels CSS; sem ele usa o tamanho do bitmap do canvas.
   screenSize?: ScreenSize;
+  // Cor do fundo da tela: cores quase iguais a ela são ajustadas para continuarem visíveis. Sem ela, nada muda.
+  background?: string;
 }>;
 
 type StrokeBucket = {
@@ -75,6 +78,7 @@ export class DocumentRenderJob {
   private readonly specials: SpecialItem[] = [];
   private readonly layerById: ReadonlyMap<string, CadDocument["layers"][number]>;
   private readonly viewBounds: BoundingBox;
+  private readonly background: string | undefined;
   private readonly originX: number;
   private readonly originY: number;
   private readonly scale: number;
@@ -101,6 +105,7 @@ export class DocumentRenderJob {
     private readonly style: RenderStyle = DEFAULT_RENDER_STYLE,
     options: RenderJobOptions = {}
   ) {
+    this.background = options.background;
     this.originX = viewport.origin.x;
     this.originY = viewport.origin.y;
     this.scale = viewport.scale;
@@ -286,7 +291,7 @@ export class DocumentRenderJob {
 
     // LOD: um bloco sub-pixel vira um ponto, sem expandir a geometria.
     if (blockExtent < LOD_DOT_THRESHOLD_PX) {
-      this.addDot((blockBounds.minX + blockBounds.maxX) / 2, (blockBounds.minY + blockBounds.maxY) / 2, this.style.overrideStroke === true ? this.style.strokeColor : candidate.color || blockLayer?.color || this.style.strokeColor);
+      this.addDot((blockBounds.minX + blockBounds.maxX) / 2, (blockBounds.minY + blockBounds.maxY) / 2, this.style.overrideStroke === true ? this.style.strokeColor : this.visible(candidate.color || blockLayer?.color || this.style.strokeColor));
       return;
     }
 
@@ -300,6 +305,10 @@ export class DocumentRenderJob {
     }
   }
 
+  private visible(color: string): string {
+    return this.background === undefined ? color : visibleColor(color, this.background);
+  }
+
   private classifyEntity(entity: CadEntity): void {
     const layer = this.layerById.get(entity.layerId || "layer_0");
     if (layer && !layer.visible) return;
@@ -309,7 +318,7 @@ export class DocumentRenderJob {
     const bounds = entityBoundingBox(entity);
     const screenExtent = Math.max((bounds.maxX - bounds.minX) * this.scale, (bounds.maxY - bounds.minY) * this.scale);
     const override = this.style.overrideStroke === true;
-    const color = override ? this.style.strokeColor : entity.color || layer?.color || this.style.strokeColor;
+    const color = override ? this.style.strokeColor : this.visible(entity.color || layer?.color || this.style.strokeColor);
 
     // O ponto topográfico tem marcador de tamanho fixo na tela: não entra no LOD de ponto-pixel.
     if (entity.type === "point") {
@@ -472,7 +481,7 @@ export class DocumentRenderJob {
       context.setLineDash(item.dash.length === 0 ? [] : [...item.dash]);
 
       if (item.entity.type === "dimension") {
-        renderDimensionEntity(context, this.document, item.entity, this.viewport);
+        renderDimensionEntity(context, this.document, item.entity, this.viewport, this.background);
       } else if (item.entity.type === "polyline") {
         context.fillStyle = item.strokeStyle;
         context.beginPath();

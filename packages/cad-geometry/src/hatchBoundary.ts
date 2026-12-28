@@ -151,6 +151,105 @@ export function findHatchBoundaryAtPoint(point: Point2D, paths: ReadonlyArray<Ha
 }
 
 /**
+ * Contornos externos de um conjunto de curvas que não se encontram pelas pontas — retas que passam dos cantos, como
+ * nos contornos de hachura de muitos arquivos DWG: as curvas são cortadas nos cruzamentos, as sobras são descartadas
+ * e cada conjunto ligado vira o seu laço externo. Vazio se nada se fecha.
+ */
+export function hatchOuterLoops(paths: ReadonlyArray<HatchBoundaryPath>, options: HatchBoundaryOptions = {}): ReadonlyArray<HatchLoop> {
+  const maxSegments = options.maxSegments ?? DEFAULT_MAX_SEGMENTS;
+  let loops = outerContours(paths, maxSegments);
+
+  // Nada fechou: emenda brechas pequenas (um chanfro que falta no canto), da menor tolerância para a maior.
+  for (const fraction of GAP_FRACTIONS) {
+    if (loops.length > 0) {
+      break;
+    }
+
+    const bridges = gapBridges(paths, fraction);
+
+    if (bridges.length > 0) {
+      loops = outerContours([...paths, ...bridges], maxSegments);
+    }
+  }
+
+  return loops;
+}
+
+// Maior brecha emendada, em fração da diagonal do contorno.
+const GAP_FRACTIONS = [0.002, 0.02] as const;
+
+// Liga cada ponta solta de curva aberta à ponta solta mais próxima, dentro da tolerância.
+function gapBridges(paths: ReadonlyArray<HatchBoundaryPath>, fraction: number): HatchBoundaryPath[] {
+  const points = paths.flatMap((path) => path.points);
+
+  if (points.length === 0) {
+    return [];
+  }
+
+  const width = points.reduce((max, p) => Math.max(max, p.x), -Infinity) - points.reduce((min, p) => Math.min(min, p.x), Infinity);
+  const height = points.reduce((max, p) => Math.max(max, p.y), -Infinity) - points.reduce((min, p) => Math.min(min, p.y), Infinity);
+  const diagonal = Math.hypot(width, height);
+  const tolerance = diagonal * fraction;
+  const eps = diagonal * 1e-7;
+  const ends = paths.filter((path) => !path.closed && path.points.length >= 2).flatMap((path) => [path.points[0]!, path.points[path.points.length - 1]!]);
+  const distance = (a: Point2D, b: Point2D) => Math.hypot(a.x - b.x, a.y - b.y);
+  const loose = ends.filter((end, index) => !ends.some((other, position) => position !== index && distance(end, other) <= eps));
+  const bridges: HatchBoundaryPath[] = [];
+
+  for (const end of loose) {
+    let nearest: Point2D | undefined;
+
+    for (const other of loose) {
+      if (other !== end && distance(end, other) <= tolerance && (nearest === undefined || distance(end, other) < distance(end, nearest))) {
+        nearest = other;
+      }
+    }
+
+    if (nearest !== undefined) {
+      bridges.push({ points: [end, nearest], closed: false, line: true });
+    }
+  }
+
+  return bridges;
+}
+
+function outerContours(paths: ReadonlyArray<HatchBoundaryPath>, maxSegments: number): HatchLoop[] {
+  const focus = paths.find((path) => path.points.length > 0)?.points[0];
+  const graph = focus === undefined ? null : buildGraph(paths, maxSegments, focus);
+
+  if (graph === null) {
+    return [];
+  }
+
+  const { nodes, half } = graph;
+  const visited = new Array<boolean>(half.length).fill(false);
+  // O ciclo de área negativa mais extensa de cada conjunto ligado é o seu contorno externo.
+  const outer = new Map<number, { halfEdges: number[]; area: number }>();
+
+  for (let start = 0; start < half.length; start += 1) {
+    if (visited[start]) {
+      continue;
+    }
+
+    const members: number[] = [];
+
+    for (let current = start; !visited[current]; current = graph.next[current]!) {
+      visited[current] = true;
+      members.push(current);
+    }
+
+    const area = polygonSignedArea(members.map((member) => nodes[half[member]!.from]!));
+    const component = half[start]!.component;
+
+    if (area < 0 && area < (outer.get(component)?.area ?? 0)) {
+      outer.set(component, { halfEdges: members, area });
+    }
+  }
+
+  return [...outer.values()].map((cycle) => cycleToLoop(cycle.halfEdges, graph));
+}
+
+/**
  * Laços fechados a partir de curvas escolhidas: as já fechadas viram laços diretos e as abertas são encadeadas pelas
  * extremidades coincidentes. `open` conta as curvas que não fecharam nenhum laço.
  */

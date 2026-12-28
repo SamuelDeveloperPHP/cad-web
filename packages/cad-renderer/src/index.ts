@@ -1,4 +1,5 @@
 export * from "./canvas";
+export * from "./contrast";
 export * from "./entities";
 export * from "./grid";
 export * from "./overlays";

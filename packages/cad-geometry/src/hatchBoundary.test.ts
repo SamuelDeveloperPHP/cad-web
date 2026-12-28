@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { flattenHatchLoop, polygonSignedArea, type HatchLoop } from "./hatch";
-import { findHatchBoundaryAtPoint, hatchLoopsFromPaths, type HatchBoundaryPath } from "./hatchBoundary";
+import { findHatchBoundaryAtPoint, hatchLoopsFromPaths, hatchOuterLoops, type HatchBoundaryPath } from "./hatchBoundary";
 
 const line = (x1: number, y1: number, x2: number, y2: number): HatchBoundaryPath => ({
   points: [{ x: x1, y: y1 }, { x: x2, y: y2 }],
@@ -107,5 +107,29 @@ describe("laços a partir de curvas escolhidas", () => {
 
     expect(loops).toHaveLength(2);
     expect(open).toBe(1);
+  });
+});
+
+describe("contorno externo de curvas que passam dos cantos", () => {
+  const edge = (ax: number, ay: number, bx: number, by: number): HatchBoundaryPath => ({ points: [{ x: ax, y: ay }, { x: bx, y: by }], closed: false, line: true });
+  const area = (loops: ReadonlyArray<HatchLoop>) => loops.map((loop) => Math.abs(polygonSignedArea(flattenHatchLoop(loop))));
+
+  it("corta as retas nos cruzamentos e descarta as sobras", () => {
+    const paths = [edge(-2, 0, 12, 0), edge(10, -2, 10, 7), edge(12, 5, -2, 5), edge(0, 7, 0, -2)];
+
+    expect(hatchLoopsFromPaths(paths).loops).toHaveLength(0);
+    expect(area(hatchOuterLoops(paths))).toEqual([50]);
+  });
+
+  it("emenda um chanfro minúsculo que falta", () => {
+    const paths = [edge(0, 0, 100, 0), edge(100, 0, 100, 49.7), edge(99.7, 50, 0, 50), edge(0, 50, 0, 0)];
+    const [result] = area(hatchOuterLoops(paths));
+
+    expect(result).toBeCloseTo(5000, 0);
+  });
+
+  it("devolve vazio quando as curvas não chegam perto de fechar", () => {
+    expect(hatchOuterLoops([edge(0, 0, 100, 0), edge(100, 0, 100, 50)])).toEqual([]);
+    expect(hatchOuterLoops([])).toEqual([]);
   });
 });

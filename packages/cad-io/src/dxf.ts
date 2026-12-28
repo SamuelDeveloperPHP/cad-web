@@ -21,12 +21,13 @@ import {
   type DimensionStyle,
   type TextEntity
 } from "@cad-web/cad-core";
-import { fitPointsToBezierChain, flattenHatchLoop, hatchLoopsFromPaths, textLayout, visualDegreesToWorldRadians, type HatchBoundaryPath, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
+import { fitPointsToBezierChain, flattenHatchLoop, hatchLoopsFromPaths, hatchOuterLoops, textLayout, visualDegreesToWorldRadians, type HatchBoundaryPath, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
 import { dimStyleId, readDimStyle, readDimensionDefinition, readDimensionOverrides } from "./dxfDimensionImport";
 import { buildDimensionExport } from "./dxfDimension";
 import { lineweightToThickness } from "./dxfLineweight";
 import { importHatchPattern, parseDxfHatch, type DxfHatchLoop } from "./dxfHatch";
 import { aciToHex, trueColorToHex } from "./dxfColors";
+import { decodeProxyGraphic, readProxyGraphicData, type ProxyPrimitive } from "./dxfProxy";
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
 import { decodeDxfName, decodeDxfText, parseMtext, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } from "./dxfText";
 import { validateCadDocument } from "./json";
@@ -344,6 +345,10 @@ class DxfConverter {
   private counter = 0;
   // ATTRIB de cada referência, resolvidos depois que todas as definições foram lidas.
   readonly pendingAttributes = new WeakMap<BlockReferenceEntity, PendingAttributes>();
+  // Nomes da tabela de camadas na ordem do arquivo: os objetos proxy se referem à camada pela posição.
+  private readonly layerTable: string[] = [];
+  // O formato das polilinhas dos objetos proxy muda a partir do DXF 2010 (AC1024).
+  atLeast2010 = false;
 
   // valueFactor: ver linearFactorOf em dxfDimensionImport.
   constructor(
@@ -477,6 +482,7 @@ class DxfConverter {
       }
 
       const name = decodeDxfName(record.str(2) ?? "").trim();
+      this.layerTable.push(record.str(2) ?? "0");
 
       if (name === "" || this.layerIds.has(name)) {
         continue;
@@ -512,6 +518,17 @@ class DxfConverter {
         ...(thickness !== null ? { lineThickness: thickness } : {})
       });
     }
+  }
+
+  // Camada corrente do arquivo, se existir e aceitar desenho (visível e destravada); senão, a camada 0.
+  currentLayerId(name: string | undefined): string {
+    const id = name === undefined ? undefined : this.layerIds.get(decodeDxfName(name).trim());
+    const layer = this.layers.find((candidate) => candidate.id === id);
+    return layer !== undefined && layer.visible && !layer.locked ? layer.id : "layer_0";
+  }
+
+  currentDimStyleId(name: string | undefined): string | undefined {
+    return name === undefined ? undefined : this.dimStyleByName.get(decodeDxfName(name).trim().toUpperCase());
   }
 
   private registerLayer(name: string): string {
@@ -670,6 +687,8 @@ class DxfConverter {
         return this.hatch(record);
       case "POINT":
         return this.surveyPoint(record);
+      case "ACAD_PROXY_ENTITY":
+        return this.proxy(record);
       default:
         this.skip(record.type);
         return [];
@@ -683,6 +702,90 @@ class DxfConverter {
       start: this.point(record.num(10, 0), record.num(20, 0)),
       end: this.point(record.num(11, 0), record.num(21, 0))
     }];
+  }
+
+  /**
+   * Objeto de outro programa (parede, porta ou janela do AutoCAD Architecture, por exemplo): entra pelo desenho pronto
+   * que o arquivo traz junto, como linhas, arcos, textos e preenchimentos comuns.
+   */
+  private proxy(record: DxfRecord): CadEntity[] {
+    const data = readProxyGraphicData(record.codes, record.values);
+    const graphic = data === null ? null : decodeProxyGraphic(data, this.atLeast2010);
+
+    if (graphic === null || graphic.primitives.length === 0) {
+      this.skip("ACAD_PROXY_ENTITY (without graphics)");
+      return [];
+    }
+
+    if (graphic.unsupported > 0) {
+      this.warn("Some parts of proxy objects could not be read.");
+    }
+
+    this.warn("Objects from other programs (proxy objects, such as AutoCAD Architecture walls and doors) were imported as lines and arcs.");
+
+    return graphic.primitives.flatMap((primitive) => this.proxyPrimitive(record, primitive));
+  }
+
+  // Cada traço vira um registro comum do DXF (camada e cor do traço) e segue pelo caminho das demais entidades.
+  private proxyPrimitive(owner: DxfRecord, primitive: ProxyPrimitive): CadEntity[] {
+    const listed = primitive.layer === null ? undefined : this.layerTable[primitive.layer];
+    const layer = listed === undefined || listed === "0" ? owner.str(8) ?? "0" : listed;
+    const codes = [5, 8];
+    const values = [owner.str(5) ?? "", layer];
+    const addColor = (code: number, value: string | undefined) => {
+      if (value !== undefined) {
+        codes.push(code);
+        values.push(value);
+      }
+    };
+
+    if (typeof primitive.color === "string") {
+      addColor(420, String(Number.parseInt(primitive.color.slice(1), 16)));
+    } else if (primitive.color === 0) {
+      addColor(62, owner.str(62));
+      addColor(420, owner.str(420));
+    } else if (primitive.color < 256) {
+      addColor(62, String(primitive.color));
+    }
+
+    const make = (type: string, groups: ReadonlyArray<readonly [number, number | string]> = []) =>
+      new DxfRecord(type, [...codes, ...groups.map(([code]) => code)], [...values, ...groups.map(([, value]) => String(value))]);
+    const degrees = (radians: number) => (radians * 180) / Math.PI;
+
+    switch (primitive.kind) {
+      case "circle":
+        return this.circle(make("CIRCLE", [[10, primitive.center.x], [20, primitive.center.y], [40, primitive.radius]]), false);
+      case "arc": {
+        const entity = this.arc(make("ARC"), primitive.center, primitive.radius, primitive.start, primitive.start + primitive.sweep, false);
+        return entity === null ? [] : [entity];
+      }
+      case "text":
+        return this.text(make("TEXT", [
+          [10, primitive.position.x],
+          [20, primitive.position.y],
+          [40, primitive.height],
+          [50, degrees(primitive.rotation)],
+          [41, primitive.widthFactor],
+          [51, primitive.oblique],
+          [1, primitive.content]
+        ]), false);
+      case "path": {
+        const vertices = primitive.points.map((point, index) => ({ x: point.x, y: point.y, bulge: primitive.bulges?.[index] ?? 0 }));
+
+        if (primitive.filled && vertices.length >= 3) {
+          const loops = this.hatchLoops({ kind: "polyline", vertices, closed: true });
+          return loops.length === 0 ? [] : [{ ...this.base(make("HATCH"), "hatch"), type: "hatch", loops, fill: "solid" }];
+        }
+
+        const [first, second] = primitive.points;
+
+        if (vertices.length === 2 && primitive.bulges === undefined) {
+          return this.line(make("LINE", [[10, first!.x], [20, first!.y], [11, second!.x], [21, second!.y]]));
+        }
+
+        return this.polylineEntities(make("LWPOLYLINE"), vertices, primitive.closed, false);
+      }
+    }
   }
 
   // POINT: vira um ponto topográfico; a cota Z (grupo 30), quando não nula, entra em metros.
@@ -1240,7 +1343,10 @@ class DxfConverter {
       return { points: closed ? points.slice(0, -1) : points, closed };
     });
 
-    return [...hatchLoopsFromPaths(paths).loops];
+    const chained = hatchLoopsFromPaths(paths);
+
+    // Arestas que não se encontram pelas pontas (retas que passam dos cantos): o contorno sai dos cruzamentos.
+    return chained.loops.length > 0 && chained.open === 0 ? [...chained.loops] : [...hatchOuterLoops(paths)];
   }
 }
 
@@ -1592,7 +1698,9 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     converter.readLayerTable(records);
   }
 
-  converter.readHeaderDimStyle(readHeaderVariables(groups, sections.get("HEADER")));
+  const header = readHeaderVariables(groups, sections.get("HEADER"));
+  converter.readHeaderDimStyle(header);
+  converter.atLeast2010 = (header.get("$ACADVER")?.trim() ?? "") >= "AC1024";
 
   // Blocos
   const blocks: BlockDefinition[] = [];
@@ -1693,7 +1801,10 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     ...styled,
     ...(attributeMode === 0 ? { attributeDisplay: "off" as const } : attributeMode === 2 ? { attributeDisplay: "on" as const } : {}),
     layers: converter.layers,
-    activeLayerId: "layer_0",
+    // Camada e estilo de cota correntes do arquivo ($CLAYER e $DIMSTYLE): sem eles, uma cota nova nasce no estilo
+    // Standard, muitas vezes pequeno demais para ser visto no desenho.
+    activeLayerId: converter.currentLayerId(header.get("$CLAYER")),
+    activeDimensionStyleId: converter.currentDimStyleId(header.get("$DIMSTYLE")) ?? styled.activeDimensionStyleId,
     ...(finalBlocks.length > 0 ? { blocks: finalBlocks } : {}),
     entities: finalEntities
   };
