@@ -88,7 +88,7 @@ describe("gráficos de objetos proxy", () => {
   it("relata o proxy sem desenho e respeita a camada corrente do arquivo", () => {
     const { document, report } = parseDxfDocumentWithReport(dxf(proxy(null)));
 
-    expect(report.skipped["ACAD_PROXY_ENTITY (without graphics)"]).toBe(1);
+    expect(report.skipped["ACAD_PROXY_ENTITY (sem desenho no arquivo)"]).toBe(1);
     expect(document.layers.find((layer) => layer.id === document.activeLayerId)?.name).toBe("PATT");
   });
 });

@@ -157,7 +157,7 @@ describe("extração de um DXF", () => {
     const [entity] = forced.blocks[0]!.extracted.definition.entities as [{ end: { x: number } }];
 
     expect(entity.end.x).toBeCloseTo(2000, 6);
-    expect(forced.warnings).toContain("The file declares millimeters; meters chosen.");
+    expect(forced.warnings).toContain("O arquivo declara milímetros; unidade escolhida: metros.");
   });
 
   it("lê o ponto de inserção ($INSBASE) como ponto base de um símbolo de arquivo", () => {

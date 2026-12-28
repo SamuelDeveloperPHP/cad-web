@@ -30,6 +30,7 @@ import { aciToHex, trueColorToHex } from "./dxfColors";
 import { decodeProxyGraphic, readProxyGraphicData, type ProxyPrimitive } from "./dxfProxy";
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
 import { decodeDxfName, decodeDxfText, parseMtext, DXF_TEXT_CAP_RATIO, DXF_MTEXT_LINE_RATIO } from "./dxfText";
+import { describeDxfUnit } from "./dxfUnitNames";
 import { buildMline, parseMline, readMlineStyle, type MlineElementStyle, type MlineStyle } from "./dxfMline";
 import { wrapText } from "./textWrap";
 import { pdfFontName } from "./plot/pdfFonts";
@@ -131,7 +132,7 @@ function readGroups(text: string): Groups {
     const code = Number(codeText.trim());
 
     if (!Number.isInteger(code)) {
-      throw new DxfImportError(`Invalid DXF: group code expected at line ${line} ("${codeText.slice(0, 20)}")`);
+      throw new DxfImportError(`DXF inválido: esperado um código de grupo na linha ${line} ("${codeText.slice(0, 20)}").`);
     }
 
     const value = nextLine();
@@ -656,12 +657,12 @@ class DxfConverter {
 
   convert(record: DxfRecord, children: ReadonlyArray<DxfRecord> = []): CadEntity[] {
     if (record.num(67, 0) === 1) {
-      this.skip("paper space entities");
+      this.skip("objetos das folhas (espaço papel)");
       return [];
     }
 
     if (record.num(60, 0) === 1) {
-      this.skip("invisible entities");
+      this.skip("objetos invisíveis");
       return [];
     }
 
@@ -727,7 +728,7 @@ class DxfConverter {
     const data = parseMline(record.codes, record.values);
 
     if (data === null) {
-      this.skip("MLINE (without vertices)");
+      this.skip("MLINE (sem vértices)");
       return [];
     }
 
@@ -802,15 +803,15 @@ class DxfConverter {
     const graphic = data === null ? null : decodeProxyGraphic(data, this.atLeast2010);
 
     if (graphic === null || graphic.primitives.length === 0) {
-      this.skip("ACAD_PROXY_ENTITY (without graphics)");
+      this.skip("ACAD_PROXY_ENTITY (sem desenho no arquivo)");
       return [];
     }
 
     if (graphic.unsupported > 0) {
-      this.warn("Some parts of proxy objects could not be read.");
+      this.warn("Algumas partes de objetos proxy não puderam ser lidas.");
     }
 
-    this.warn("Objects from other programs (proxy objects, such as AutoCAD Architecture walls and doors) were imported as lines and arcs.");
+    this.warn("Objetos de outros programas (objetos proxy, como paredes e portas do AutoCAD Architecture) entraram como linhas e arcos.");
 
     return graphic.primitives.flatMap((primitive) => this.proxyPrimitive(record, primitive));
   }
@@ -966,12 +967,12 @@ class DxfConverter {
 
     // Malhas (16: polygon mesh, 64: polyface) e polylines 3D (8) não têm representação 2D simples.
     if ((flags & 16) !== 0 || (flags & 64) !== 0) {
-      this.skip("POLYLINE (mesh)");
+      this.skip("POLYLINE (malha)");
       return [];
     }
 
     if ((flags & 4) !== 0) {
-      this.warn("Curve-fit POLYLINE imported through its vertices (the fitted curve is not recomputed).");
+      this.warn("POLYLINE com ajuste de curva importada pelos vértices (a curva ajustada não é recalculada).");
     }
 
     const vertices: DxfVertex[] = children
@@ -1100,11 +1101,11 @@ class DxfConverter {
 
     // Último recurso: polyline pelos pontos de controle.
     if (control.length >= 2) {
-      this.warn("Invalid SPLINE knots: imported as a polyline through the control points.");
+      this.warn("SPLINE com nós inválidos: importada como polilinha pelos pontos de controle.");
       return [{ ...base, type: "polyline", points: control.map((point) => this.point(point.x, point.y)), closed: false }];
     }
 
-    this.skip("SPLINE (invalid)");
+    this.skip("SPLINE (inválida)");
     return [];
   }
 
@@ -1143,7 +1144,7 @@ class DxfConverter {
     const tag = normalizeAttributeTag(decodeDxfText(record.str(2) ?? ""));
 
     if (tag === "" || !(record.num(40, 0) > EPSILON)) {
-      this.skip("ATTDEF (without tag or height)");
+      this.skip("ATTDEF (sem identificador ou altura)");
       return [];
     }
 
@@ -1200,7 +1201,7 @@ class DxfConverter {
     const content = parsed.content.replace(/\n+$/g, "");
 
     if (parsed.mixed && content.trim() !== "") {
-      this.warn("MTEXT with mixed formatting keeps only its predominant formatting (the text is stored with one style).");
+      this.warn("MTEXT com formatação misturada fica só com a predominante (o texto tem um estilo único).");
     }
 
     const height = record.num(40, 0);
@@ -1252,8 +1253,8 @@ class DxfConverter {
     const rowSpacing = record.num(45, 0);
 
     if (columns * rows > MAX_ARRAY_INSERTS) {
-      this.warn(`INSERT array of ${columns}×${rows} exceeds ${MAX_ARRAY_INSERTS} items and was skipped.`);
-      this.skip("INSERT (array too large)");
+      this.warn(`A matriz de INSERT de ${columns}×${rows} passa de ${MAX_ARRAY_INSERTS} itens e ficou de fora.`);
+      this.skip("INSERT (matriz grande demais)");
       return [];
     }
 
@@ -1265,7 +1266,7 @@ class DxfConverter {
     const decomposed = decomposeBlockLinear({ a: dxf.a, b: -dxf.b, c: -dxf.c, d: dxf.d });
 
     if (decomposed === null) {
-      this.skip("INSERT (unsupported transform)");
+      this.skip("INSERT (transformação sem suporte)");
       return [];
     }
 
@@ -1335,11 +1336,11 @@ class DxfConverter {
     const name = decodeDxfName(record.str(2) ?? "").trim();
 
     if (name === "") {
-      this.skip("DIMENSION (without geometry block)");
+      this.skip("DIMENSION (sem bloco de desenho)");
       return [];
     }
 
-    this.skip("DIMENSION (imported as drawing, not editable)");
+    this.skip("DIMENSION (entrou como desenho, não editável)");
 
     return [{ ...this.base(record, "dimension"), type: "block", blockName: name, position: { x: 0, y: 0 } }];
   }
@@ -1366,18 +1367,18 @@ class DxfConverter {
     const data = parseDxfHatch(record.codes, record.values);
 
     if (data === null || data.loops.length === 0) {
-      this.skip("HATCH (without boundary)");
+      this.skip("HATCH (sem contorno)");
       return [];
     }
 
     if (data.unsupported > 0) {
-      this.skip("HATCH (unreadable boundary edge)");
+      this.skip("HATCH (aresta de contorno ilegível)");
     }
 
     const loops = data.loops.flatMap((loop) => this.hatchLoops(loop));
 
     if (loops.length === 0) {
-      this.skip("HATCH (without boundary)");
+      this.skip("HATCH (sem contorno)");
       return [];
     }
 
@@ -1386,7 +1387,7 @@ class DxfConverter {
     const pattern = data.solid ? null : importHatchPattern(data, this.scale);
 
     if (!data.solid && pattern === null) {
-      this.warn("HATCH pattern is not available; only its outline was imported.");
+      this.warn("Padrão de HATCH indisponível: só o contorno foi importado.");
       return loops.map((loop, index) => ({
         ...base,
         id: `${base.id}_${index}`,
@@ -1780,14 +1781,14 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   const text = typeof source === "string" ? source : decodeDxfBytes(source);
 
   if (text.startsWith("AutoCAD Binary DXF")) {
-    throw new DxfImportError("Binary DXF is not supported. Save the file as ASCII DXF and try again.");
+    throw new DxfImportError("DXF binário não é aceito. Salve o arquivo como DXF ASCII e tente de novo.");
   }
 
   const groups = readGroups(text);
   const sections = findSections(groups);
 
   if (sections.size === 0) {
-    throw new DxfImportError("Invalid DXF: no SECTION found. Is this an ASCII DXF file?");
+    throw new DxfImportError("DXF inválido: nenhuma seção (SECTION) encontrada. O arquivo é mesmo um DXF ASCII?");
   }
 
   const unitCode = readHeaderInteger(groups, sections.get("HEADER"), "$INSUNITS") ?? 0;
@@ -1799,10 +1800,11 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   const converter = new DxfConverter(scale, DISPLAY_UNIT_MM[unit?.display ?? "mm"] / scale);
 
   if (declared === undefined) {
-    const reason = unitCode === 0 ? "The file does not declare its units ($INSUNITS)" : `Unknown $INSUNITS ${unitCode}`;
-    converter.warn(`${reason}; ${unit?.name ?? "millimeters"} ${forced !== undefined || options.unitlessUnit !== undefined ? "chosen" : "assumed"}.`);
+    const reason = unitCode === 0 ? "O arquivo não declara a unidade ($INSUNITS)" : `Unidade desconhecida no arquivo ($INSUNITS = ${unitCode})`;
+    const chosen = forced !== undefined || options.unitlessUnit !== undefined ? "escolhida" : "assumida";
+    converter.warn(`${reason}; unidade ${chosen}: ${describeDxfUnit(unit?.name ?? "millimeters")}.`);
   } else if (forced !== undefined && forced.factor !== declared.factor) {
-    converter.warn(`The file declares ${declared.name}; ${forced.name} chosen.`);
+    converter.warn(`O arquivo declara ${describeDxfUnit(declared.name)}; unidade escolhida: ${describeDxfUnit(forced.name)}.`);
   }
 
   const objects = sections.get("OBJECTS");
@@ -1904,7 +1906,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   const attributeMode = readHeaderInteger(groups, sections.get("HEADER"), "$ATTMODE");
 
   if (missingReferences > 0) {
-    converter.skip("INSERT (block not defined)", missingReferences);
+    converter.skip("INSERT (bloco não definido)", missingReferences);
   }
 
   const base = createEmptyDocument(options.documentId ?? "dxf_import");
@@ -1972,11 +1974,11 @@ export function decodeDxfBytes(bytes: Uint8Array): string {
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, 24));
 
   if (/^AC10\d\d/.test(head)) {
-    throw new DxfImportError("DWG files are not supported. Convert the file to DXF (for example with the ODA File Converter) and import the DXF.");
+    throw new DxfImportError("Arquivos DWG não são lidos por este importador. Converta para DXF (por exemplo, com o ODA File Converter) e importe o DXF.");
   }
 
   if (head.startsWith("AutoCAD Binary DXF")) {
-    throw new DxfImportError("Binary DXF is not supported. Save the file as ASCII DXF and try again.");
+    throw new DxfImportError("DXF binário não é aceito. Salve o arquivo como DXF ASCII e tente de novo.");
   }
 
   const sample = new TextDecoder("latin1").decode(bytes.subarray(0, Math.min(bytes.length, 65_536)));

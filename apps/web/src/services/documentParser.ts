@@ -34,7 +34,7 @@ function parseInWorker(request: DocumentParseRequest, transfer: Transferable[]):
         fail(message.message);
       }
     };
-    worker.onerror = (event) => fail(event.message || "The document parser worker failed.");
+    worker.onerror = (event) => fail(event.message || "A leitura do arquivo falhou.");
 
     worker.postMessage(request, transfer);
   });
@@ -51,7 +51,7 @@ export async function parseDrawingBuffer(buffer: ArrayBuffer, documentId: string
   const { document, report, dwg } = await parseInWorker({ kind: "drawing", buffer, documentId, forcedUnit }, [buffer]);
 
   if (report === null) {
-    throw new Error("The drawing import worker returned no report.");
+    throw new Error("A leitura do desenho não devolveu o resumo da importação.");
   }
 
   return { document, report, dwg };

@@ -86,7 +86,7 @@ describe("importação de DIMENSION nativa", () => {
 
     expect(result.document.entities[0]!.type).toBe("block");
     expect(result.document.blocks).toHaveLength(1);
-    expect(result.report.skipped["DIMENSION (imported as drawing, not editable)"]).toBe(1);
+    expect(result.report.skipped["DIMENSION (entrou como desenho, não editável)"]).toBe(1);
   });
 });
 
@@ -170,7 +170,7 @@ describe("unidade de arquivos sem $INSUNITS", () => {
     expect(result.document.entities[0]).toMatchObject({ end: { x: 3000, y: 0 } });
     expect(result.document.displayUnit).toBe("m");
     expect(result.report).toMatchObject({ unitDeclared: false, sourceUnit: "meters", scaleToMillimeters: 1000 });
-    expect(result.report.warnings.join(" ")).toContain("meters chosen");
+    expect(result.report.warnings.join(" ")).toContain("unidade escolhida: metros");
   });
 
   it("sem indicação valem milímetros, e o relatório avisa que o arquivo não declara", () => {
@@ -197,12 +197,12 @@ describe("unidade imposta na importação", () => {
     expect(declared.document.entities[0]).toMatchObject({ end: { x: 230 * 25.4 } });
     expect(forced.document.entities[0]).toMatchObject({ end: { x: 230 } });
     expect(forced.report).toMatchObject({ sourceUnit: "millimeters", scaleToMillimeters: 1, unitDeclared: true, declaredUnit: "inches" });
-    expect(forced.report.warnings).toContain("The file declares inches; millimeters chosen.");
-    expect(declared.report.warnings.join(" ")).not.toContain("chosen");
+    expect(forced.report.warnings).toContain("O arquivo declara polegadas; unidade escolhida: milímetros.");
+    expect(declared.report.warnings.join(" ")).not.toContain("escolhida");
   });
 
   it("não relata troca quando a unidade escolhida é a declarada", () => {
-    expect(parseDxfDocumentWithReport(source, { forcedUnit: "in" }).report.warnings.join(" ")).not.toContain("chosen");
+    expect(parseDxfDocumentWithReport(source, { forcedUnit: "in" }).report.warnings.join(" ")).not.toContain("escolhida");
   });
 });
 

@@ -138,6 +138,6 @@ describe("importação de MLINE", () => {
   it("MLINE sem vértices suficientes é contada no relatório", () => {
     const { report } = load([[0, "MLINE"], [8, "0"], [2, "PAREDE"], [72, 0]]);
 
-    expect(report.skipped).toEqual({ "MLINE (without vertices)": 1 });
+    expect(report.skipped).toEqual({ "MLINE (sem vértices)": 1 });
   });
 });

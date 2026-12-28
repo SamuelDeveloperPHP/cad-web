@@ -54,6 +54,6 @@ scope.onmessage = async (event) => {
 
     scope.postMessage({ kind: "done" });
   } catch (error) {
-    scope.postMessage({ kind: "error", message: error instanceof Error ? error.message : "Unexpected error while reading the file." });
+    scope.postMessage({ kind: "error", message: error instanceof Error ? error.message : "Erro inesperado ao ler o arquivo." });
   }
 };

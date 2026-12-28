@@ -55,7 +55,7 @@ let loading: Promise<unknown> | null = null;
 export function initDwg(source?: DwgWasmSource): Promise<void> {
   loading ??= initWasm(source === undefined ? undefined : { module_or_path: source }).catch((error: unknown) => {
     loading = null;
-    throw new DwgConversionError(`The DWG reader could not be loaded: ${describe(error)}`);
+    throw new DwgConversionError(`O leitor de DWG não pôde ser carregado: ${describe(error)}`);
   });
 
   return loading.then(() => undefined);
@@ -65,7 +65,7 @@ export async function convertDwgToDxf(bytes: Uint8Array): Promise<DwgConversion>
   const version = readDwgVersion(bytes);
 
   if (version === null) {
-    throw new DwgConversionError("This is not a DWG file.");
+    throw new DwgConversionError("Este não é um arquivo DWG.");
   }
 
   const release = RELEASES[version] ?? version;
@@ -86,7 +86,7 @@ export async function convertDwgToDxf(bytes: Uint8Array): Promise<DwgConversion>
       __wbg_reset_state();
     }
 
-    throw new DwgConversionError(`The DWG file (AutoCAD ${release}) could not be read. It may be damaged or use something not supported yet. Saving it as DXF in the CAD that created it usually works. Detail: ${describe(error)}`);
+    throw new DwgConversionError(`O arquivo DWG (AutoCAD ${release}) não pôde ser lido. Ele pode estar danificado ou usar algo ainda sem suporte; salvá-lo como DXF no CAD que o criou costuma resolver. Detalhe: ${describe(error)}`);
   }
 }
 

@@ -25,7 +25,7 @@ describe("conversão dos desenhos de exemplo", () => {
 
     expect(document.entities.length).toBeGreaterThan(0);
     // O desenho do hospital tem 5 imagens raster (o app não as desenha) e objetos invisíveis, que ficam de fora.
-    expect(report.skipped).toEqual(name.startsWith("356-") ? { IMAGE: 5, "invisible entities": 992 } : {});
+    expect(report.skipped).toEqual(name.startsWith("356-") ? { IMAGE: 5, "objetos invisíveis": 992 } : {});
     expect(["R11/R12", "2007-2009"]).toContain(conversion.release);
   }, 30_000);
 

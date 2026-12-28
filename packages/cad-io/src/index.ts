@@ -4,6 +4,7 @@ import { convertUnit } from "@cad-web/cad-geometry";
 export * from "./json";
 export * from "./svg";
 export * from "./dxf";
+export * from "./dxfUnitNames";
 export * from "./dxfExport";
 export * from "./plot";
 export { aciToHex, trueColorToHex } from "./dxfColors";

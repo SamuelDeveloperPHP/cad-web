@@ -52,7 +52,7 @@ describe("DXF basics", () => {
 
     const unspecified = parseDxfDocumentWithReport(dxf(entities([0, "LINE"], [8, "0"], [10, 0], [20, 0], [11, 1], [21, 0])));
     expect(unspecified.report.scaleToMillimeters).toBe(1);
-    expect(unspecified.report.warnings.join(" ")).toContain("does not declare its units");
+    expect(unspecified.report.warnings.join(" ")).toContain("não declara a unidade");
   });
 
   it("maps layers (name, ACI/true color, frozen, locked, linetype) and applies entity colors", () => {
@@ -110,7 +110,7 @@ describe("DXF basics", () => {
     );
 
     expect(document.entities).toHaveLength(1);
-    expect(report.skipped).toEqual({ "paper space entities": 1, "invisible entities": 1, RAY: 1, XLINE: 1 });
+    expect(report.skipped).toEqual({ "objetos das folhas (espaço papel)": 1, "objetos invisíveis": 1, RAY: 1, XLINE: 1 });
   });
 });
 
@@ -170,7 +170,7 @@ describe("DXF polylines and curves", () => {
 
     expect(document.entities).toHaveLength(1);
     expect(document.entities[0]).toMatchObject({ type: "polyline", closed: true, points: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: -3 }] });
-    expect(report.skipped["POLYLINE (mesh)"]).toBe(1);
+    expect(report.skipped["POLYLINE (malha)"]).toBe(1);
   });
 
   it("imports ellipses and elliptical arcs with the axis and parameters in the document frame", () => {
@@ -207,7 +207,7 @@ describe("DXF polylines and curves", () => {
     expect(middle.x).toBeCloseTo(15, 1);
     expect(middle.y).toBeCloseTo(-15, 1);
     expect(document.entities[1]).toMatchObject({ type: "polyline" });
-    expect(report.warnings.join(" ")).toContain("Invalid SPLINE knots");
+    expect(report.warnings.join(" ")).toContain("nós inválidos");
   });
 
   it("uses fit points when a SPLINE has no control points", () => {
@@ -315,7 +315,7 @@ describe("DXF blocks", () => {
     // OCS espelhado: x → −x. O ponto base (1,1) cai em (−10, 0 + ...) e a linha continua para a esquerda.
     near(line.start.x, -10);
     expect(line.end.x).toBeLessThan(line.start.x);
-    expect(report.skipped["INSERT (block not defined)"]).toBe(1);
+    expect(report.skipped["INSERT (bloco não definido)"]).toBe(1);
   });
 
   it("turns a DIMENSION into a reference to its anonymous block", () => {
@@ -344,7 +344,7 @@ describe("DXF hatches, solids and leaders", () => {
 
     expect(document.entities.map((entity) => entity.type)).toEqual(["polyline", "polyline", "polyline"]);
     expect((document.entities[0] as any).closed).toBe(true);
-    expect(report.warnings.join(" ")).toContain("HATCH pattern is not available");
+    expect(report.warnings.join(" ")).toContain("Padrão de HATCH indisponível");
     // SOLID: ordem dos cantos 1,2,4,3 → quadrilátero simples.
     expect((document.entities[1] as any).points).toEqual([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: -2 }, { x: 0, y: -2 }]);
   });
@@ -368,9 +368,9 @@ describe("DXF colors and decoding", () => {
 
   it("rejects binary DXF, DWG and non-DXF text with clear messages", () => {
     expect(() => parseDxfDocument("AutoCAD Binary DXF\r\n\u001a\u0000")).toThrow(DxfImportError);
-    expect(() => parseDxfDocument("hello world")).toThrow("group code expected");
-    expect(() => parseDxfDocument("  0\nEOF\n")).toThrow("no SECTION found");
-    expect(() => decodeDxfBytes(new TextEncoder().encode("AC1027\u0000\u0000"))).toThrow("DWG files are not supported");
+    expect(() => parseDxfDocument("hello world")).toThrow("esperado um código de grupo");
+    expect(() => parseDxfDocument("  0\nEOF\n")).toThrow("nenhuma seção");
+    expect(() => decodeDxfBytes(new TextEncoder().encode("AC1027\u0000\u0000"))).toThrow("Arquivos DWG não são lidos");
   });
 
   it("decodes ANSI_1252 files and UTF-8 files", () => {
