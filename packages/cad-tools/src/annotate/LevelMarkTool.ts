@@ -100,9 +100,9 @@ export class LevelMarkTool implements CadTool {
     const point = resolveSnappedPoint(event, context);
 
     if (this.stage === "point") {
-      const value = this.valueAt(point, context);
+      const mark = this.valueAt(point, context);
 
-      return value === null ? this.clear(context) : this.preview(context, this.entity(context, "preview", point, value));
+      return mark === null ? this.clear(context) : this.preview(context, this.entity(context, "preview", mark.position, mark.value));
     }
 
     if (this.stage === "text" && this.position !== null && this.value !== null) {
@@ -233,17 +233,18 @@ export class LevelMarkTool implements CadTool {
     return TOOL_RESULT_NONE;
   }
 
-  // A cota que o ponto teria agora; null quando ela ainda precisa ser digitada.
-  private valueAt(point: Point2D, context: ToolContext): LevelValue | null {
-    if (this.mode === "manual") return { source: "manual", elevation: this.lastElevation };
+  // A cota que o ponto teria agora; null quando ela ainda precisa ser digitada. Perto de uma curva de nível, o
+  // ponto cotado encosta na curva.
+  private valueAt(point: Point2D, context: ToolContext): Readonly<{ position: Point2D; value: LevelValue }> | null {
+    if (this.mode === "manual") return { position: point, value: { source: "manual", elevation: this.lastElevation } };
 
     if (this.mode === "reference") {
       const reference = profileViewAt(context.document, point)?.reference ?? this.reference;
-      return reference === null ? null : { source: "reference", reference };
+      return reference === null ? null : { position: point, value: { source: "reference", reference } };
     }
 
     const reading = terrainSampler(context.document).elevationAt(point, CONTOUR_PICK_PIXELS / context.viewport.scale);
-    return reading === null ? null : { source: "terrain", elevation: reading.elevation };
+    return reading === null ? null : { position: reading.point, value: { source: "terrain", elevation: reading.elevation } };
   }
 
   private acceptPoint(point: Point2D, context: ToolContext): ToolResult {
@@ -263,17 +264,17 @@ export class LevelMarkTool implements CadTool {
 
     if (this.stage !== "point") return TOOL_RESULT_NONE;
 
-    this.position = point;
-    const value = this.mode === "manual" ? null : this.valueAt(point, context);
+    const mark = this.mode === "manual" ? null : this.valueAt(point, context);
+    this.position = mark?.position ?? point;
 
-    if (value === null) {
+    if (mark === null) {
       this.stage = "elevation";
       const why = this.mode === "terrain" ? "Sem terreno neste ponto. " : "";
       context.showMessage(`[Cota] ${why}Digite a cota em metros <${formatLevel(this.lastElevation, this.decimals)}>:`);
       return TOOL_RESULT_NONE;
     }
 
-    this.value = value;
+    this.value = mark.value;
     return this.askText(context);
   }
 

@@ -269,6 +269,9 @@ export class SlopeMarkTool implements CadTool {
       return TOOL_RESULT_NONE;
     }
 
+    // Perto de uma curva de nível, os pontos medidos encostam na curva.
+    this.start = start.point;
+    this.end = end.point;
     this.value = { source: "terrain", startElevation: start.elevation, endElevation: end.elevation };
     return this.askPosition(context);
   }

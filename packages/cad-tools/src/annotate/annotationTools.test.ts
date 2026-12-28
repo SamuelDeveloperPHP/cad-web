@@ -61,6 +61,17 @@ describe("LevelMarkTool", () => {
     expect(annotations(history.currentDocument)).toHaveLength(0);
   });
 
+  it("snaps a mark picked near a contour onto it, keeping its elevation", () => {
+    const tool = new LevelMarkTool();
+    const contour: CadEntity = { id: "c", type: "polyline", layerId: "layer_0", closed: false, elevation: 7, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }] };
+    const { history, context } = setup(tool, [contour]);
+
+    tool.onPointerDown(click(5, 0.05), context);
+    tool.onCommandInput("", context);
+
+    expect(annotations(history.currentDocument)[0]).toMatchObject({ position: { x: 5, y: 0 }, value: { source: "terrain", elevation: 7 } });
+  });
+
   it("asks for the elevation where there is no terrain and accepts a comma", () => {
     const tool = new LevelMarkTool();
     const { history, context, messages } = setup(tool);

@@ -88,8 +88,8 @@ describe("terreno", () => {
     };
     const sampler = createTerrainSampler(document);
 
-    expect(sampler.elevationAt({ x: 100, y: 0 })).toEqual({ elevation: 12, from: "point" });
-    expect(sampler.elevationAt({ x: 20, y: -30 })).toEqual({ elevation: 99, from: "contour" });
+    expect(sampler.elevationAt({ x: 100, y: 0 })).toMatchObject({ elevation: 12, from: "point" });
+    expect(sampler.elevationAt({ x: 20, y: -30 })).toMatchObject({ elevation: 99, from: "contour" });
     expect(sampler.elevationAt({ x: 50, y: -50 })?.from).toBe("surface");
     expect(sampler.elevationAt({ x: 50, y: -50 })?.elevation).toBeCloseTo(11, 9);
     expect(sampler.elevationAt({ x: 500, y: 0 })).toBeNull();

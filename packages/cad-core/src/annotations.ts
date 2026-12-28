@@ -4,7 +4,7 @@ import {
   cachedFlattenBezierChain,
   convertUnit,
   createSurfaceLocator,
-  distancePointToSegment,
+  projectPointOnSegment,
   elevationFromReference,
   filterTin,
   formatDecimal,
@@ -419,7 +419,8 @@ export function transformAnnotation<T extends AnnotationEntity>(
 // Terreno
 // ------------------------------------------------------------------------------------------------
 
-export type TerrainReading = Readonly<{ elevation: number; from: "point" | "contour" | "surface" }>;
+// `point` é onde a cota vale: sobre a curva de nível apanhada, para a releitura encontrar o mesmo valor.
+export type TerrainReading = Readonly<{ elevation: number; from: "point" | "contour" | "surface"; point: Point2D }>;
 
 export type TerrainSampler = Readonly<{
   // `tolerance` (unidades do desenho) vale para apanhar uma curva de nível perto do ponto.
@@ -447,6 +448,7 @@ export function createTerrainSampler(document: CadDocument): TerrainSampler {
     elevationAt(point, tolerance = samePlace) {
       let nearest: number | null = null;
       let distance = samePlace;
+      let place = point;
 
       for (const entity of document.entities) {
         if (entity.type !== "point" || entity.elevation === undefined) continue;
@@ -459,7 +461,7 @@ export function createTerrainSampler(document: CadDocument): TerrainSampler {
         }
       }
 
-      if (nearest !== null) return { elevation: nearest, from: "point" };
+      if (nearest !== null) return { elevation: nearest, from: "point", point };
 
       distance = Math.max(tolerance, samePlace);
 
@@ -470,20 +472,21 @@ export function createTerrainSampler(document: CadDocument): TerrainSampler {
         const count = entity.type === "polyline" && entity.closed ? path.length : path.length - 1;
 
         for (let index = 0; index < count; index += 1) {
-          const d = distancePointToSegment(point, path[index]!, path[(index + 1) % path.length]!);
+          const projection = projectPointOnSegment(point, path[index]!, path[(index + 1) % path.length]!);
 
-          if (d <= distance) {
-            distance = d;
+          if (projection.distance <= distance) {
+            distance = projection.distance;
             nearest = entity.elevation;
+            place = projection.point;
           }
         }
       }
 
-      if (nearest !== null) return { elevation: nearest, from: "contour" };
+      if (nearest !== null) return { elevation: nearest, from: "contour", point: place };
 
       const elevation = locator().elevationAt(point);
 
-      return elevation === null ? null : { elevation, from: "surface" };
+      return elevation === null ? null : { elevation, from: "surface", point };
     }
   };
 }
