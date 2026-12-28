@@ -13,6 +13,7 @@ import {
   renderSnapMarker2D,
   renderSnapTracking2D,
   renderEntityGrips2D,
+  panViewport,
   screenToWorld,
   worldToScreen,
   zoomViewportAtScreenPoint,
@@ -34,7 +35,7 @@ import { cadDiagnostics } from "../../diagnostics/CadDiagnosticsService";
 import type { ToolMenuItem } from "@cad-web/cad-tools";
 import { findNearestEntityId } from "@cad-web/cad-tools";
 import type { CadEntity } from "@cad-web/cad-core";
-import { UpdateEntityCommand, findLayout } from "@cad-web/cad-core";
+import { UpdateEntityCommand, viewportAsPolyline, viewportContainsPaperPoint, viewportOutline } from "@cad-web/cad-core";
 import { CadContextMenu } from "./CadContextMenu";
 import { ProgressiveLayer } from "./progressiveLayer";
 import { DynamicInputOverlay } from "./DynamicInputOverlay";
@@ -69,7 +70,8 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
   const selectionLayerRef = useRef<ProgressiveLayer | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const panStateRef = useRef<Readonly<{ active: boolean; lastScreen: Point2D }> | null>(null);
+  // `paper`: o arrasto move o papel (e não a vista da janela ativa), porque começou fora dela.
+  const panStateRef = useRef<Readonly<{ active: boolean; lastScreen: Point2D; paper: boolean }> | null>(null);
   // O retângulo do Zoom Window é mantido em estado para desenhar um overlay enquanto o usuário arrasta.
   const [zoomWindowBox, setZoomWindowBox] = useState<Readonly<{ start: Point2D; current: Point2D }> | null>(null);
   // Menu de contexto da ferramenta ativa (ex.: modos do grip), aberto com o botão direito.
@@ -109,7 +111,8 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
     const store = cadRef.current;
     const screen = screenSizeRef.current;
 
-    const layout = store.activeLayoutId === null ? undefined : findLayout(store.modelDocument, store.activeLayoutId);
+    // O layout vem do store com a vista em andamento da janela ativa já aplicada.
+    const layout = store.activeLayout;
 
     layer.request(store.viewport, (context) => {
       // Num layout: o papel, as entidades dele e as janelas sobre o modelo (sem o grid do modelo, que não vale no papel).
@@ -136,15 +139,20 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
     const store = cadRef.current;
     const screen = screenSizeRef.current;
 
-    layer.request(store.viewport, (context) => {
-      const selected = selectedEntitiesOf(store.document.entities, store.selectedEntityIds);
+    // No MSPACE o destaque é do modelo, no enquadramento da janela e recortado ao contorno dela.
+    layer.request(
+      store.workViewport,
+      (context) => {
+        const selected = selectedEntitiesOf(store.document.entities, store.selectedEntityIds);
 
-      if (selected.length === 0) {
-        return null;
-      }
+        if (selected.length === 0) {
+          return null;
+        }
 
-      return new DocumentRenderJob(context, { ...store.document, entities: viewportsAsRectangles(selected) }, store.viewport, SELECTION_RENDER_STYLE, { screenSize: screen });
-    });
+        return new DocumentRenderJob(context, { ...store.document, entities: viewportsAsOutlines(selected) }, store.workViewport, SELECTION_RENDER_STYLE, { screenSize: screen });
+      },
+      activeViewportClip(store)
+    );
   }, []);
 
   const scheduleOverlayDraw = useCallback(() => {
@@ -232,19 +240,19 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
   // useLayoutEffect para a transformação CSS de acompanhamento valer já no quadro em que o viewport mudou.
   useLayoutEffect(() => {
     scheduleBaseDraw();
-  }, [cad.document, cad.modelDocument, cad.activeLayoutId, cad.viewport, cad.gridVisible, scheduleBaseDraw]);
+  }, [cad.document, cad.modelDocument, cad.activeLayout, cad.activeLayoutId, cad.viewport, cad.gridVisible, scheduleBaseDraw]);
 
   // O destaque da seleção também é uma camada em cache: não é redesenhado a cada movimento do mouse.
   useLayoutEffect(() => {
     scheduleSelectionDraw();
-  }, [cad.document, cad.viewport, cad.selectedEntityIds, scheduleSelectionDraw]);
+  }, [cad.document, cad.workViewport, cad.selectedEntityIds, scheduleSelectionDraw]);
 
   // O overlay (mira, grips, preview, snap) é leve e repintado a cada interação.
   useEffect(() => {
     scheduleOverlayDraw();
   }, [
     cad.document,
-    cad.viewport,
+    cad.workViewport,
     cad.selectedEntityIds,
     cad.preview,
     cad.snapResult,
@@ -391,7 +399,14 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
       const screenPoint = { x: event.clientX - rect.left, y: event.clientY - rect.top };
       const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
       const store = cadRef.current;
-      store.setViewport(zoomViewportAtScreenPoint(store.viewport, screenPoint, factor));
+
+      // Com uma janela ativa, a roda dentro dela muda a vista do modelo; fora dela, dá zoom no papel.
+      if (store.activeViewport !== null && !screenPointInActiveViewport(store, screenPoint)) {
+        store.setViewport(zoomViewportAtScreenPoint(store.viewport, screenPoint, factor));
+        return;
+      }
+
+      store.zoomAt(screenPoint, factor);
     };
 
     canvas.addEventListener("wheel", handleWheel, { passive: false });
@@ -415,17 +430,31 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
   };
 
   const updateMouse = (screenPoint: Point2D) => {
-    cad.setMouseWorld(screenToWorld(screenPoint, cad.viewport));
+    cad.setMouseWorld(screenToWorld(screenPoint, cad.workViewport));
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     const screenPoint = toScreenPoint(event);
-    const worldPoint = screenToWorld(screenPoint, cad.viewport);
+    const worldPoint = screenToWorld(screenPoint, cad.workViewport);
+
+    // Com uma janela ativa, clicar no papel fora dela ativa a janela sob o clique ou, sem nenhuma, volta ao papel
+    // (como no AutoCAD); o clique só serve para isso.
+    if (event.button === 0 && cad.activeViewport !== null && cad.activeTool !== "pan" && cad.activeTool !== "zoomWindow" && !screenPointInActiveViewport(cad, screenPoint)) {
+      const other = cad.viewportAtPaperPoint(screenToWorld(screenPoint, cad.viewport));
+
+      if (other !== null && other.id !== cad.activeViewport.id) {
+        cad.enterModelSpace(other.id);
+      } else {
+        cad.leaveModelSpace();
+      }
+      return;
+    }
+
     updateMouse(screenPoint);
 
     if (event.button === 1 || cad.activeTool === "pan") {
       event.currentTarget.setPointerCapture(event.pointerId);
-      panStateRef.current = { active: true, lastScreen: screenPoint };
+      panStateRef.current = { active: true, lastScreen: screenPoint, paper: cad.activeViewport !== null && !screenPointInActiveViewport(cad, screenPoint) };
       return;
     }
 
@@ -455,7 +484,7 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     const screenPoint = toScreenPoint(event);
-    const worldPoint = screenToWorld(screenPoint, cad.viewport);
+    const worldPoint = screenToWorld(screenPoint, cad.workViewport);
     updateMouse(screenPoint);
 
     if (panStateRef.current?.active === true) {
@@ -464,8 +493,13 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
         y: screenPoint.y - panStateRef.current.lastScreen.y
       };
 
-      panStateRef.current = { active: true, lastScreen: screenPoint };
-      cad.panByScreenDelta(deltaScreen);
+      panStateRef.current = { active: true, lastScreen: screenPoint, paper: panStateRef.current.paper };
+
+      if (panStateRef.current.paper) {
+        cad.setViewport(panViewport(cad.viewport, deltaScreen));
+      } else {
+        cad.panByScreenDelta(deltaScreen);
+      }
       return;
     }
 
@@ -512,13 +546,24 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
       return;
     }
     const screenPoint = toScreenPoint(event);
-    const worldPoint = screenToWorld(screenPoint, cad.viewport);
-    const toleranceWorld = 6 / Math.max(cad.viewport.scale, 1e-6);
+    const worldPoint = screenToWorld(screenPoint, cad.workViewport);
+    const toleranceWorld = 6 / Math.max(cad.workViewport.scale, 1e-6);
     const id = findNearestEntityId(cad.document, { worldPoint, toleranceWorld });
+    const entity = id === null ? undefined : cad.document.entities.find((e) => e.id === id);
+
+    // No papel de um layout, duplo clique numa janela (ou dentro dela, sem outro objeto no caminho) a ativa.
+    if (cad.activeLayoutId !== null && cad.activeViewport === null && (entity === undefined || entity.type === "viewport")) {
+      const target = entity?.type === "viewport" ? entity : cad.viewportAtPaperPoint(worldPoint);
+
+      if (target !== null) {
+        cad.enterModelSpace(target.id);
+      }
+      return;
+    }
+
     if (id === null) {
       return;
     }
-    const entity = cad.document.entities.find((e) => e.id === id);
     // Duplo clique em um bloco com atributos edita os atributos; sem eles, abre o editor do bloco (dentro do
     // editor, o do bloco aninhado).
     if (entity?.type === "block") {
@@ -535,8 +580,8 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
     if (entity === undefined || entity.type !== "text") {
       return;
     }
-    const anchor = worldToScreen(entity.position, cad.viewport);
-    const fontPx = Math.max(11, entity.height * cad.viewport.scale);
+    const anchor = worldToScreen(entity.position, cad.workViewport);
+    const fontPx = Math.max(11, entity.height * cad.workViewport.scale);
     textEditCommittedRef.current = false;
     setTextEdit({ id, value: entity.content, left: anchor.x, top: anchor.y - fontPx, fontPx });
   };
@@ -554,14 +599,14 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
         onPointerMove={handlePointerMove}
         onPointerUp={(event) => {
           const screenPoint = toScreenPoint(event);
-          const worldPoint = screenToWorld(screenPoint, cad.viewport);
+          const worldPoint = screenToWorld(screenPoint, cad.workViewport);
 
           panStateRef.current = null;
 
           if (zoomWindowBox !== null) {
             // Ao soltar, converte os dois cantos de tela em mundo e enquadra a região; depois volta ao Select.
-            const cornerA = screenToWorld(zoomWindowBox.start, cad.viewport);
-            const cornerB = screenToWorld(screenPoint, cad.viewport);
+            const cornerA = screenToWorld(zoomWindowBox.start, cad.workViewport);
+            const cornerB = screenToWorld(screenPoint, cad.workViewport);
             setZoomWindowBox(null);
             cad.zoomToWindow({
               minX: Math.min(cornerA.x, cornerB.x),
@@ -635,7 +680,7 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
           mode={dynamicInputModeForTool(cad.activeTool)}
           referencePoint={cad.activeToolReferencePoint}
           cursorWorld={cad.orthoMode ? constrainToOrtho(cad.activeToolReferencePoint, cad.mouseWorld) : cad.mouseWorld}
-          viewport={cad.viewport}
+          viewport={cad.workViewport}
           draft={dynDraft}
           activeField={dynActiveField}
           unitScale={convertUnit(1, cad.document.displayUnit || cad.document.units, cad.document.units)}
@@ -689,29 +734,67 @@ function drawOverlayLayer(canvas: HTMLCanvasElement, cad: CadStore, screenSize: 
 
   context.clearRect(0, 0, screenSize.width, screenSize.height);
 
+  // Com uma janela ativa (MSPACE) o que é do modelo — mira, grips, preview e snap — fica dentro do contorno dela.
+  const clip = activeViewportClip(cad);
+
+  if (clip !== null) {
+    context.save();
+    context.beginPath();
+    clip.forEach((point, index) => (index === 0 ? context.moveTo(point.x, point.y) : context.lineTo(point.x, point.y)));
+    context.closePath();
+    context.clip();
+  }
+
   // As guias visuais ficam ao fundo do overlay, sob a seleção, o preview e o marcador de snap.
   if (cad.guideSettings.axisLines) {
-    renderAxisLines2D(context, cad.viewport, screenSize);
+    renderAxisLines2D(context, cad.workViewport, screenSize);
   }
 
   if (cad.guideSettings.cursorGuides) {
-    renderCursorGuides2D(context, worldToScreen(cad.mouseWorld, cad.viewport), screenSize);
+    renderCursorGuides2D(context, worldToScreen(cad.mouseWorld, cad.workViewport), screenSize);
   }
 
-  renderDimensionGrips2D(context, cad.document, cad.selectedEntityIds, cad.viewport);
+  renderDimensionGrips2D(context, cad.document, cad.selectedEntityIds, cad.workViewport);
   // Os grips das entidades só são editáveis na ferramenta Select; nas demais ferramentas eles não aparecem.
   if (cad.activeTool === "select") {
-    renderEntityGrips2D(context, cad.document, cad.selectedEntityIds, cad.viewport);
+    renderEntityGrips2D(context, cad.document, cad.selectedEntityIds, cad.workViewport);
   }
   if (cad.blockEdit !== null) {
-    renderBlockBasePoint(context, worldToScreen(cad.blockEdit.basePoint, cad.viewport));
+    renderBlockBasePoint(context, worldToScreen(cad.blockEdit.basePoint, cad.workViewport));
   }
   renderPreview(context, cad);
   renderActiveSnapMarker(context, cad);
 
   if (cad.guideSettings.dynamicInput && cad.activeToolReferencePoint !== null) {
-    renderAngleArc2D(context, cad.activeToolReferencePoint, cad.orthoMode ? constrainToOrtho(cad.activeToolReferencePoint, cad.mouseWorld) : cad.mouseWorld, cad.viewport);
+    renderAngleArc2D(context, cad.activeToolReferencePoint, cad.orthoMode ? constrainToOrtho(cad.activeToolReferencePoint, cad.mouseWorld) : cad.mouseWorld, cad.workViewport);
   }
+
+  if (clip !== null) {
+    context.restore();
+    // O contorno da janela ativa fica mais grosso, para mostrar onde o modelo está sendo editado.
+    context.save();
+    context.strokeStyle = ACTIVE_VIEWPORT_COLOR;
+    context.lineWidth = 3;
+    context.setLineDash([]);
+    context.beginPath();
+    clip.forEach((point, index) => (index === 0 ? context.moveTo(point.x, point.y) : context.lineTo(point.x, point.y)));
+    context.closePath();
+    context.stroke();
+    context.restore();
+  }
+}
+
+// Cor do contorno da janela ativa no MSPACE.
+const ACTIVE_VIEWPORT_COLOR = "#f59e0b";
+
+// O contorno da janela ativa em pixels da tela, para recortar o que é do modelo; null fora do MSPACE.
+function activeViewportClip(cad: CadStore): ReadonlyArray<Point2D> | null {
+  return cad.activeViewport === null ? null : viewportOutline(cad.activeViewport).map((point) => worldToScreen(point, cad.viewport));
+}
+
+// O ponto da tela cai dentro da janela ativa (no papel)? Sem janela ativa, não.
+function screenPointInActiveViewport(cad: CadStore, screenPoint: Point2D): boolean {
+  return cad.activeViewport !== null && viewportContainsPaperPoint(cad.activeViewport, screenToWorld(screenPoint, cad.viewport));
 }
 
 // Marca do ponto base no editor de blocos: cruz com círculo.
@@ -768,7 +851,7 @@ function renderPreview(context: CanvasRenderingContext2D, cad: CadStore): void {
   }
 
   if (cad.preview.type === "snapMarker") {
-    renderSnapMarker2D(context, worldToScreen(cad.preview.point, cad.viewport), cad.preview.snapType);
+    renderSnapMarker2D(context, worldToScreen(cad.preview.point, cad.workViewport), cad.preview.snapType);
   }
 
   if (cad.preview.type === "selectionBox") {
@@ -783,8 +866,8 @@ function renderSelectionBoxPreview(
   end: Point2D,
   mode: "window" | "crossing"
 ): void {
-  const a = worldToScreen(start, cad.viewport);
-  const b = worldToScreen(end, cad.viewport);
+  const a = worldToScreen(start, cad.workViewport);
+  const b = worldToScreen(end, cad.workViewport);
   const x = Math.min(a.x, b.x);
   const y = Math.min(a.y, b.y);
   const width = Math.abs(b.x - a.x);
@@ -808,8 +891,8 @@ function renderRubberBandPreview(
   from: Point2D,
   to: Point2D
 ): void {
-  const start = worldToScreen(from, cad.viewport);
-  const end = worldToScreen(to, cad.viewport);
+  const start = worldToScreen(from, cad.workViewport);
+  const end = worldToScreen(to, cad.workViewport);
 
   context.save();
   context.strokeStyle = "#f59e0b";
@@ -829,8 +912,8 @@ function renderActiveSnapMarker(context: CanvasRenderingContext2D, cad: CadStore
   if (acquired.length > 0 || guides.length > 0) {
     renderSnapTracking2D(
       context,
-      guides.map((path) => path.map((point) => worldToScreen(point, cad.viewport))),
-      acquired.map((point) => worldToScreen(point, cad.viewport))
+      guides.map((path) => path.map((point) => worldToScreen(point, cad.workViewport))),
+      acquired.map((point) => worldToScreen(point, cad.workViewport))
     );
   }
 
@@ -840,7 +923,7 @@ function renderActiveSnapMarker(context: CanvasRenderingContext2D, cad: CadStore
 
   renderSnapMarker2D(
     context,
-    worldToScreen(cad.snapResult.point, cad.viewport),
+    worldToScreen(cad.snapResult.point, cad.workViewport),
     cad.snapResult.candidate.type
   );
 }
@@ -858,7 +941,7 @@ function renderGhostEntitiesPreview(
   context.globalAlpha = 0.65;
   context.setLineDash([10, 6]);
 
-  renderDocument2D(context, { ...cad.document, entities }, cad.viewport, {
+  renderDocument2D(context, { ...cad.document, entities }, cad.workViewport, {
     strokeColor: "#f59e0b",
     lineWidth: 1.5
   });
@@ -866,7 +949,7 @@ function renderGhostEntitiesPreview(
   context.restore();
 }
 
-// A janela de layout é destacada na seleção pelo seu contorno, como um retângulo.
-function viewportsAsRectangles(entities: ReadonlyArray<CadEntity>): ReadonlyArray<CadEntity> {
-  return entities.map((entity): CadEntity => (entity.type === "viewport" ? { id: entity.id, layerId: entity.layerId, type: "rectangle", x: entity.x, y: entity.y, width: entity.width, height: entity.height } : entity));
+// A janela de layout é destacada na seleção pelo seu contorno (retângulo ou polígono), como uma polilinha fechada.
+function viewportsAsOutlines(entities: ReadonlyArray<CadEntity>): ReadonlyArray<CadEntity> {
+  return entities.map((entity): CadEntity => (entity.type === "viewport" ? viewportAsPolyline(entity) : entity));
 }

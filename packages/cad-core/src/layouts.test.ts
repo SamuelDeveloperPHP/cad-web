@@ -34,6 +34,7 @@ import {
 import {
   VIEWPORT_STANDARD_SCALES,
   fitViewportScale,
+  fitViewportToBounds,
   parseViewportScale,
   viewportModelToPaper,
   viewportModelWindow,
@@ -410,5 +411,49 @@ describe("ordem das abas e janela criada pela ferramenta", () => {
     blank.undo();
     expect(blank.currentDocument.entities).toEqual([]);
     expect(blank.currentDocument.layers.some((layer) => layer.name === "VIEWPORTS")).toBe(false);
+  });
+});
+
+describe("ajustar a janela à extensão do modelo", () => {
+  const bounds = { minX: 0, minY: 0, maxX: 10000, maxY: 6000 };
+
+  it("na janela retangular sem giro equivale à escala de ajuste e não cria âncora", () => {
+    const fit = fitViewportToBounds(viewport(), bounds, "mm");
+
+    expect(fit.scale).toBe(fitViewportScale(200, 100, bounds, "mm"));
+    expect(fit.center).toEqual({ x: 5000, y: 3000 });
+    expect(fit.anchor).toBeUndefined();
+  });
+
+  it("sem escala padrão devolve a escala exata do ajuste (zoom por janela)", () => {
+    const fit = fitViewportToBounds(viewport(), { minX: 0, minY: 0, maxX: 3000, maxY: 1000 }, "mm", { fill: 1, standard: false });
+
+    // 200 mm de papel para 3000 mm de modelo.
+    expect(fit.scale).toBeCloseTo(200 / 3000, 12);
+    expect(fit.center).toEqual({ x: 1500, y: 500 });
+  });
+
+  it("com giro de 90° troca largura e altura da caixa do modelo", () => {
+    const upright = fitViewportToBounds(viewport({ twist: Math.PI / 2 }), bounds, "mm");
+    // 6000 × 10000 num retângulo de 200 × 100 mm: pela altura (100 mm ÷ 10000) → 1:112 ou menor.
+    expect(upright.scale).toBeLessThanOrEqual(100 / (10000 * 1.0526));
+    expect(upright.scale).toBe(fitViewportScale(200, 100, { minX: 0, minY: 0, maxX: 6000, maxY: 10000 }, "mm"));
+  });
+
+  it("na janela poligonal os cantos da caixa do modelo ficam dentro do polígono e a âncora vai ao centro da caixa", () => {
+    // Triângulo no papel: a caixa do modelo (retangular) precisa caber nele, o que exige escala menor que a da caixa.
+    const triangle = viewport({ clip: [{ x: 20, y: 130 }, { x: 220, y: 130 }, { x: 120, y: 30 }], x: 20, y: 30, width: 200, height: 100 });
+    const fit = fitViewportToBounds(triangle, bounds, "mm");
+    const rectangleFit = fitViewportToBounds(viewport(), bounds, "mm");
+
+    expect(fit.scale).toBeLessThan(rectangleFit.scale);
+    expect(fit.anchor).toEqual({ x: 120, y: 80 });
+
+    const placed: ViewportEntity = { ...triangle, ...fit };
+    for (const corner of [{ x: 0, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 6000 }, { x: 0, y: 6000 }]) {
+      const paper = viewportModelToPaper(placed, "mm", corner);
+      expect(paper.y).toBeGreaterThanOrEqual(30 - 1e-6);
+      expect(paper.y).toBeLessThanOrEqual(130 + 1e-6);
+    }
   });
 });

@@ -33,6 +33,37 @@ export function viewportContentViewport(viewport: ViewportEntity, units: CadDocu
   };
 }
 
+/**
+ * O inverso de `viewportContentViewport`: dado o enquadramento desejado do modelo dentro da janela (origem e escala em
+ * pixels por unidade), a escala e o centro que a janela precisa ter. É o que o pan e o zoom dentro de uma janela
+ * ativa (MSPACE) gravam. A escala da janela fica entre 1:1.000.000 e 1000:1; fora disso é limitada. Só vale sem giro.
+ */
+export function viewportFromContentViewport(
+  viewport: ViewportEntity,
+  units: CadDocument["units"],
+  paperViewport: Viewport,
+  content: Viewport
+): Readonly<{ scale: number; center: Point2D }> | null {
+  const mmPerUnit = viewportPaperPerUnit({ scale: 1 }, units);
+  const paperScale = paperViewport.scale;
+
+  if (!(content.scale > 0) || !(paperScale > 0) || !Number.isFinite(content.scale) || !(mmPerUnit > 0)) {
+    return null;
+  }
+
+  const scale = Math.min(1000, Math.max(1e-6, content.scale / paperScale / mmPerUnit));
+  const perUnit = scale * mmPerUnit;
+  const anchor = viewportAnchor(viewport);
+
+  return {
+    scale,
+    center: {
+      x: content.origin.x - (paperViewport.origin.x - anchor.x) / perUnit,
+      y: content.origin.y - (paperViewport.origin.y - anchor.y) / perUnit
+    }
+  };
+}
+
 /** A âncora da janela na tela (pixels), centro do giro da vista. */
 export function viewportTwistPivot(viewport: ViewportEntity, paperViewport: Viewport): Point2D {
   const anchor = viewportAnchor(viewport);

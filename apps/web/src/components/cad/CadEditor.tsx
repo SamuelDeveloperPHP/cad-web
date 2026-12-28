@@ -4,7 +4,7 @@ import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useCadStore } from "../../state/useCadStore";
 import { LiveSync } from "../../services/liveSync";
-import { downloadAttributesCsv, downloadCadDocument, downloadSvgDocument, readCadDocumentFile, readDrawingFile, readSvgDocumentFile } from "../../services/cadJsonExport";
+import { downloadAttributesCsv, downloadCadDocument, downloadLayoutSvg, downloadSvgDocument, readCadDocumentFile, readDrawingFile, readSvgDocumentFile } from "../../services/cadJsonExport";
 import { CadImportUnitDialog, type ImportUnitSource } from "./CadImportUnitDialog";
 import { DEFAULT_DXF_EXPORT_CHOICES, describeDxfExport, downloadBlob, exportDxfDocument, loadDxfExportChoices, storeDxfExportChoices, type DxfExportChoices } from "../../services/dxfExportService";
 import { downloadSurveyPointsCsv } from "../../services/surveyFiles";
@@ -197,6 +197,17 @@ export function CadEditor() {
     setDxfExportChoices(typeof localStorage === "undefined" ? DEFAULT_DXF_EXPORT_CHOICES : loadDxfExportChoices());
   };
 
+  // Com um layout aberto, o SVG é a folha dele (papel, objetos e janelas recortadas); no Modelo, o desenho inteiro.
+  const handleExportSvg = () => {
+    if (!confirmLargeExport()) {
+      return;
+    }
+
+    if (cad.activeLayoutId === null || !downloadLayoutSvg(cad.modelDocument, cad.activeLayoutId)) {
+      downloadSvgDocument(cad.modelDocument);
+    }
+  };
+
   const handleOpenPlot = () => {
     // Plotar espera o fim da edição de bloco, para não plotar o conteúdo do bloco como desenho.
     if (!cad.isBlockedByBlockEdit()) {
@@ -301,11 +312,7 @@ export function CadEditor() {
             onImportDxf={handleImportDxfClick}
             onExportDxf={handleOpenDxfExport}
             onPlot={handleOpenPlot}
-            onExportSvg={() => {
-              if (confirmLargeExport()) {
-                downloadSvgDocument(cad.modelDocument);
-              }
-            }}
+            onExportSvg={handleExportSvg}
             onCloud={() => {
               if (!cad.isBlockedByBlockEdit()) {
                 setCloudOpen(true);
@@ -325,11 +332,7 @@ export function CadEditor() {
             downloadCadDocument(cad.modelDocument);
           }
         }}
-        onExportSvg={() => {
-          if (confirmLargeExport()) {
-            downloadSvgDocument(cad.modelDocument);
-          }
-        }}
+        onExportSvg={handleExportSvg}
         onExportCsv={() => {
           if (confirmLargeExport() && !downloadAttributesCsv(cad.modelDocument)) {
             window.alert("Nenhuma inserção com atributos no desenho.");
@@ -426,7 +429,7 @@ export function CadEditor() {
       <CadStatusBar
         activeTool={cad.activeTool}
         mouseWorld={cad.mouseWorld}
-        zoom={cad.viewport.scale}
+        zoom={cad.workViewport.scale}
         entityCount={cad.document.entities.length}
         snapSettings={cad.snapSettings}
         guideSettings={cad.guideSettings}

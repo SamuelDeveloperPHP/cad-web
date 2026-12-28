@@ -1,4 +1,4 @@
-import { CreateViewportCommand, fitViewportScale, VIEWPORT_MIN_SIZE_MM, viewportFromOutline, type CadEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { CreateViewportCommand, fitViewportScale, fitViewportToBounds, VIEWPORT_MIN_SIZE_MM, viewportFromOutline, type CadEntity, type ViewportEntity } from "@cad-web/cad-core";
 import type { Point2D } from "@cad-web/cad-geometry";
 import type { CadTool } from "../contracts/CadTool";
 import type { ToolContext } from "../contracts/ToolContext";
@@ -23,6 +23,18 @@ export class ViewportTool implements CadTool {
   private startPoint: Point2D | null = null;
   // Contorno em construção no modo poligonal; null fora dele.
   private polygon: Point2D[] | null = null;
+
+  // As opções P (poligonal) e O (objeto) e, no contorno em andamento, C (fechar) são da Janela, não aliases de outras
+  // ferramentas (Pan, Polyline, Circle...). Fora dessas, o texto segue para o comando normal.
+  claimsCommandInput(input: string): boolean {
+    const word = input.trim().toLowerCase();
+
+    if (this.polygon !== null) {
+      return ["c", "close", "fechar"].includes(word);
+    }
+
+    return this.startPoint === null && ["p", "poly", "polygon", "poligonal", "o", "object", "objeto"].includes(word);
+  }
 
   getSnapReferencePoint(): Point2D | null {
     return this.polygon !== null ? this.polygon[this.polygon.length - 1] ?? null : this.startPoint;
@@ -211,9 +223,9 @@ export class ViewportTool implements CadTool {
     }
 
     const bounds = layout.modelBounds;
-    const ratio = bounds === null ? DEFAULT_RATIO : fitViewportScale(shaped.width, shaped.height, bounds, layout.modelUnits);
-    const center = bounds === null ? { x: 0, y: 0 } : { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 };
-    const command = new CreateViewportCommand({ ...shaped, center, scale: ratio });
+    // O modelo inteiro cabe dentro do contorno (no polígono, não só na caixa dele) na maior escala padrão que serve.
+    const fit = bounds === null ? { scale: DEFAULT_RATIO, center: { x: 0, y: 0 } } : fitViewportToBounds(shaped, bounds, layout.modelUnits);
+    const command = new CreateViewportCommand({ ...shaped, ...fit });
 
     context.executeCommand(command);
     this.reset(context);

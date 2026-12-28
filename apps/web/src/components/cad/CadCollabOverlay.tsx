@@ -70,7 +70,7 @@ export function CadCollabOverlay({ cad, session }: Readonly<{ cad: CadStore; ses
   const version = session.version;
   // O recálculo das caixas depende só do que foi bloqueado e do documento, não do pan/zoom.
   const boxes = useMemo(() => lockedBoxes(session, document), [session, document, version]);
-  const cursors = session.visibleCursors(cad.activeLayoutId);
+  const cursors = session.visibleCursors(cad.activeViewport === null ? cad.activeLayoutId : null);
 
   if (session.status !== "online") {
     return null;
@@ -81,8 +81,8 @@ export function CadCollabOverlay({ cad, session }: Readonly<{ cad: CadStore; ses
       {boxes.map((box, index) => {
         const peer = session.peerBySession(box.sessionId);
         const color = peer?.color ?? "#888";
-        const a = worldToScreen({ x: box.minX, y: box.minY }, cad.viewport);
-        const b = worldToScreen({ x: box.maxX, y: box.maxY }, cad.viewport);
+        const a = worldToScreen({ x: box.minX, y: box.minY }, cad.workViewport);
+        const b = worldToScreen({ x: box.maxX, y: box.maxY }, cad.workViewport);
         const x = Math.min(a.x, b.x) - 3;
         const y = Math.min(a.y, b.y) - 3;
         const width = Math.abs(b.x - a.x) + 6;
@@ -100,7 +100,7 @@ export function CadCollabOverlay({ cad, session }: Readonly<{ cad: CadStore; ses
         );
       })}
       {cursors.map((peer) => {
-        const point = worldToScreen({ x: peer.cursor!.x, y: peer.cursor!.y }, cad.viewport);
+        const point = worldToScreen({ x: peer.cursor!.x, y: peer.cursor!.y }, cad.workViewport);
         const label = peer.email.split("@")[0]!;
 
         return (

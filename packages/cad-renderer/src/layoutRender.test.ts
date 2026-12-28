@@ -1,6 +1,6 @@
 import { AddLayoutCommand, CommandHistory, createEmptyDocument, createLayout, withViewportOutline, type CadDocument, type ViewportEntity } from "@cad-web/cad-core";
 import { describe, expect, it } from "vitest";
-import { LayoutRenderJob, viewportContentViewport, viewportTwistPivot } from "./layoutRender";
+import { LayoutRenderJob, viewportContentViewport, viewportFromContentViewport, viewportTwistPivot } from "./layoutRender";
 import { worldToScreen } from "./viewport";
 
 // Canvas simulado: guarda os retângulos de recorte, os traços (com o recorte ativo) e as pilhas de estado.
@@ -64,6 +64,40 @@ describe("desenho de layout", () => {
     expect(onScreen.y).toBeCloseTo((vp.y + vp.height / 2 - paper.origin.y) * paper.scale, 9);
     // Em metros a mesma janela tem 1000 vezes mais escala por unidade.
     expect(viewportContentViewport(vp, "m", paper).scale).toBeCloseTo(30, 9);
+  });
+
+  it("o enquadramento desejado do modelo volta como escala e centro da janela (ida e volta)", () => {
+    const { vp } = setup();
+    const paper = { origin: { x: -10, y: -20 }, scale: 3 };
+    const content = viewportContentViewport(vp, "mm", paper);
+    const same = viewportFromContentViewport(vp, "mm", paper, content);
+
+    expect(same?.scale).toBeCloseTo(vp.scale, 12);
+    expect(same?.center.x).toBeCloseTo(vp.center.x, 6);
+    expect(same?.center.y).toBeCloseTo(vp.center.y, 6);
+
+    // Dar zoom de 2× em volta de um ponto da tela: o ponto do modelo sob ele continua sob ele na janela atualizada.
+    const pivot = { x: 150, y: 120 };
+    const before = { x: content.origin.x + pivot.x / content.scale, y: content.origin.y + pivot.y / content.scale };
+    const zoomed = { scale: content.scale * 2, origin: { x: before.x - pivot.x / (content.scale * 2), y: before.y - pivot.y / (content.scale * 2) } };
+    const next = viewportFromContentViewport(vp, "mm", paper, zoomed)!;
+    const moved = { ...vp, ...next };
+    const again = viewportContentViewport(moved, "mm", paper);
+
+    expect(next.scale).toBeCloseTo(vp.scale * 2, 12);
+    expect(again.scale).toBeCloseTo(zoomed.scale, 12);
+    expect(again.origin.x).toBeCloseTo(zoomed.origin.x, 6);
+    expect(again.origin.y).toBeCloseTo(zoomed.origin.y, 6);
+  });
+
+  it("limita a escala da janela e recusa enquadramentos inválidos", () => {
+    const { vp } = setup();
+    const paper = { origin: { x: 0, y: 0 }, scale: 1 };
+
+    expect(viewportFromContentViewport(vp, "mm", paper, { origin: { x: 0, y: 0 }, scale: 1e9 })?.scale).toBe(1000);
+    expect(viewportFromContentViewport(vp, "mm", paper, { origin: { x: 0, y: 0 }, scale: 1e-12 })?.scale).toBe(1e-6);
+    expect(viewportFromContentViewport(vp, "mm", paper, { origin: { x: 0, y: 0 }, scale: Number.NaN })).toBeNull();
+    expect(viewportFromContentViewport(vp, "mm", { origin: { x: 0, y: 0 }, scale: 0 }, { origin: { x: 0, y: 0 }, scale: 1 })).toBeNull();
   });
 
   it("desenha papel, entidades e a janela recortada, e restaura o estado do canvas", () => {

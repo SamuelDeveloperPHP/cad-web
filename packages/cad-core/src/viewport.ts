@@ -342,6 +342,56 @@ export function fitViewportScale(widthMm: number, heightMm: number, bounds: Boun
   return fitting?.ratio ?? exact;
 }
 
+export type ViewportFit = Readonly<{ scale: number; center: Point2D; anchor?: Point2D }>;
+
+/**
+ * Enquadra `bounds` (modelo) na janela: considera o giro da vista e, na janela poligonal, o contorno (os quatro cantos
+ * da caixa do modelo ficam dentro do polígono). Escolhe a maior escala padrão que serve (ou a exata, sem uma da lista),
+ * com o centro da caixa do modelo no centro da caixa do contorno (`standard: false` devolve sempre a escala exata,
+ * para o zoom por janela). A âncora só entra no resultado quando a janela já
+ * tem uma ou é poligonal; numa janela retangular sem âncora ela acompanha o centro do retângulo.
+ */
+export function fitViewportToBounds(viewport: ViewportEntity, bounds: BoundingBox, units: string, options: Readonly<{ fill?: number; standard?: boolean }> = {}): ViewportFit {
+  const fill = options.fill ?? 0.95;
+  const standard = options.standard ?? true;
+  const box = viewportBoundingBox(viewport);
+  const twist = viewport.twist ?? 0;
+  const cos = Math.abs(Math.cos(twist));
+  const sin = Math.abs(Math.sin(twist));
+  const width = Math.max(bounds.maxX - bounds.minX, 1e-9);
+  const height = Math.max(bounds.maxY - bounds.minY, 1e-9);
+  const rotatedWidth = width * cos + height * sin;
+  const rotatedHeight = width * sin + height * cos;
+  const mmPerUnit = convertUnit(1, units, "mm");
+  const center = { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 };
+  const target = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
+  let exact = Math.min(((box.maxX - box.minX) * fill) / (rotatedWidth * mmPerUnit), ((box.maxY - box.minY) * fill) / (rotatedHeight * mmPerUnit));
+
+  // Na janela poligonal a caixa do modelo girada precisa caber no polígono, não só na caixa dele.
+  const clipped = isClippedViewport(viewport);
+  const cornersInside = (scale: number): boolean => {
+    if (!clipped) {
+      return true;
+    }
+
+    const candidate: ViewportEntity = { ...viewport, scale, center, anchor: target };
+    return [
+      { x: bounds.minX, y: bounds.minY },
+      { x: bounds.maxX, y: bounds.minY },
+      { x: bounds.maxX, y: bounds.maxY },
+      { x: bounds.minX, y: bounds.maxY }
+    ].every((corner) => viewportContainsPaperPoint(candidate, viewportModelToPaper(candidate, units, corner), 1e-6));
+  };
+
+  for (let step = 0; step < 80 && !cornersInside(exact); step += 1) {
+    exact *= 0.92;
+  }
+
+  const fitting = standard ? VIEWPORT_STANDARD_SCALES.find((scale) => scale.ratio <= exact * (1 + 1e-9) && cornersInside(scale.ratio)) : undefined;
+  const withAnchor = isClippedViewport(viewport) || viewport.anchor !== undefined;
+  return { scale: fitting?.ratio ?? exact, center, ...(withAnchor ? { anchor: target } : {}) };
+}
+
 /** A janela com a escala (e, se pedido, o centro) trocados, mantendo o centro atual do modelo no meio. */
 export function withViewportScale(viewport: ViewportEntity, ratio: number): ViewportEntity {
   return viewport.locked === true || !(ratio > 0) || !Number.isFinite(ratio) ? viewport : { ...viewport, scale: ratio };

@@ -163,7 +163,8 @@ export function useCollaboration(cad: CadStore): CollaborationSession | null {
 
   // Cursor: posição do mouse no mundo, no espaço (modelo ou layout) em que a pessoa trabalha.
   const { x, y } = cad.mouseWorld;
-  const space = cad.activeLayoutId;
+  // Com uma janela ativa (MSPACE) o ponteiro está em coordenadas do modelo: conta como o espaço Modelo.
+  const space = cad.activeViewport === null ? cad.activeLayoutId : null;
 
   useEffect(() => {
     session?.sendCursor(x, y, space);

@@ -1,4 +1,4 @@
-import { CommandHistory, createEmptyDocument, isClippedViewport, type CadDocument, type CadEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { CommandHistory, createEmptyDocument, isClippedViewport, viewportContainsPaperPoint, viewportModelToPaper, type CadDocument, type CadEntity, type ViewportEntity } from "@cad-web/cad-core";
 import { describe, expect, it } from "vitest";
 import type { ToolContext } from "../contracts/ToolContext";
 import { ViewportTool } from "./ViewportTool";
@@ -85,5 +85,41 @@ describe("ViewportTool poligonal e por objeto", () => {
     tool.onCommandInput("10,10", context);
     expect(tool.onCommandInput("200,120", context).type).toBe("command");
     expect(isClippedViewport(viewports(history)[0]!)).toBe(false);
+  });
+
+  it("reivindica só as opções da Janela (P, O e, no contorno, C), sem tomar os comandos de outras ferramentas", () => {
+    const { context, tool } = setup();
+
+    expect(tool.claimsCommandInput("p")).toBe(true);
+    expect(tool.claimsCommandInput("o")).toBe(true);
+    expect(tool.claimsCommandInput("c")).toBe(false);
+    expect(tool.claimsCommandInput("zoom")).toBe(false);
+
+    tool.onCommandInput("p", context);
+    expect(tool.claimsCommandInput("c")).toBe(true);
+    expect(tool.claimsCommandInput("p")).toBe(false);
+
+    // Depois do primeiro canto do retângulo as opções P e O não valem mais (p seria um comando comum).
+    const second = setup();
+    second.tool.onCommandInput("10,10", second.context);
+    expect(second.tool.claimsCommandInput("p")).toBe(false);
+  });
+
+  it("na janela poligonal o modelo inteiro cabe dentro do contorno, não só na caixa dele", () => {
+    const { history, context, tool } = setup();
+
+    tool.onCommandInput("p", context);
+    tool.onCommandInput("0,0", context);
+    tool.onCommandInput("200,0", context);
+    tool.onCommandInput("100,-100", context);
+    tool.onCommandInput("c", context);
+
+    const viewport = viewports(history)[0]!;
+
+    // As quatro pontas do modelo (10 m × 5 m) caem dentro do triângulo, e a âncora fica no centro da caixa.
+    for (const corner of [{ x: 0, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 5000 }, { x: 0, y: 5000 }]) {
+      expect(viewportContainsPaperPoint(viewport, viewportModelToPaper(viewport, "mm", corner))).toBe(true);
+    }
+    expect(viewport.anchor).toEqual({ x: 100, y: 50 });
   });
 });

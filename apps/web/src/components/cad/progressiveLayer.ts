@@ -1,3 +1,4 @@
+import type { Point2D } from "@cad-web/cad-geometry";
 import { configureCanvasForDevicePixelRatio, type RenderStats, type ScreenSize, type Viewport } from "@cad-web/cad-renderer";
 
 /**
@@ -29,7 +30,9 @@ export class ProgressiveLayer {
   private readonly back = document.createElement("canvas");
   private job: StepJob | null = null;
   private jobViewport: Viewport | null = null;
-  private pending: Readonly<{ viewport: Viewport; factory: LayerJobFactory }> | null = null;
+  private pending: Readonly<{ viewport: Viewport; factory: LayerJobFactory; clip: ReadonlyArray<Point2D> | null }> | null = null;
+  // O recorte do desenho em andamento mora no estado salvo do buffer de trás; precisa ser restaurado ao terminar ou cancelar.
+  private backSaved = false;
   // Viewport com que o bitmap atualmente visível foi desenhado.
   private shownViewport: Viewport | null = null;
   private frame: number | null = null;
@@ -55,11 +58,12 @@ export class ProgressiveLayer {
 
   /**
    * Pede um desenho novo para o viewport dado, cancelando o que estiver em andamento. A transformação CSS que
-   * aproxima o bitmap atual do novo viewport é aplicada na hora, antes do próximo quadro.
+   * aproxima o bitmap atual do novo viewport é aplicada na hora, antes do próximo quadro. `clip` (pontos em pixels da
+   * tela) recorta o desenho a um polígono, como a janela ativa de um layout.
    */
-  request(viewport: Viewport, factory: LayerJobFactory): void {
+  request(viewport: Viewport, factory: LayerJobFactory, clip: ReadonlyArray<Point2D> | null = null): void {
     this.cancelJob();
-    this.pending = { viewport, factory };
+    this.pending = { viewport, factory, clip };
     this.applyProxy(viewport);
     this.schedule();
   }
@@ -81,6 +85,15 @@ export class ProgressiveLayer {
       this.job = null;
       this.jobViewport = null;
     }
+
+    this.restoreBack();
+  }
+
+  private restoreBack(): void {
+    if (this.backSaved) {
+      this.backSaved = false;
+      this.back.getContext("2d")?.restore();
+    }
   }
 
   private schedule(): void {
@@ -96,7 +109,7 @@ export class ProgressiveLayer {
 
   private run(): void {
     if (this.pending !== null) {
-      const { viewport, factory } = this.pending;
+      const { viewport, factory, clip } = this.pending;
       this.pending = null;
       const backContext = this.back.getContext("2d");
 
@@ -110,10 +123,22 @@ export class ProgressiveLayer {
       backContext.clearRect(0, 0, this.back.width, this.back.height);
       backContext.restore();
 
+      this.restoreBack();
+      backContext.save();
+      this.backSaved = true;
+
+      if (clip !== null && clip.length >= 3) {
+        backContext.beginPath();
+        clip.forEach((point, index) => (index === 0 ? backContext.moveTo(point.x, point.y) : backContext.lineTo(point.x, point.y)));
+        backContext.closePath();
+        backContext.clip();
+      }
+
       this.job = factory(backContext, this.screenSize);
       this.jobViewport = viewport;
 
       if (this.job === null) {
+        this.restoreBack();
         this.commit(viewport, null);
         return;
       }
@@ -128,6 +153,7 @@ export class ProgressiveLayer {
       const viewport = this.jobViewport;
       this.job = null;
       this.jobViewport = null;
+      this.restoreBack();
 
       if (viewport !== null) {
         this.commit(viewport, stats);
