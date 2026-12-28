@@ -92,6 +92,18 @@ describe("CollaborationSession", () => {
     expect(session.peers.map((peer) => peer.email)).toEqual(["ana@x.com"]);
   });
 
+  it("guarda as camadas de outras disciplinas, do welcome e das mudanças", () => {
+    const session = make();
+    expect(session.restrictions.blocked).toEqual([]);
+    const socket = goOnline(session);
+    const restrictions = { blocked: [{ name: "Elétrica", layers: ["ELE-*"] }], allowed: [] };
+
+    socket.receive({ t: "restrictions", restrictions });
+    expect(session.restrictions).toEqual(restrictions);
+    socket.receive({ t: "welcome", v: 2, you: me, peers: [], locks: [], live: { rev: 0, lastRef: 0 } });
+    expect(session.restrictions.blocked).toEqual([]);
+  });
+
   it("sem token não conecta e informa o erro", () => {
     token = null;
     const session = make();

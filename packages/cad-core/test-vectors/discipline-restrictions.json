@@ -1,0 +1,8275 @@
+{
+ "before": {
+  "id": "d",
+  "schemaVersion": "1.0.0",
+  "units": "mm",
+  "layers": [
+   {
+    "id": "l0",
+    "name": "Layer 0",
+    "color": "#fff",
+    "visible": true,
+    "locked": false,
+    "order": 0
+   },
+   {
+    "id": "e",
+    "name": "ELE-TOMADAS",
+    "color": "#fff",
+    "visible": true,
+    "locked": false,
+    "order": 0
+   },
+   {
+    "id": "h",
+    "name": "HID-AGUA",
+    "color": "#fff",
+    "visible": true,
+    "locked": false,
+    "order": 0
+   },
+   {
+    "id": "a",
+    "name": "Arquitetura",
+    "color": "#fff",
+    "visible": true,
+    "locked": false,
+    "order": 0
+   }
+  ],
+  "dimensionStyles": [
+   {
+    "id": "dimstyle_standard",
+    "name": "Standard",
+    "textHeight": 12
+   },
+   {
+    "id": "s2",
+    "name": "Outro",
+    "textHeight": 5
+   }
+  ],
+  "blocks": [
+   {
+    "name": "TOMADA",
+    "basePoint": {
+     "x": 0,
+     "y": 0
+    },
+    "entities": [
+     {
+      "id": "t1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "t2",
+      "type": "block",
+      "layerId": "l0",
+      "blockName": "PINO",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "PINO",
+    "basePoint": {
+     "x": 0,
+     "y": 0
+    },
+    "entities": [
+     {
+      "id": "p1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     }
+    ]
+   },
+   {
+    "name": "VALVULA",
+    "basePoint": {
+     "x": 0,
+     "y": 0
+    },
+    "entities": [
+     {
+      "id": "v1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     }
+    ]
+   }
+  ],
+  "entities": [
+   {
+    "id": "m1",
+    "type": "line",
+    "layerId": "l0",
+    "start": {
+     "x": 0,
+     "y": 0
+    },
+    "end": {
+     "x": 10,
+     "y": 0
+    }
+   },
+   {
+    "id": "e1",
+    "type": "line",
+    "layerId": "e",
+    "start": {
+     "x": 0,
+     "y": 0
+    },
+    "end": {
+     "x": 10,
+     "y": 0
+    }
+   },
+   {
+    "id": "h1",
+    "type": "line",
+    "layerId": "h",
+    "start": {
+     "x": 0,
+     "y": 0
+    },
+    "end": {
+     "x": 10,
+     "y": 0
+    }
+   },
+   {
+    "id": "a1",
+    "type": "line",
+    "layerId": "a",
+    "start": {
+     "x": 0,
+     "y": 0
+    },
+    "end": {
+     "x": 10,
+     "y": 0
+    }
+   },
+   {
+    "id": "eb",
+    "type": "block",
+    "layerId": "e",
+    "blockName": "TOMADA",
+    "position": {
+     "x": 0,
+     "y": 0
+    }
+   },
+   {
+    "id": "hb",
+    "type": "block",
+    "layerId": "h",
+    "blockName": "VALVULA",
+    "position": {
+     "x": 0,
+     "y": 0
+    }
+   },
+   {
+    "id": "ed",
+    "type": "dimension",
+    "layerId": "e",
+    "dimensionStyleId": "s2",
+    "dimensionType": "linear"
+   }
+  ],
+  "layouts": [
+   {
+    "id": "lay",
+    "name": "Folha 1",
+    "entities": [
+     {
+      "id": "le",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "lm",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "cases": [
+  {
+   "name": "nada muda",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "desenha na propria camada",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     },
+     {
+      "id": "n",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "desenha em camada livre",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     },
+     {
+      "id": "n",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "desenha na eletrica",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     },
+     {
+      "id": "n",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "move objeto da eletrica",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 99,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "apaga objeto da arquitetura",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "Arquitetura"
+   ]
+  },
+  {
+   "name": "tira objeto da camada alheia",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "manda objeto proprio para camada alheia",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "Arquitetura"
+   ]
+  },
+  {
+   "name": "edita objeto proprio e livre",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 1,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 5,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "apaga a selecao mista",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "Arquitetura",
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "desliga e trava camada alheia",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": false,
+      "locked": true,
+      "order": 9
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "muda a cor de camada alheia",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#000",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "renomeia camada alheia para escapar",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "Livre",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "apaga camada alheia",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "Arquitetura"
+   ]
+  },
+  {
+   "name": "cria camada de outra disciplina",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "n",
+      "name": "ELE-NOVA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-NOVA"
+   ]
+  },
+  {
+   "name": "renomeia camada livre para disciplina alheia",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "ele-x",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ele-x"
+   ]
+  },
+  {
+   "name": "cria camada livre",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "n",
+      "name": "Mobiliario",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "altera objeto de layout alheio",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 3,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "altera objeto livre de layout",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 3,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "apaga layout com objetos alheios",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": []
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "redefine bloco usado pela eletrica",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 7,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "redefine bloco aninhado usado pela eletrica",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 7,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "redefine bloco so da hidraulica",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 7,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "cria bloco com geometria alheia",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "NOVO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "n1",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "cria bloco proprio",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "NOVO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "n1",
+        "type": "line",
+        "layerId": "h",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "muda estilo de cota usado pela eletrica",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 9
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  },
+  {
+   "name": "muda estilo de cota sem uso alheio",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Elétrica",
+      "layers": [
+       "ele-*"
+      ]
+     },
+     {
+      "name": "Arquitetura",
+      "layers": [
+       "Arquitetura"
+      ]
+     }
+    ],
+    "allowed": [
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 9
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "quem tem as duas disciplinas altera",
+   "restrictions": {
+    "blocked": [],
+    "allowed": [
+     "ele-*",
+     "HID-*"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 99,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "camada em duas disciplinas vale a permitida",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Geral",
+      "layers": [
+       "*"
+      ]
+     }
+    ],
+    "allowed": [
+     "hid-agua"
+    ]
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 99,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": []
+  },
+  {
+   "name": "padrao no meio do nome",
+   "restrictions": {
+    "blocked": [
+     {
+      "name": "Tomadas",
+      "layers": [
+       "*toma*"
+      ]
+     }
+    ],
+    "allowed": []
+   },
+   "after": {
+    "id": "d",
+    "schemaVersion": "1.0.0",
+    "units": "mm",
+    "layers": [
+     {
+      "id": "l0",
+      "name": "Layer 0",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "e",
+      "name": "ELE-TOMADAS",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "h",
+      "name": "HID-AGUA",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     },
+     {
+      "id": "a",
+      "name": "Arquitetura",
+      "color": "#fff",
+      "visible": true,
+      "locked": false,
+      "order": 0
+     }
+    ],
+    "dimensionStyles": [
+     {
+      "id": "dimstyle_standard",
+      "name": "Standard",
+      "textHeight": 12
+     },
+     {
+      "id": "s2",
+      "name": "Outro",
+      "textHeight": 5
+     }
+    ],
+    "blocks": [
+     {
+      "name": "TOMADA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "t1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "t2",
+        "type": "block",
+        "layerId": "l0",
+        "blockName": "PINO",
+        "position": {
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "PINO",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "p1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     },
+     {
+      "name": "VALVULA",
+      "basePoint": {
+       "x": 0,
+       "y": 0
+      },
+      "entities": [
+       {
+        "id": "v1",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ],
+    "entities": [
+     {
+      "id": "m1",
+      "type": "line",
+      "layerId": "l0",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "e1",
+      "type": "line",
+      "layerId": "e",
+      "start": {
+       "x": 99,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "h1",
+      "type": "line",
+      "layerId": "h",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "a1",
+      "type": "line",
+      "layerId": "a",
+      "start": {
+       "x": 0,
+       "y": 0
+      },
+      "end": {
+       "x": 10,
+       "y": 0
+      }
+     },
+     {
+      "id": "eb",
+      "type": "block",
+      "layerId": "e",
+      "blockName": "TOMADA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "hb",
+      "type": "block",
+      "layerId": "h",
+      "blockName": "VALVULA",
+      "position": {
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "id": "ed",
+      "type": "dimension",
+      "layerId": "e",
+      "dimensionStyleId": "s2",
+      "dimensionType": "linear"
+     }
+    ],
+    "layouts": [
+     {
+      "id": "lay",
+      "name": "Folha 1",
+      "entities": [
+       {
+        "id": "le",
+        "type": "line",
+        "layerId": "e",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       },
+       {
+        "id": "lm",
+        "type": "line",
+        "layerId": "l0",
+        "start": {
+         "x": 0,
+         "y": 0
+        },
+        "end": {
+         "x": 10,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "violations": [
+    "ELE-TOMADAS"
+   ]
+  }
+ ]
+}

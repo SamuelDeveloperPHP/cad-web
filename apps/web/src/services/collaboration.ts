@@ -2,7 +2,7 @@
 // transporte da sincronização ao vivo do desenho (retrato, operações, confirmações). Sem React: a sessão guarda o
 // estado, avisa os interessados (subscribe) e reconecta sozinha. O protocolo espelha
 // apps/api/src/modules/realtime/protocol.ts (o front não importa o backend; os tipos são repetidos aqui).
-import type { DocumentDelta } from "@cad-web/cad-core";
+import { NO_LAYER_RESTRICTIONS, type DocumentDelta, type LayerRestrictions } from "@cad-web/cad-core";
 
 export type LockKind = "selection" | "manual";
 
@@ -25,7 +25,7 @@ export interface CollabLock {
 // O que mudou no desenho: commit e merge chegam como aviso; salvar por fora e checkout trocam o documento ao vivo.
 export type DrawingUpdateKind = "saved" | "commit" | "checkout" | "merged";
 
-export type NackReason = "locked" | "forbidden" | "invalid" | "too-large" | "not-ready";
+export type NackReason = "locked" | "forbidden" | "invalid" | "too-large" | "not-ready" | "discipline";
 
 export interface LiveState {
   rev: number;
@@ -66,7 +66,8 @@ export interface DrawingUpdateNotice {
 export type CollabStatus = "idle" | "connecting" | "online" | "reconnecting" | "closed" | "error";
 
 type ServerMessage =
-  | { t: "welcome"; v: number; you: CollabPeer; peers: CollabPeer[]; locks: CollabLock[]; live: LiveState }
+  | { t: "welcome"; v: number; you: CollabPeer; peers: CollabPeer[]; locks: CollabLock[]; live: LiveState; restrictions?: LayerRestrictions }
+  | { t: "restrictions"; restrictions: LayerRestrictions }
   | ({ t: "snapshot-begin"; parts: number } & SnapshotBegin)
   | { t: "snapshot"; seq: number; data: string }
   | { t: "remote-op"; rev: number; by: string; delta: DocumentDelta }
@@ -161,6 +162,8 @@ export class CollaborationSession {
   private statusValue: CollabStatus = "idle";
   private errorValue: string | null = null;
   private youValue: CollabPeer | null = null;
+  // Fica durante as quedas de conexão: quem edita sem rede continua sob a mesma regra.
+  private restrictionsValue: LayerRestrictions = NO_LAYER_RESTRICTIONS;
   private readonly peersMap = new Map<string, CollabPeer>();
   private readonly cursorSeen = new Map<string, number>();
   private readonly locksMap = new Map<string, CollabLock>();
@@ -265,6 +268,11 @@ export class CollaborationSession {
 
   get canEdit(): boolean {
     return this.youValue?.canEdit ?? false;
+  }
+
+  // Camadas de outras disciplinas, que esta pessoa vê mas não altera.
+  get restrictions(): LayerRestrictions {
+    return this.restrictionsValue;
   }
 
   get peers(): ReadonlyArray<CollabPeer> {
@@ -457,6 +465,7 @@ export class CollaborationSession {
       case "welcome": {
         this.attempts = 0;
         this.youValue = message.you;
+        this.restrictionsValue = message.restrictions ?? NO_LAYER_RESTRICTIONS;
         this.peersMap.clear();
         this.locksMap.clear();
         message.peers.forEach((peer) => this.setPeer(peer));
@@ -470,6 +479,11 @@ export class CollaborationSession {
         this.liveHandler?.onWelcome(message.live, message.you.canEdit);
         break;
       }
+      case "restrictions":
+        this.restrictionsValue = message.restrictions;
+        // O que deixou de ser de outra disciplina pode voltar a ser travado pela seleção.
+        this.syncLocks();
+        break;
       case "snapshot-begin": {
         const { t: _t, parts, ...begin } = message;
 

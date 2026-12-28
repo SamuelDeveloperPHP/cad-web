@@ -12,6 +12,7 @@ import {
   DeleteLayerCommand,
   RenameLayerCommand,
   SetActiveLayerCommand,
+  restrictedLayerIds,
   ToggleLayerLockCommand,
   ToggleLayerVisibilityCommand
 } from "@cad-web/cad-core";
@@ -28,6 +29,8 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
 
   const layers = cad.document.layers;
   const activeLayerId = cad.document.activeLayerId;
+  // Camadas de outras disciplinas: só ver, ligar/desligar e travar.
+  const restricted = restrictedLayerIds(cad.document, cad.layerRestrictions);
 
   const handleCreateLayer = () => {
     if (newLayerName.trim().length === 0) return;
@@ -72,12 +75,17 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflowY: 'auto', padding: '8px' }}>
-        {layers.map(layer => (
-          <div key={layer.id} style={{ display: 'flex', alignItems: 'center', gap: '4px 8px', flexWrap: 'wrap', padding: '6px', background: layer.id === activeLayerId ? 'var(--cad-active-bg)' : 'transparent', border: layer.id === activeLayerId ? '1px solid var(--cad-active-border)' : '1px solid transparent', borderRadius: '4px', marginBottom: '4px' }}>
+        {layers.map(layer => {
+          const owner = restricted.get(layer.id);
+          const readOnly = owner !== undefined;
+
+          return (
+          <div key={layer.id} data-restricted={owner?.discipline} style={{ display: 'flex', alignItems: 'center', gap: '4px 8px', flexWrap: 'wrap', padding: '6px', background: layer.id === activeLayerId ? 'var(--cad-active-bg)' : 'transparent', border: layer.id === activeLayerId ? '1px solid var(--cad-active-border)' : '1px solid transparent', borderRadius: '4px', marginBottom: '4px' }}>
             <input 
               type="radio" 
               name="activeLayer" 
               checked={layer.id === activeLayerId}
+              disabled={readOnly}
               onChange={() => cad.executeCommand(new SetActiveLayerCommand(layer.id))}
               title="Set Active"
               style={{ margin: 0 }}
@@ -86,6 +94,7 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
             <input 
               type="color" 
               value={layer.color} 
+              disabled={readOnly}
               onChange={(e) => cad.executeCommand(new ChangeLayerColorCommand(layer.id, e.target.value))}
               style={{ width: '16px', height: '16px', padding: 0, border: 'none', cursor: 'pointer', background: 'transparent' }}
               title="Layer Color"
@@ -108,6 +117,7 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
               <span 
                 style={{ flex: '1 1 90px', minWidth: 0, cursor: 'pointer', fontSize: '12px', color: 'var(--cad-text)', opacity: layer.visible ? 1 : 0.5, textDecoration: layer.locked ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                 onDoubleClick={() => {
+                  if (readOnly) return;
                   setRenameLayerId(layer.id);
                   setRenameValue(layer.name);
                 }}
@@ -132,7 +142,16 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
               {layer.locked ? <Lock size={14} /> : <Unlock size={14} />}
             </button>
 
-            {layer.id !== "layer_0" && (
+            {owner !== undefined && (
+              <span
+                title={`Disciplina ${owner.discipline}: você pode ver, mas não alterar.`}
+                style={{ flex: '0 0 auto', fontSize: '9px', padding: '1px 5px', borderRadius: '8px', border: '1px solid var(--cad-border)', color: 'var(--cad-text-muted)' }}
+              >
+                só leitura · {owner.discipline}
+              </span>
+            )}
+
+            {layer.id !== "layer_0" && !readOnly && (
               <button 
                 onClick={() => {
                   if (window.confirm(`Delete layer ${layer.name}? Entities will move to Layer 0.`)) {
@@ -147,6 +166,7 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
             )}
 
             <select
+              disabled={readOnly}
               value={layer.lineType ?? "solid"}
               onChange={(e) => cad.executeCommand(new ChangeLayerLineStyleCommand(layer.id, { lineType: e.target.value === "solid" ? null : (e.target.value as LineType) }))}
               style={LINE_SELECT_STYLE}
@@ -157,6 +177,7 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
             </select>
 
             <select
+              disabled={readOnly}
               value={layer.lineThickness === undefined ? "" : String(thicknessToMillimeters(layer.lineThickness))}
               onChange={(e) => cad.executeCommand(new ChangeLayerLineStyleCommand(layer.id, { lineThickness: e.target.value === "" ? null : millimetersToThickness(Number(e.target.value)) }))}
               style={{ ...LINE_SELECT_STYLE, width: 70 }}
@@ -170,7 +191,8 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
               {NBR_LINE_WIDTHS_MM.filter((mm) => mm !== 0.25).map((mm) => <option key={mm} value={String(mm)}>{String(mm).replace(".", ",")}</option>)}
             </select>
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

@@ -344,6 +344,16 @@ async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<
   return data as T;
 }
 
+/** Disciplina de um projeto: as camadas (com `*`) e quem pode alterá-las. */
+export interface ApiDiscipline {
+  id: string;
+  name: string;
+  layers: string[];
+  userIds: string[];
+}
+
+export type DisciplineInput = Readonly<{ name: string; layers: string[]; userIds: string[] }>;
+
 /** Operacoes da API usadas pela interface. */
 export const api = {
   register(tenantName: string, email: string, password: string): Promise<AuthResponse> {
@@ -423,6 +433,18 @@ export const api = {
       method: "DELETE",
       auth: true,
     });
+  },
+  listDisciplines(projectId: string): Promise<{ disciplines: ApiDiscipline[]; restrictions: { blocked: Array<{ name: string; layers: string[] }>; allowed: string[] } }> {
+    return apiFetch(`/api/v1/projects/${projectId}/disciplines`, { auth: true });
+  },
+  createDiscipline(projectId: string, input: DisciplineInput): Promise<{ discipline: ApiDiscipline }> {
+    return apiFetch(`/api/v1/projects/${projectId}/disciplines`, { method: "POST", body: input, auth: true });
+  },
+  updateDiscipline(projectId: string, disciplineId: string, input: DisciplineInput): Promise<{ discipline: ApiDiscipline }> {
+    return apiFetch(`/api/v1/projects/${projectId}/disciplines/${disciplineId}`, { method: "PUT", body: input, auth: true });
+  },
+  deleteDiscipline(projectId: string, disciplineId: string): Promise<void> {
+    return apiFetch(`/api/v1/projects/${projectId}/disciplines/${disciplineId}`, { method: "DELETE", auth: true });
   },
   listUsers(): Promise<{ users: ApiUser[] }> {
     return apiFetch<{ users: ApiUser[] }>("/api/v1/users", { auth: true });

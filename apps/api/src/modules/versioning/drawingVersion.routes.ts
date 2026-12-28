@@ -15,6 +15,7 @@ import { createCommit, findCommit } from '../../repositories/commits.repo.js';
 import { authorizeDrawing, currentUser } from '../rbac/access.js';
 import { recordAudit } from '../audit/audit.service.js';
 import { notFound } from '../../errors.js';
+import { assertLayerPermissions, loadRestrictions } from '../disciplines/disciplines.service.js';
 
 /**
  * Rotas de versionamento ligadas a um desenho (branches, commits e checkout).
@@ -150,7 +151,9 @@ export function drawingVersionRoutes({ db, realtime }: AppDeps): Router {
   // Checkout: restaura o documento de trabalho do desenho para um commit.
   router.post('/:drawingId/checkout', async (req: Request<{ drawingId: string }>, res: Response) => {
     const auth = currentUser(req);
-    const { project } = await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
+    const { project, role } = await authorizeDrawing(db, auth, req.params.drawingId, 'version:write');
+    // Compara com o que esta valendo agora, inclusive o que e editado ao vivo.
+    await realtime?.flushDrawing(auth.tenantId, req.params.drawingId);
     const drawing = await findDrawing(db, auth.tenantId, req.params.drawingId);
     if (!drawing) {
       throw notFound('Desenho nao encontrado');
@@ -165,6 +168,12 @@ export function drawingVersionRoutes({ db, realtime }: AppDeps): Router {
       res.status(404).json({ error: 'NotFound', message: 'Commit nao encontrado' });
       return;
     }
+
+    assertLayerPermissions(
+      drawing.document as Record<string, unknown>,
+      commit.document as Record<string, unknown>,
+      await loadRestrictions(db, auth.tenantId, project.id, auth.id, role),
+    );
 
     const updated = await updateDrawing(db, auth.tenantId, drawing.id, {
       document: commit.document,

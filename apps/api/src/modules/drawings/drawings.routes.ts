@@ -11,6 +11,8 @@ import {
 import { authorizeDrawing, currentUser } from '../rbac/access.js';
 import { recordAudit } from '../audit/audit.service.js';
 import { notFound } from '../../errors.js';
+import { assertLayerPermissions, loadRestrictions } from '../disciplines/disciplines.service.js';
+import { hasLayerRestrictions } from '../rbac/layerRules.js';
 
 // Desenhos CAD podem ser grandes; o corpo aceita ate 25 MB.
 const DRAWING_BODY_LIMIT = '25mb';
@@ -44,11 +46,21 @@ export function drawingRoutes({ db, realtime }: AppDeps): Router {
   // Salva um desenho (documento obrigatorio; nome opcional).
   router.put('/:drawingId', async (req: Request<{ drawingId: string }>, res: Response) => {
     const auth = currentUser(req);
-    const { project } = await authorizeDrawing(db, auth, req.params.drawingId, 'drawing:write');
+    const { project, role } = await authorizeDrawing(db, auth, req.params.drawingId, 'drawing:write');
     const parsed = updateDrawingSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(422).json({ error: 'ValidationError', issues: parsed.error.issues });
       return;
+    }
+    // Quem tem restricao de disciplina nao pode mudar (nem desfazer por copia antiga) as camadas dos outros.
+    const restrictions = await loadRestrictions(db, auth.tenantId, project.id, auth.id, role);
+    if (hasLayerRestrictions(restrictions)) {
+      await realtime?.flushDrawing(auth.tenantId, req.params.drawingId);
+      const current = await findDrawing(db, auth.tenantId, req.params.drawingId);
+      if (!current) {
+        throw notFound('Desenho nao encontrado');
+      }
+      assertLayerPermissions(current.document as Record<string, unknown>, parsed.data.document, restrictions);
     }
     const patch: UpdateDrawingPatch = { document: parsed.data.document };
     if (parsed.data.name !== undefined) {

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportScale, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { restrictedLayerIds, VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportScale, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
 import { HATCH_PATTERNS, formatDecimal, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
 import { downloadCoordinateTableCsv } from "../../services/surveyFiles";
 import { workingLengthFormat } from "../../services/workingUnits";
@@ -256,7 +256,27 @@ function AnnotationProperties({ cad, entity, locked, onUpdate }: { cad: CadStore
   );
 }
 
+// Seleção com objeto de outra disciplina: o aviso vem antes das propriedades (as alterações são recusadas).
 export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
+  const restricted = restrictedLayerIds(cad.document, cad.layerRestrictions);
+  const selected = restricted.size === 0 ? null : new Set(cad.selectedEntityIds);
+  const violation = selected === null
+    ? undefined
+    : restricted.get(cad.document.entities.find((entity) => selected.has(entity.id) && restricted.has(entity.layerId))?.layerId ?? "");
+
+  return (
+    <>
+      {violation !== undefined && (
+        <p data-testid="discipline-readonly" style={{ margin: 0, padding: "8px 12px", fontSize: "11px", color: "var(--cad-text-muted)", borderBottom: "1px solid var(--cad-border)" }}>
+          Somente leitura: camada "{violation.layer}" (disciplina {violation.discipline}).
+        </p>
+      )}
+      <EntityProperties cad={cad} />
+    </>
+  );
+}
+
+function EntityProperties({ cad }: { cad: CadStore }) {
   const selectedIds = cad.selectedEntityIds;
   // O conjunto evita o custo O(N·M) de includes() em seleções grandes.
   const selectedIdSet = new Set(selectedIds);

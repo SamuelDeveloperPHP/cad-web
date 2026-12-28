@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { EntityLock, LockKind, Peer } from './rooms.js';
 import { documentDeltaSchema, type JsonDocumentDelta } from './jsonDelta.js';
+import type { LayerRestrictions } from '../rbac/layerRules.js';
 
 /** Versao do protocolo de tempo real; entra na mensagem `welcome`. */
 export const REALTIME_PROTOCOL_VERSION = 2;
@@ -84,7 +85,7 @@ export interface WireActor {
   email: string;
 }
 
-export type NackReason = 'locked' | 'forbidden' | 'invalid' | 'too-large' | 'not-ready';
+export type NackReason = 'locked' | 'forbidden' | 'invalid' | 'too-large' | 'not-ready' | 'discipline';
 
 /** Mensagens que o servidor envia. */
 export type ServerMessage =
@@ -96,7 +97,10 @@ export type ServerMessage =
       locks: WireLock[];
       /** Revisao do documento ao vivo e ultima operacao deste cliente que o servidor ja aplicou. */
       live: { rev: number; lastRef: number };
+      /** Camadas de outras disciplinas que esta pessoa nao pode alterar. */
+      restrictions: LayerRestrictions;
     }
+  | { t: 'restrictions'; restrictions: LayerRestrictions }
   | {
       t: 'snapshot-begin';
       reason: 'join' | 'reset';

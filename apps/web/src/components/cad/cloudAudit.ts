@@ -22,6 +22,9 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "project.deleted": "Projeto excluído",
   "project.member_set": "Membro incluído ou alterado",
   "project.member_removed": "Membro removido",
+  "discipline.created": "Disciplina criada",
+  "discipline.updated": "Disciplina alterada",
+  "discipline.deleted": "Disciplina excluída",
   "drawing.created": "Desenho criado",
   "drawing.saved": "Desenho salvo",
   "drawing.live_edited": "Desenho editado ao vivo",
@@ -46,6 +49,7 @@ export const AUDIT_SUBJECTS: ReadonlyArray<Readonly<{ id: string; label: string 
   { id: "user", label: "Usuários" },
   { id: "invite", label: "Convites" },
   { id: "project", label: "Projetos e membros" },
+  { id: "discipline", label: "Disciplinas" },
   { id: "drawing", label: "Desenhos" },
   { id: "branch", label: "Branches" },
   { id: "commit", label: "Commits" },
@@ -95,6 +99,11 @@ export function auditDetailText(event: ApiAuditEvent): string {
     }
     case "project.member_set":
       parts.push(`${str("project") ?? ""}: ${d.from ? projectRoleLabel(String(d.from)) : "novo"} → ${projectRoleLabel(String(d.to))}`);
+      break;
+    case "discipline.created":
+    case "discipline.updated":
+      if (Array.isArray(d.layers)) parts.push(`camadas: ${d.layers.join(", ")}`);
+      if (typeof d.users === "number") parts.push(`${d.users} responsável(is)`);
       break;
     case "mr.reviewed":
       parts.push(d.decision === "approved" ? "aprovado" : "rejeitado");
