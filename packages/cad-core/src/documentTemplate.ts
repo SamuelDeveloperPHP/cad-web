@@ -305,6 +305,7 @@ export function applyTemplateToDocument(document: CadDocument, template: Documen
         orientation: sheet.orientation,
         ...(sheet.revisionRows !== undefined ? { revisionRows: sheet.revisionRows } : {}),
         ...(sheet.fold !== undefined ? { fold: sheet.fold } : {}),
+        ...(sheet.projection !== undefined ? { projection: sheet.projection } : {}),
         plotScale: factor,
         ...(options.sheetNumbering !== undefined ? { numbering: options.sheetNumbering } : {}),
         fields: { DISCIPLINA: templateDisciplineLabel(template.discipline), ESCALA: plotScaleLabel(factor), ...sheet.fields, ...options.sheetFields }
@@ -411,6 +412,7 @@ export function extractTemplateFromDocument(document: CadDocument, options: Extr
             orientation: found.options.orientation,
             ...(found.options.revisionRows !== undefined ? { revisionRows: found.options.revisionRows } : {}),
             ...(found.options.fold !== undefined ? { fold: found.options.fold } : {}),
+            ...(found.options.projection !== undefined ? { projection: found.options.projection } : {}),
             ...(Object.keys(fixedFields).length > 0 ? { fields: fixedFields } : {})
           }
         }

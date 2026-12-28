@@ -1,9 +1,10 @@
-import { SHEET_FORMATS, plotScaleLabel, sheetSize, type SheetFields, type SheetFormat, type SheetOrientation } from "@cad-web/cad-core";
+import { SHEET_FORMATS, plotScaleLabel, sheetSize, type SheetFields, type SheetFormat, type SheetOrientation, type SheetProjection } from "@cad-web/cad-core";
 import { useState } from "react";
 import type { CadStore } from "../../state/useCadStore";
 import { loadSheetNumbering } from "../../services/sheetNumberingStore";
 import { Modal } from "./CadBlockPanel";
-import { SheetFieldsEditor, todayLabel } from "./CadSheetFields";
+import { SheetFieldsEditor, SheetProjectionSelect, todayLabel } from "./CadSheetFields";
+import { loadTitleBlock, storeTitleBlock } from "../../services/titleBlockStore";
 
 /** Janela de layout novo: papel (A0–A4 ou personalizado), moldura e selo ABNT, janela principal sobre o modelo. */
 export function CadLayoutDialog({ cad, onClose }: { cad: CadStore; onClose(): void }) {
@@ -16,17 +17,22 @@ export function CadLayoutDialog({ cad, onClose }: { cad: CadStore; onClose(): vo
   const [withViewport, setWithViewport] = useState(true);
   const [revisionRows, setRevisionRows] = useState(3);
   const [numbered, setNumbered] = useState(true);
-  const [fields, setFields] = useState<SheetFields>(() => ({ DATA: todayLabel() }));
+  const [fields, setFields] = useState<SheetFields>(() => ({ ...loadTitleBlock(), DATA: todayLabel() }));
+  const [projection, setProjection] = useState<SheetProjection | "">("");
   const isStandard = format !== "custom";
   const size = isStandard ? sheetSize({ format, orientation }) : { width, height };
 
   const submit = () => {
+    if (isStandard && withSheet) {
+      storeTitleBlock(fields);
+    }
+
     const id = cad.createLayout({
       name: name.trim() || "Layout",
       format,
       orientation,
       ...(isStandard ? {} : { custom: { widthMm: width, heightMm: height } }),
-      sheet: isStandard && withSheet ? { fields, revisionRows } : false,
+      sheet: isStandard && withSheet ? { fields, revisionRows, ...(projection !== "" ? { projection } : {}) } : false,
       viewport: withViewport,
       numbering: isStandard && withSheet && numbered ? loadSheetNumbering() : false
     });
@@ -106,6 +112,7 @@ export function CadLayoutDialog({ cad, onClose }: { cad: CadStore; onClose(): vo
                   <span>Linhas da tabela de revisões</span>
                   <input className="cad-cloud-input" type="number" min={0} max={10} aria-label="Linhas de revisão do layout" value={revisionRows} onChange={(event) => setRevisionRows(Math.max(0, Math.min(10, Math.floor(Number(event.target.value) || 0))))} />
                 </label>
+                <SheetProjectionSelect value={projection} onChange={setProjection} />
               </div>
               <label className="cad-template-check">
                 <input type="checkbox" aria-label="Numerar as folhas dos layouts" checked={numbered} onChange={(event) => setNumbered(event.target.checked)} /> Numerar as folhas dos layouts (n/N, pela ordem das abas)

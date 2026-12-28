@@ -16,8 +16,8 @@ describe("lista de folhas em CSV", () => {
     const csv = serializeSheetIndexToCsv(twoSheets(), { drawingPrefix: "ARQ-" });
     const lines = csv.replace("\uFEFF", "").trim().split("\r\n");
 
-    expect(lines[0]).toBe("Nº;Folha;Desenho nº;Título;Formato;Orientação;Escala;Revisão;X;Y");
-    expect(lines[1]).toBe('1;1/2;ARQ-01;"Planta; térreo";A1;Retrato;;B;0;0');
+    expect(lines[0]).toBe("Nº;Folha;Desenho nº;Título;Formato;Orientação;Escala;Revisão;Responsável técnico;CREA/CAU;ART/RRT;X;Y");
+    expect(lines[1]).toBe('1;1/2;ARQ-01;"Planta; térreo";A1;Retrato;;B;;;;0;0');
     expect(lines[2]).toContain("2;2/2;ARQ-02;'=Corte;A3;Paisagem;1:50");
     expect(csv.startsWith("\uFEFF")).toBe(true);
   });
@@ -32,7 +32,7 @@ describe("lista de folhas em CSV", () => {
     const back = parseDxfDocument(serializeCadDocumentToDxfModern(document, { version: "R2018" }));
     const reference = back.entities.find((entity) => entity.type === "block");
 
-    expect(back.blocks?.map((block) => block.name)).toContain("FOLHA_A2_H_D185X297C25");
+    expect(back.blocks?.map((block) => block.name)).toContain("FOLHA_A2_H_D185X297C25_L2");
     expect(reference?.type === "block" && reference.attributes?.FOLHA?.value).toBe("1/1");
     // A diagonal do canto fica tracejada no DXF.
     expect(back.blocks?.[0]?.entities.some((entity) => entity.type === "line" && entity.lineType === "dashed")).toBe(true);

@@ -1,9 +1,10 @@
-import { InsertSheetCommand, PLOT_SCALES, SHEET_FORMATS, SHEET_FOLD_LIMITS, defaultSheetFold, documentBoundingBox, plotScaleLabel, sheetBlockName, sheetFoldMarks, sheetFormatSpec, sheetSize, type SheetFields, type SheetFold, type SheetFormat, type SheetOrientation } from "@cad-web/cad-core";
+import { InsertSheetCommand, PLOT_SCALES, SHEET_FORMATS, SHEET_FOLD_LIMITS, defaultSheetFold, documentBoundingBox, plotScaleLabel, sheetBlockName, sheetFoldMarks, sheetFormatSpec, sheetSize, type SheetFields, type SheetFold, type SheetFormat, type SheetOrientation, type SheetProjection } from "@cad-web/cad-core";
 import { useState } from "react";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
 import { loadSheetNumbering } from "../../services/sheetNumberingStore";
-import { SheetFieldsEditor, todayLabel } from "./CadSheetFields";
+import { SheetFieldsEditor, SheetProjectionSelect, todayLabel } from "./CadSheetFields";
+import { loadTitleBlock, storeTitleBlock } from "../../services/titleBlockStore";
 import { ScaleSelect } from "./CadTemplateDialog";
 
 // Escala em que o desenho parece estar: a razão entre o texto da cota ativa e os 2,5 mm / 3,5 mm do papel.
@@ -24,7 +25,8 @@ export function CadSheetDialog({ cad, onClose }: { cad: CadStore; onClose(insert
   const [revisionRows, setRevisionRows] = useState(3);
   const [scale, setScale] = useState(() => guessScale(cad));
   const [beside, setBeside] = useState(cad.document.entities.length > 0);
-  const [fields, setFields] = useState<SheetFields>(() => ({ DATA: todayLabel() }));
+  const [fields, setFields] = useState<SheetFields>(() => ({ ...loadTitleBlock(), DATA: todayLabel() }));
+  const [projection, setProjection] = useState<SheetProjection | "">("");
   const [numbered, setNumbered] = useState(true);
   const [folded, setFolded] = useState(false);
   const [fold, setFold] = useState<SheetFold>(() => defaultSheetFold("A1"));
@@ -51,6 +53,8 @@ export function CadSheetDialog({ cad, onClose }: { cad: CadStore; onClose(insert
     const gap = 20 * scale;
     const position = bounds === null ? { x: 0, y: 0 } : { x: bounds.maxX + gap, y: bounds.maxY };
 
+    storeTitleBlock(fields);
+
     cad.executeCommand(new InsertSheetCommand({
       id: `sheet_${crypto.randomUUID()}`,
       format,
@@ -59,6 +63,7 @@ export function CadSheetDialog({ cad, onClose }: { cad: CadStore; onClose(insert
       plotScale: scale,
       position,
       ...(folded && foldable ? { fold } : {}),
+      ...(projection !== "" ? { projection } : {}),
       numbering: numbered ? loadSheetNumbering() : false,
       fields: { ESCALA: plotScaleLabel(scale), ...fields, ...(numbered ? {} : { FOLHA: fields.FOLHA ?? "1/1" }) }
     }));
@@ -101,10 +106,11 @@ export function CadSheetDialog({ cad, onClose }: { cad: CadStore; onClose(insert
             <span>Linhas da tabela de revisões</span>
             <input className="cad-cloud-input" type="number" min={0} max={10} aria-label="Linhas de revisão" value={revisionRows} onChange={(event) => setRevisionRows(Math.max(0, Math.min(10, Math.floor(Number(event.target.value) || 0))))} />
           </label>
+          <SheetProjectionSelect value={projection} onChange={setProjection} />
         </div>
 
         <div className="cad-template-hint">
-          Folha {sheetBlockName({ format, orientation, revisionRows, ...(folded && foldable ? { fold } : {}) })}: {size.width} × {size.height} mm de papel; na escala {plotScaleLabel(scale)} ocupa {size.width * scale} × {size.height * scale} unidades do desenho.
+          Folha {sheetBlockName({ format, orientation, revisionRows, ...(folded && foldable ? { fold } : {}), ...(projection !== "" ? { projection } : {}) })}: {size.width} × {size.height} mm de papel; na escala {plotScaleLabel(scale)} ocupa {size.width * scale} × {size.height * scale} unidades do desenho.
           Margem esquerda de 25 mm e legenda no canto inferior direito (NBR 10068 / NBR 10582). Depois, duplo clique na folha edita a legenda.
         </div>
 

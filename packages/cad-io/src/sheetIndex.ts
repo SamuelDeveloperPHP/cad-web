@@ -13,7 +13,7 @@ export function serializeSheetIndexToCsv(document: CadDocument, numbering: Sheet
     const safe = /^[=@]|^[+-](?![\d.,])/.test(value) ? `'${value}` : value;
     return /[";\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
-  const header = ["Nº", "Folha", "Desenho nº", "Título", "Formato", "Orientação", "Escala", "Revisão", "X", "Y"];
+  const header = ["Nº", "Folha", "Desenho nº", "Título", "Formato", "Orientação", "Escala", "Revisão", "Responsável técnico", "CREA/CAU", "ART/RRT", "X", "Y"];
   const lines = sheetIndex(document, numbering).map((row) => [
     String(row.number),
     cell(row.expectedLabel),
@@ -23,6 +23,9 @@ export function serializeSheetIndexToCsv(document: CadDocument, numbering: Sheet
     row.orientation === "landscape" ? "Paisagem" : "Retrato",
     cell(row.scale),
     cell(row.revision),
+    cell(row.responsible),
+    cell(row.registry),
+    cell(row.art),
     row.bounds === null ? "" : coordinate(row.bounds.minX * factor),
     row.bounds === null ? "" : coordinate(-row.bounds.maxY * factor)
   ].join(";"));

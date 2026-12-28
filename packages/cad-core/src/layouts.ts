@@ -6,6 +6,8 @@ import {
   listSheets,
   normalizedStart,
   parseSheetBlockName,
+  sheetUnitLabel,
+  type SheetProjection,
   sheetFormatSpec,
   sheetFrameArea,
   sheetLabel,
@@ -259,6 +261,7 @@ export type CreateLayoutSheet = Readonly<{
   fields?: SheetFields;
   fold?: SheetFold;
   revisionRows?: number;
+  projection?: SheetProjection;
 }>;
 
 export type CreateLayoutOptions = Readonly<{
@@ -333,7 +336,9 @@ export function createLayout(document: CadDocument, options: CreateLayoutOptions
       numbering: false,
       ...(sheet.fold !== undefined ? { fold: sheet.fold } : {}),
       ...(sheet.revisionRows !== undefined ? { revisionRows: sheet.revisionRows } : {}),
-      fields: { ...(withViewport && sheet.fields?.ESCALA === undefined ? { ESCALA: viewportScaleLabel(ratio) } : {}), ...(sheet.fields ?? {}) }
+      ...(sheet.projection !== undefined ? { projection: sheet.projection } : {}),
+      // O documento temporário é em mm: a unidade da legenda é a do desenho.
+      fields: { ...(withViewport && sheet.fields?.ESCALA === undefined ? { ESCALA: viewportScaleLabel(ratio) } : {}), ...(sheet.fields ?? {}), UNIDADE: sheet.fields?.UNIDADE || sheetUnitLabel(working) }
     });
     working = { ...working, layers: inserted.document.layers, ...(inserted.document.blocks !== undefined ? { blocks: inserted.document.blocks } : {}) };
     entities.push(...inserted.document.entities);
@@ -384,7 +389,7 @@ export function createLayoutFromSheet(document: CadDocument, sheetId: string, op
     name: options.name,
     format: entry.options.format,
     orientation: entry.options.orientation,
-    sheet: { fields: entry.fields, ...(entry.options.fold !== undefined ? { fold: entry.options.fold } : {}), ...(entry.options.revisionRows !== undefined ? { revisionRows: entry.options.revisionRows } : {}) },
+    sheet: { fields: entry.fields, ...(entry.options.fold !== undefined ? { fold: entry.options.fold } : {}), ...(entry.options.revisionRows !== undefined ? { revisionRows: entry.options.revisionRows } : {}), ...(entry.options.projection !== undefined ? { projection: entry.options.projection } : {}) },
     viewport: { id: options.viewportId, ratio: 1 / plotScale, center }
   });
 
