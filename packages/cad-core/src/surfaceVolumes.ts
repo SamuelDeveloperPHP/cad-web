@@ -15,7 +15,7 @@ import {
   type TinSurface
 } from "@cad-web/cad-geometry";
 import type { CadCommand, CadDocument, CadEntity, CadLayer, TextEntity } from "./index";
-import { analyzeTerrain, breaklineEntityIds, collectTerrainSource, type TerrainFilters } from "./survey";
+import { analyzeTerrain, collectTerrainSource, type TerrainFilters, type TerrainLayers } from "./survey";
 
 /**
  * Volume entre duas superfícies do levantamento (terreno × terreno, terreno × plataforma): cada superfície é o
@@ -27,9 +27,19 @@ import { analyzeTerrain, breaklineEntityIds, collectTerrainSource, type TerrainF
 export type SurfaceSource = Readonly<{
   // Camadas cujos pontos com cota formam a superfície; vazio = todos os pontos do desenho.
   layerIds: ReadonlyArray<string>;
-  // Usa também as linhas de quebra do desenho.
+  // Usa também as linhas de quebra do desenho (as da camada LINHAS_QUEBRA, salvo `breaklineLayerIds`).
   breaklines: boolean;
+  // Camadas cujas linhas valem como linhas de quebra desta superfície; ausente = LINHAS_QUEBRA.
+  breaklineLayerIds?: ReadonlyArray<string>;
 }>;
+
+/** Camadas do terreno de uma superfície: sem linhas de quebra quando `breaklines` está desligado. */
+export function surfaceTerrainLayers(source: SurfaceSource): TerrainLayers {
+  return {
+    layerIds: source.layerIds,
+    ...(source.breaklines ? (source.breaklineLayerIds !== undefined ? { breaklineLayerIds: source.breaklineLayerIds } : {}) : { breaklineLayerIds: [] })
+  };
+}
 
 export type SurfaceVolumeRequest = Readonly<{
   // Superfície de referência (a "de antes") e a comparada (a "de depois"). Corte = base acima da comparada.
@@ -110,31 +120,6 @@ export function ensureSurfaceVolumeLayers(document: CadDocument, ids: ReadonlyAr
   return { document: layers.length === document.layers.length ? document : { ...document, layers }, layerIds };
 }
 
-export type SurveyPointLayer = Readonly<{ id: string; name: string; count: number }>;
-
-/** Camadas que têm pontos com cota (as candidatas a superfície), da mais para a menos populosa. */
-export function surveyPointLayers(document: CadDocument): SurveyPointLayer[] {
-  const counts = new Map<string, number>();
-
-  for (const entity of document.entities) {
-    if (entity.type === "point" && entity.elevation !== undefined) counts.set(entity.layerId, (counts.get(entity.layerId) ?? 0) + 1);
-  }
-
-  return [...counts.entries()]
-    .map(([id, count]) => ({ id, name: document.layers.find((layer) => layer.id === id)?.name ?? id, count }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-}
-
-/** Ids das entidades que formam a superfície descrita (pontos das camadas, mais as linhas de quebra). */
-function sourceEntityIds(document: CadDocument, source: SurfaceSource): string[] | undefined {
-  if (source.layerIds.length === 0 && !source.breaklines) return undefined;
-
-  const layers = new Set(source.layerIds);
-  const ids = document.entities.filter((entity) => entity.type === "point" && (layers.size === 0 || layers.has(entity.layerId))).map((entity) => entity.id);
-
-  return source.breaklines ? [...ids, ...breaklineEntityIds(document)] : ids;
-}
-
 /** Polígono da região: polilinha com 3 ou mais pontos ou retângulo. */
 export function regionPolygon(entity: CadEntity | undefined): Point2D[] | null {
   if (entity === undefined) return null;
@@ -154,8 +139,8 @@ const rounded = (value: number, decimals = 2): string => {
 export function planSurfaceVolume(document: CadDocument, request: SurfaceVolumeRequest): SurfaceVolumePlan {
   const warnings: string[] = [];
   const filters = request.filters ?? {};
-  const baseSource = collectTerrainSource(document, sourceEntityIds(document, request.base));
-  const compareSource = collectTerrainSource(document, sourceEntityIds(document, request.compare));
+  const baseSource = collectTerrainSource(document, undefined, surfaceTerrainLayers(request.base));
+  const compareSource = collectTerrainSource(document, undefined, surfaceTerrainLayers(request.compare));
   const empty: SurfaceVolumePlan = { report: null, entities: [], usedLayers: [], warnings };
 
   if (baseSource.vertices.length < 3) return { ...empty, warnings: ["A superfície de referência precisa de pelo menos 3 pontos com cota."] };
