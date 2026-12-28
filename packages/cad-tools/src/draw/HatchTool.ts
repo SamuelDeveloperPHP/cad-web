@@ -238,7 +238,7 @@ export class HatchTool implements CadTool {
 
     const entity = context.document.entities.find((item) => item.id === id);
 
-    if (entity === undefined || entity.type === "hatch" || entity.type === "text" || entity.type === "dimension" || entity.type === "annotation") {
+    if (entity === undefined || entity.type === "hatch" || entity.type === "text" || entity.type === "dimension" || entity.type === "annotation" || entity.type === "image") {
       return { type: "error", message: "[Hatch] That object cannot form a boundary." };
     }
 

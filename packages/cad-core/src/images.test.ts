@@ -4,6 +4,7 @@ import {
   PurgeUnusedImagesCommand,
   UpsertImageDefinitionsCommand,
   applyDocumentDelta,
+  applyImageAdjustments,
   collectImageEntities,
   createEmptyDocument,
   createImageEntity,
@@ -213,6 +214,31 @@ describe("definições e comandos", () => {
 
     expect(collectImageEntities(withLayout)).toHaveLength(1);
     expect(new PurgeUnusedImagesCommand().execute(withLayout).images).toHaveLength(1);
+  });
+});
+
+describe("imagens dentro de blocos e ajustes de pixels", () => {
+  it("imagem dentro de uma definição de bloco também conta como uso e não é descartada", () => {
+    const withBlock: CadDocument = { ...createEmptyDocument("doc"), images: [stored], blocks: [{ name: "SELO", basePoint: { x: 0, y: 0 }, entities: [image()] }] };
+
+    expect(collectImageEntities(withBlock)).toHaveLength(1);
+    expect(imageHashesInUse(withBlock)).toEqual([stored.hash]);
+    expect(new PurgeUnusedImagesCommand().execute(withBlock).images).toHaveLength(1);
+  });
+
+  it("brilho e contraste agem nos canais de cor e não no alfa", () => {
+    const pixels = Uint8ClampedArray.from([0, 128, 255, 200, 100, 100, 100, 50]);
+    applyImageAdjustments(pixels, 1, 1);
+    expect(Array.from(pixels)).toEqual([0, 128, 255, 200, 100, 100, 100, 50]);
+
+    // Dobra o brilho: 100 → 200 e 255 satura; o alfa fica.
+    applyImageAdjustments(pixels, 2, 1);
+    expect(Array.from(pixels)).toEqual([0, 255, 255, 200, 200, 200, 200, 50]);
+
+    // Contraste zero leva tudo ao cinza médio.
+    const flat = Uint8ClampedArray.from([0, 255, 10, 255]);
+    applyImageAdjustments(flat, 1, 0);
+    expect(Array.from(flat)).toEqual([128, 128, 128, 255]);
   });
 });
 

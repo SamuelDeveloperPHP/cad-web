@@ -1,6 +1,7 @@
-import { entityBoundingBox, annotationPrimitives, expandBlockReference, getDocumentSpatialIndex, lineTypePattern, resolveLineType, type CadDocument, type CadEntity, type DimensionEntity, type HatchEntity, type PointEntity, type PolylineEntity, type TextEntity } from "@cad-web/cad-core";
+import { entityBoundingBox, annotationPrimitives, expandBlockReference, getDocumentSpatialIndex, lineTypePattern, resolveLineType, type CadDocument, type CadEntity, type DimensionEntity, type HatchEntity, type ImageEntity, type PointEntity, type PolylineEntity, type TextEntity } from "@cad-web/cad-core";
 import type { BoundingBox } from "@cad-web/cad-geometry";
 import { visibleColor } from "./contrast";
+import { renderImageEntity, type ImageSource } from "./images";
 import { appendTextGreekingPath, LOD_TEXT_MIN_PX, renderDimensionEntity, renderHatchEntity, renderPointEntity, renderTextEntity } from "./entities";
 import { rotationMatrix, transformPoint, ellipseArcPoints, type Point2D } from "@cad-web/cad-geometry";
 import { DEFAULT_RENDER_STYLE, type RenderStyle, type ScreenSize, type Viewport } from "./types";
@@ -41,6 +42,8 @@ export type RenderJobOptions = Readonly<{
   // Parte do modelo (unidades do desenho) a desenhar; sem ela, a que cabe na tela. Serve às janelas de layout, cujo
   // recorte pode estar girado em relação à tela.
   visibleWorld?: BoundingBox;
+  // Bitmaps das imagens do desenho (a imagem sem ela sai como moldura com o nome do arquivo).
+  imageSource?: ImageSource;
 }>;
 
 type StrokeBucket = {
@@ -59,7 +62,7 @@ type SpecialItem = Readonly<{
 
 type DotBucket = { readonly color: string; readonly xs: number[] };
 
-type Phase = "collect" | "hatches" | "strokes" | "dots" | "specials" | "done";
+type Phase = "collect" | "images" | "hatches" | "strokes" | "dots" | "specials" | "done";
 
 const NO_DASH: ReadonlyArray<number> = [];
 
@@ -98,6 +101,10 @@ export class DocumentRenderJob {
   // Hachuras: desenhadas antes dos traços para ficarem por baixo das linhas, como no AutoCAD.
   private readonly hatches: SpecialItem[] = [];
   private hatchCursor = 0;
+  // Imagens: as primeiras a serem desenhadas, para ficarem por baixo de tudo, como no AutoCAD.
+  private readonly images: Array<Readonly<{ entity: ImageEntity; strokeStyle: string; lineWidth: number; dash: ReadonlyArray<number> }>> = [];
+  private imageCursor = 0;
+  private readonly imageSource: ImageSource | undefined;
 
   private readonly result: RenderStats;
 
@@ -109,6 +116,7 @@ export class DocumentRenderJob {
     options: RenderJobOptions = {}
   ) {
     this.background = options.background;
+    this.imageSource = options.imageSource;
     this.originX = viewport.origin.x;
     this.originY = viewport.origin.y;
     this.scale = viewport.scale;
@@ -154,6 +162,7 @@ export class DocumentRenderJob {
     switch (this.phase) {
       case "collect":
         return this.candidates.length === 0 ? 0 : (this.candidateCursor / this.candidates.length) * 0.3;
+      case "images":
       case "hatches":
         return 0.3;
       case "strokes":
@@ -206,9 +215,17 @@ export class DocumentRenderJob {
       first = false;
 
       if (this.collect(deadline)) {
-        this.phase = "hatches";
+        this.phase = "images";
         this.bucketList = [...this.stylesByKey.values()];
         this.dotList = [...this.dotsByColor.values()];
+      }
+    }
+
+    if (this.phase === "images" && hasTime()) {
+      first = false;
+
+      if (this.drawImages(deadline)) {
+        this.phase = "hatches";
       }
     }
 
@@ -349,6 +366,11 @@ export class DocumentRenderJob {
       return;
     }
 
+    if (entity.type === "image") {
+      this.images.push({ entity, strokeStyle: color, lineWidth, dash });
+      return;
+    }
+
     if (entity.type === "hatch") {
       this.hatches.push({ entity, strokeStyle: color, lineWidth, dash });
       return;
@@ -455,6 +477,30 @@ export class DocumentRenderJob {
 
       if (performance.now() >= deadline) {
         return this.dotBucketCursor >= this.dotList.length;
+      }
+    }
+
+    return true;
+  }
+
+  // Fase 1a: imagens, uma a uma, por baixo de hachuras, traços e textos.
+  private drawImages(deadline: number): boolean {
+    const context = this.context;
+    let processed = 0;
+
+    while (this.imageCursor < this.images.length) {
+      const item = this.images[this.imageCursor]!;
+      context.strokeStyle = item.strokeStyle;
+      context.fillStyle = item.strokeStyle;
+      context.lineWidth = item.lineWidth;
+      context.setLineDash(item.dash.length === 0 ? [] : [...item.dash]);
+      renderImageEntity(context, this.document, item.entity, this.viewport, this.style, this.imageSource);
+      this.result.renderedEntities += 1;
+      this.imageCursor += 1;
+      processed += 1;
+
+      if (processed % 2 === 0 && performance.now() >= deadline) {
+        return this.imageCursor >= this.images.length;
       }
     }
 

@@ -1,5 +1,6 @@
 import { layoutWorkingDocument, viewportAnchor, viewportModelWindow, viewportOutline, viewportPaperPerUnit, type CadDocument, type CadLayout, type ViewportEntity } from "@cad-web/cad-core";
 import type { Point2D } from "@cad-web/cad-geometry";
+import type { ImageSource } from "./images";
 import { DocumentRenderJob, type RenderStats } from "./renderJob";
 import { DEFAULT_RENDER_STYLE, type RenderStyle, type ScreenSize, type Viewport } from "./types";
 
@@ -10,6 +11,8 @@ export type LayoutRenderOptions = Readonly<{
   paperBorder?: string;
   // Sombra do papel (px de deslocamento); 0 desliga.
   paperShadow?: number;
+  // Bitmaps das imagens do desenho (as do papel e as do modelo dentro das janelas).
+  imageSource?: ImageSource;
 }>;
 
 export const DEFAULT_PAPER_FILL = "#1b2432";
@@ -170,7 +173,7 @@ export class LayoutRenderJob {
 
       if (this.current === null) {
         const paperDocument: CadDocument = { ...this.workingDocument, entities: this.layout.entities.filter((entity) => entity.type !== "viewport") };
-        this.current = new DocumentRenderJob(context, paperDocument, this.paperViewport, this.style, this.options.screenSize === undefined ? {} : { screenSize: this.options.screenSize });
+        this.current = new DocumentRenderJob(context, paperDocument, this.paperViewport, this.style, { ...(this.options.screenSize === undefined ? {} : { screenSize: this.options.screenSize }), ...(this.options.imageSource === undefined ? {} : { imageSource: this.options.imageSource }) });
       }
 
       if (this.current.step(budget)) {
@@ -206,7 +209,7 @@ export class LayoutRenderJob {
           context.translate(-pivot.x, -pivot.y);
         }
 
-        this.current = new DocumentRenderJob(context, document, view, this.style, { ...(this.options.screenSize === undefined ? {} : { screenSize: this.options.screenSize }), visibleWorld: viewportModelWindow(viewport, this.modelDocument.units) });
+        this.current = new DocumentRenderJob(context, document, view, this.style, { ...(this.options.screenSize === undefined ? {} : { screenSize: this.options.screenSize }), ...(this.options.imageSource === undefined ? {} : { imageSource: this.options.imageSource }), visibleWorld: viewportModelWindow(viewport, this.modelDocument.units) });
       }
 
       if (this.current.step(budget)) {

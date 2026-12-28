@@ -155,6 +155,30 @@ export function imageAdjustments(image: ImageEntity): Readonly<{ brightness: num
   return { brightness, contrast, opacity, neutral: brightness === 1 && contrast === 1 && opacity === 1 };
 }
 
+/**
+ * Aplica brilho e contraste (fatores de `imageAdjustments`) a pixels RGBA 8 bits, no próprio vetor. O contraste gira em
+ * torno do cinza médio e o brilho multiplica; o alfa não muda. Tela e PDF usam esta mesma conta, então saem iguais.
+ */
+export function applyImageAdjustments(rgba: Uint8ClampedArray | Uint8Array, brightness: number, contrast: number): void {
+  if (brightness === 1 && contrast === 1) {
+    return;
+  }
+
+  // Tabela de 256 entradas: o mesmo valor de canal sempre dá o mesmo resultado.
+  const table = new Uint8Array(256);
+
+  for (let value = 0; value < 256; value += 1) {
+    const adjusted = ((value / 255 - 0.5) * contrast + 0.5) * brightness * 255;
+    table[value] = Math.min(255, Math.max(0, Math.round(adjusted)));
+  }
+
+  for (let index = 0; index < rgba.length; index += 4) {
+    rgba[index] = table[rgba[index]!]!;
+    rgba[index + 1] = table[rgba[index + 1]!]!;
+    rgba[index + 2] = table[rgba[index + 2]!]!;
+  }
+}
+
 export function imageIsMirrored(image: ImageEntity): boolean {
   return image.u.x * image.v.y - image.u.y * image.v.x < 0;
 }
