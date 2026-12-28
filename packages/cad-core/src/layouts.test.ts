@@ -164,9 +164,9 @@ describe("criar layout", () => {
     expect(vp.x).toBe(25);
     expect(vp.y).toBe(7);
     expect(vp.x + vp.width).toBe(420 - 7);
-    expect(vp.y + vp.height).toBeCloseTo(297 - 7 - 62, 9);
+    expect(vp.y + vp.height).toBeCloseTo(297 - 7 - 82, 9);
     expect(vp.center).toEqual({ x: 5000, y: 3000 });
-    // 10 × 6 m na janela de 388 × ~221 mm: a maior escala da lista que cabe é 1:50.
+    // 10 × 6 m na janela de 388 × ~201 mm: a maior escala da lista que cabe é 1:50.
     expect(vp.scale).toBeCloseTo(1 / 50, 12);
     // Sem escala pedida, o campo ESCALA da legenda leva a escala escolhida para a janela.
     expect(sheet.type === "block" && sheet.attributes?.ESCALA?.value).toBe("1:50");

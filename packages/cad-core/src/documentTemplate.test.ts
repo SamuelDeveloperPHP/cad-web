@@ -252,7 +252,7 @@ describe("troca do desenho inteiro", () => {
       const sheet = document.entities.find((entity) => entity.type === "block");
 
       expect(document.entities).toHaveLength(1);
-      expect(sheet).toMatchObject({ blockName: "FOLHA_A1_H_R3", scaleX: 100, scaleY: 100 });
+      expect(sheet).toMatchObject({ blockName: "FOLHA_A1_H_R3_L2", scaleX: 100, scaleY: 100 });
       expect(sheet?.type === "block" && sheet.attributes?.ESCALA?.value).toBe("1:100");
       expect(sheet?.type === "block" && sheet.attributes?.DISCIPLINA?.value).toBe("Civil e arquitetura");
     });
@@ -295,7 +295,7 @@ describe("troca do desenho inteiro", () => {
       const withFold = { ...civil, sheet: { ...civil.sheet!, fold: { vertical: 190, horizontal: 297, corner: 0 } } };
       const document = createDocumentFromTemplate(withFold, { id: "d" });
 
-      expect(document.blocks?.[0]?.name).toBe("FOLHA_A1_H_R3_D190X297C0");
+      expect(document.blocks?.[0]?.name).toBe("FOLHA_A1_H_R3_D190X297C0_L2");
       expect(extractTemplateFromDocument(document, { id: "x", name: "N", includeSheet: true }).sheet?.fold).toEqual({ vertical: 190, horizontal: 297, corner: 0 });
     });
 

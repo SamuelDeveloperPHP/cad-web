@@ -200,7 +200,20 @@ function parseSheet(value: unknown, path: string): TemplateSheet {
     }
   }
 
-  return { format: value.format, orientation, ...(rows > 0 ? { revisionRows: Math.floor(rows) } : {}), ...(fold !== undefined ? { fold } : {}), ...(fields !== undefined ? { fields } : {}) };
+  const projection = value.projection;
+
+  if (projection !== undefined && projection !== "first" && projection !== "third") {
+    throw new CadIoValidationError("Sheet projection must be first or third", `${path}.projection`);
+  }
+
+  return {
+    format: value.format,
+    orientation,
+    ...(rows > 0 ? { revisionRows: Math.floor(rows) } : {}),
+    ...(fold !== undefined ? { fold } : {}),
+    ...(projection !== undefined ? { projection } : {}),
+    ...(fields !== undefined ? { fields } : {})
+  };
 }
 
 /** Valida um template qualquer (objeto vindo de JSON). Lança `CadIoValidationError` com o caminho do problema. */

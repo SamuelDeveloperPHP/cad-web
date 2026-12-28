@@ -20,6 +20,7 @@ import {
 } from "@cad-web/cad-core";
 import { useMemo, useRef, useState } from "react";
 import { SheetFieldsEditor, todayLabel } from "./CadSheetFields";
+import { loadTitleBlock, storeTitleBlock } from "../../services/titleBlockStore";
 import type { LibraryVisibility } from "../../services/apiClient";
 import { deleteCloudTemplate, publishTemplate, renameCloudTemplate, setCloudTemplateVisibility, useCloudTemplates, type CloudTemplate } from "../../services/cloudTemplateStore";
 import { downloadBlob } from "../../services/dxfExportService";
@@ -148,7 +149,7 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
   const [withSheet, setWithSheet] = useState(true);
   // Marcas de dobra da folha: null segue o template.
   const [foldChoice, setFoldChoice] = useState<boolean | null>(null);
-  const [sheetFields, setSheetFields] = useState<Record<string, string>>(() => ({ DATA: todayLabel(), FOLHA: "1/1" }));
+  const [sheetFields, setSheetFields] = useState<Record<string, string>>(() => ({ ...loadTitleBlock(), DATA: todayLabel(), FOLHA: "1/1" }));
   const [saveSheet, setSaveSheet] = useState(true);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [applied, setApplied] = useState<ApplyTemplateReport | null>(null);
@@ -200,13 +201,25 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
   const fail = (text: string) => setNotice({ text, error: true });
   const info = (text: string) => setNotice({ text, error: false });
 
+  // Campos que seguem para a folha: o que o navegador lembrou não passa por cima do que o template fixa.
+  const fieldsForSheet = (): Record<string, string> => {
+    const remembered = loadTitleBlock();
+    const fixed = template?.sheet?.fields ?? {};
+
+    if (withSheet && template?.sheet !== undefined) {
+      storeTitleBlock(sheetFields);
+    }
+
+    return Object.fromEntries(Object.entries(sheetFields).filter(([tag, value]) => fixed[tag] === undefined || value !== remembered[tag]));
+  };
+
   const create = () => {
     if (cad.isBlockedByBlockEdit()) {
       return;
     }
 
     const id = cad.document.id;
-    const next = template === null ? createEmptyDocument(id) : createDocumentFromTemplate(template, { id, plotScale: scale, insertSheet: withSheet, sheetFields });
+    const next = template === null ? createEmptyDocument(id) : createDocumentFromTemplate(template, { id, plotScale: scale, insertSheet: withSheet, sheetFields: fieldsForSheet() });
 
     if (cad.replaceDocument(next)) {
       onClose();
@@ -226,7 +239,7 @@ export function CadTemplateDialog({ cad, initialMode, onClose, onOpenCloud }: {
       activateDimensionStyle: activate,
       insertSheet: withSheet,
       sheetId: `sheet_${crypto.randomUUID()}`,
-      sheetFields
+      sheetFields: fieldsForSheet()
     });
 
     cad.executeCommand(command);

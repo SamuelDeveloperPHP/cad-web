@@ -83,7 +83,7 @@ describe("arquivo de template", () => {
     const back = parseDxfDocument(serializeCadDocumentToDxfModern(document, { version: "R2018" }));
     const reference = back.entities.find((entity) => entity.type === "block");
 
-    expect(back.blocks?.map((block) => block.name)).toContain("FOLHA_A1_H_R3");
+    expect(back.blocks?.map((block) => block.name)).toContain("FOLHA_A1_H_R3_L2");
     expect(reference?.type === "block" && reference.attributes?.TITULO?.value).toBe("Quadro de cargas");
     expect(reference?.type === "block" && reference.attributes?.PROJETO?.value).toBe("Galpão");
   });

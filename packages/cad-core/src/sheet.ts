@@ -19,6 +19,10 @@ import { millimetersToThickness } from "./lineTypes";
  * 29 700 × 42 050 no desenho); os campos da legenda são atributos de bloco, editados como os de qualquer bloco
  * (duplo clique, EATTEDIT, ATTEXT). Tudo é função pura do kernel, e a inserção é um único comando com desfazer.
  *
+ * A legenda identifica o desenho (empresa, projeto, local, título, número, escala, unidade) e o responsável técnico
+ * (nome, registro no CREA ou CAU e ART ou RRT), e pode levar o símbolo do método de projeção (NBR 10067).
+ * Folhas criadas antes desses campos continuam válidas e são convertidas por `UpgradeSheetsCommand`.
+ *
  * Medidas: formatos A0–A4 (NBR 10068: margem esquerda 25 mm, demais 10 mm em A0/A1 e 7 mm nos outros, moldura
  * mais grossa nos formatos maiores) e legenda no canto inferior direito (NBR 10582: 178 mm de largura, 175 mm no A4).
  * As marcas de centro e a divisão interna dos campos seguem a prática corrente de escritório. Marcas de dobra
@@ -130,7 +134,11 @@ export type SheetOptions = Readonly<{
   fold?: SheetFold;
   // Linhas da tabela de revisões acima da legenda (0 = sem tabela).
   revisionRows?: number;
+  // Símbolo do método de projeção na legenda (1º ou 3º diedro); sem ele a legenda não o mostra.
+  projection?: SheetProjection;
 }>;
+
+export type SheetProjection = "first" | "third";
 
 // Campos da legenda, na ordem em que o diálogo de atributos os pergunta.
 export const SHEET_FIELDS = Object.freeze([
@@ -138,15 +146,19 @@ export const SHEET_FIELDS = Object.freeze([
   { tag: "DISCIPLINA", label: "Disciplina" },
   { tag: "PROJETO", label: "Projeto / obra" },
   { tag: "CLIENTE", label: "Cliente" },
+  { tag: "LOCAL", label: "Local da obra" },
   { tag: "TITULO", label: "Título do desenho" },
   { tag: "DESENHO", label: "Desenho nº" },
   { tag: "REVISAO", label: "Revisão" },
   { tag: "FOLHA", label: "Folha" },
   { tag: "ESCALA", label: "Escala" },
+  { tag: "UNIDADE", label: "Unidade" },
   { tag: "DATA", label: "Data" },
   { tag: "DESENHISTA", label: "Desenhista" },
   { tag: "PROJETISTA", label: "Projetista" },
-  { tag: "RESPONSAVEL", label: "Responsável técnico" }
+  { tag: "RESPONSAVEL", label: "Responsável técnico" },
+  { tag: "REGISTRO", label: "Registro CREA / CAU" },
+  { tag: "ART", label: "ART / RRT" }
 ] as const);
 
 export type SheetFieldTag = (typeof SHEET_FIELDS)[number]["tag"];
@@ -164,15 +176,19 @@ export function sheetLayers(): ReadonlyArray<CadLayer> {
   ];
 }
 
+// Versão da legenda no nome da definição: as folhas sem o sufixo são as da legenda antiga.
+const LEGEND_SUFFIX = "_L2";
+
 function revisionRowCount(options: SheetOptions): number {
   return Math.max(0, Math.min(MAX_SHEET_REVISION_ROWS, Math.floor(options.revisionRows ?? 0)));
 }
 
-/** Nome da definição de bloco da folha (um por formato, orientação e tabela de revisões). */
+/** Nome da definição de bloco da folha (um por formato, orientação, tabela de revisões, dobras e projeção). */
 export function sheetBlockName(options: SheetOptions): string {
   const rows = revisionRowCount(options);
   const fold = normalizeSheetFold(options.format, options.fold);
-  return `FOLHA_${options.format}_${options.orientation === "landscape" ? "H" : "V"}${rows > 0 ? `_R${rows}` : ""}${fold !== undefined ? `_D${fold.vertical}X${fold.horizontal}C${fold.corner}` : ""}`;
+  const projection = options.projection === undefined ? "" : options.projection === "first" ? "_P1" : "_P3";
+  return `FOLHA_${options.format}_${options.orientation === "landscape" ? "H" : "V"}${rows > 0 ? `_R${rows}` : ""}${fold !== undefined ? `_D${fold.vertical}X${fold.horizontal}C${fold.corner}` : ""}${projection}${LEGEND_SUFFIX}`;
 }
 
 /** Tamanho da folha em mm de papel, na orientação pedida. */
@@ -189,33 +205,57 @@ export function sheetFrameArea(options: SheetOptions): Readonly<{ left: number; 
   return { left: spec.marginLeft, bottom: spec.margin, width: width - spec.marginLeft - spec.margin, height: height - 2 * spec.margin };
 }
 
-type LegendCell = Readonly<{ tag: SheetFieldTag; label: string; width: number; size: number; bold?: boolean }>;
+type LegendCell = Readonly<{ tag?: SheetFieldTag; label: string; width: number; size: number; bold?: boolean }>;
 type LegendRow = Readonly<{ height: number; cells: ReadonlyArray<LegendCell> }>;
 
-// Grade da legenda em mm para 178 mm de largura (reduzida proporcionalmente no A4).
+// Grade da legenda em mm para 178 mm de largura (reduzida proporcionalmente no A4). Uma célula sem `tag` não tem
+// atributo (é a do símbolo de projeção).
 const LEGEND_ROWS: ReadonlyArray<LegendRow> = [
-  { height: 12, cells: [{ tag: "EMPRESA", label: "EMPRESA", width: 110, size: 3.5 }, { tag: "DISCIPLINA", label: "DISCIPLINA", width: 68, size: 3.5 }] },
-  { height: 12, cells: [{ tag: "PROJETO", label: "PROJETO / OBRA", width: 110, size: 3.5 }, { tag: "CLIENTE", label: "CLIENTE", width: 68, size: 3.5 }] },
+  { height: 11, cells: [{ tag: "EMPRESA", label: "EMPRESA", width: 110, size: 3.5 }, { tag: "DISCIPLINA", label: "DISCIPLINA", width: 68, size: 3.5 }] },
+  { height: 11, cells: [{ tag: "PROJETO", label: "PROJETO / OBRA", width: 110, size: 3.5 }, { tag: "CLIENTE", label: "CLIENTE", width: 68, size: 3.5 }] },
+  { height: 10, cells: [{ tag: "LOCAL", label: "LOCAL DA OBRA", width: 178, size: 3.5 }] },
   { height: 14, cells: [{ tag: "TITULO", label: "TÍTULO DO DESENHO", width: 178, size: 5, bold: true }] },
   {
-    height: 12,
+    height: 11,
     cells: [
-      { tag: "DESENHO", label: "DESENHO Nº", width: 50, size: 3.5 },
-      { tag: "REVISAO", label: "REV.", width: 18, size: 3.5 },
+      { tag: "DESENHO", label: "DESENHO Nº", width: 46, size: 3.5 },
+      { tag: "REVISAO", label: "REV.", width: 16, size: 3.5 },
       { tag: "FOLHA", label: "FOLHA", width: 22, size: 3.5 },
       { tag: "ESCALA", label: "ESCALA", width: 28, size: 3.5 },
-      { tag: "DATA", label: "DATA", width: 60, size: 3.5 }
+      { tag: "UNIDADE", label: "UNIDADE", width: 22, size: 3.5 },
+      { tag: "DATA", label: "DATA", width: 44, size: 3.5 }
     ]
   },
   {
-    height: 12,
+    height: 11,
     cells: [
-      { tag: "DESENHISTA", label: "DESENHISTA", width: 59, size: 3.5 },
-      { tag: "PROJETISTA", label: "PROJETISTA", width: 59, size: 3.5 },
-      { tag: "RESPONSAVEL", label: "RESPONSÁVEL TÉCNICO", width: 60, size: 3.5 }
+      { tag: "DESENHISTA", label: "DESENHISTA", width: 89, size: 3.5 },
+      { tag: "PROJETISTA", label: "PROJETISTA", width: 89, size: 3.5 }
+    ]
+  },
+  // Responsável técnico: a linha é mais alta para sobrar espaço de assinatura acima do nome.
+  {
+    height: 14,
+    cells: [
+      { tag: "RESPONSAVEL", label: "RESPONSÁVEL TÉCNICO", width: 90, size: 3.5 },
+      { tag: "REGISTRO", label: "CREA / CAU", width: 44, size: 3.5 },
+      { tag: "ART", label: "ART / RRT", width: 44, size: 3.5 }
     ]
   }
 ];
+
+// Com o símbolo de projeção, a linha de desenhista e projetista abre uma terceira célula.
+const PROJECTION_CELLS: ReadonlyArray<LegendCell> = [
+  { tag: "DESENHISTA", label: "DESENHISTA", width: 67, size: 3.5 },
+  { tag: "PROJETISTA", label: "PROJETISTA", width: 67, size: 3.5 },
+  { label: "PROJEÇÃO", width: 44, size: 3.5 }
+];
+
+function legendRows(projection: SheetProjection | undefined): ReadonlyArray<LegendRow> {
+  return projection === undefined
+    ? LEGEND_ROWS
+    : LEGEND_ROWS.map((row) => (row.cells[0]?.tag === "DESENHISTA" ? { height: row.height, cells: PROJECTION_CELLS } : row));
+}
 
 const LEGEND_BASE_WIDTH = 178;
 const REVISION_HEADER_HEIGHT = 5;
@@ -311,8 +351,33 @@ export function createSheetDefinition(options: SheetOptions, layerIds: Readonly<
   rect(legendLeft, legendTop, spec.legendWidth, SHEET_LEGEND_HEIGHT, 0.5);
 
   let rowTop = legendTop;
+  const circle = (x: number, y: number, radius: number) => {
+    entities.push({ id: nextId(), layerId: layerIds.frame, type: "circle", center: { x, y }, radius, lineThickness: thick(0.25) });
+  };
+  // Símbolo do método de projeção: um tronco de cone (ponta menor à esquerda) e a sua vista de lado. No 1º diedro a
+  // vista fica à direita do cone; no 3º, à esquerda.
+  const projectionSymbol = (x: number, y: number, projection: SheetProjection) => {
+    const length = 7;
+    const radius = 2.75;
+    const gap = 3;
+    const coneLeft = projection === "first" ? x : x + 2 * radius + gap;
+    const center = projection === "first" ? x + length + gap + radius : x + radius;
+    const right = coneLeft + length;
 
-  LEGEND_ROWS.forEach((row, rowIndex) => {
+    line(coneLeft, y - radius / 2, right, y - radius, 0.35);
+    line(right, y - radius, right, y + radius, 0.35);
+    line(right, y + radius, coneLeft, y + radius / 2, 0.35);
+    line(coneLeft, y + radius / 2, coneLeft, y - radius / 2, 0.35);
+    circle(center, y, radius);
+    circle(center, y, radius / 2);
+    // Linhas de centro.
+    for (const [from, to] of [[coneLeft - 1, right + 1], [center - radius - 1, center + radius + 1]] as const) {
+      entities.push({ id: nextId(), layerId: layerIds.frame, type: "line", start: { x: from, y }, end: { x: to, y }, lineType: "center", lineThickness: thick(0.13) });
+    }
+    entities.push({ id: nextId(), layerId: layerIds.frame, type: "line", start: { x: center, y: y - radius - 1 }, end: { x: center, y: y + radius + 1 }, lineType: "center", lineThickness: thick(0.13) });
+  };
+
+  legendRows(options.projection).forEach((row, rowIndex) => {
     if (rowIndex > 0) {
       line(legendLeft, rowTop, legendRight, rowTop, 0.25);
     }
@@ -327,7 +392,14 @@ export function createSheetDefinition(options: SheetOptions, layerIds: Readonly<
       }
 
       label(cell.label, cellLeft + 1, rowTop + 0.8, LABEL_HEIGHT);
-      attribute(cell.tag, SHEET_FIELDS.find((field) => field.tag === cell.tag)?.label ?? cell.tag, cellLeft + 1.5, rowTop + row.height - 1.2, cell.size, cell.bold === true);
+
+      if (cell.tag === undefined) {
+        label(options.projection === "first" ? "1º DIEDRO" : "3º DIEDRO", cellLeft + 1.5, rowTop + row.height - 4, 2.5);
+        projectionSymbol(cellLeft + cellWidth - 21, rowTop + row.height / 2 + 0.5, options.projection ?? "first");
+      } else {
+        attribute(cell.tag, SHEET_FIELDS.find((field) => field.tag === cell.tag)?.label ?? cell.tag, cellLeft + 1.5, rowTop + row.height - 1.2, cell.size, cell.bold === true);
+      }
+
       cellLeft += cellWidth;
     });
 
@@ -378,12 +450,13 @@ export type TemplateSheet = Readonly<{
   orientation: SheetOrientation;
   revisionRows?: number;
   fold?: SheetFold;
+  projection?: SheetProjection;
   fields?: SheetFields;
 }>;
 
 /** Lê o nome de uma definição de folha (FOLHA_A1_H_R3); devolve null se o nome não for de folha. */
 export function parseSheetBlockName(name: string): SheetOptions | null {
-  const match = /^FOLHA_(A[0-4])_([HV])(?:_R(\d{1,2}))?(?:_D(\d{2,3})X(\d{2,3})C(\d{1,3}))?$/.exec(name);
+  const match = /^FOLHA_(A[0-4])_([HV])(?:_R(\d{1,2}))?(?:_D(\d{2,3})X(\d{2,3})C(\d{1,3}))?(?:_P([13]))?(?:_L2)?$/.exec(name);
 
   if (match === null || !isSheetFormat(match[1])) {
     return null;
@@ -391,7 +464,14 @@ export function parseSheetBlockName(name: string): SheetOptions | null {
 
   const rows = match[3] === undefined ? 0 : Number(match[3]);
   const fold = match[4] === undefined ? undefined : normalizeSheetFold(match[1], { vertical: Number(match[4]), horizontal: Number(match[5]), corner: Number(match[6]) });
-  return { format: match[1], orientation: match[2] === "H" ? "landscape" : "portrait", ...(rows > 0 ? { revisionRows: rows } : {}), ...(fold !== undefined ? { fold } : {}) };
+  const projection: SheetProjection | undefined = match[7] === "1" ? "first" : match[7] === "3" ? "third" : undefined;
+  return {
+    format: match[1],
+    orientation: match[2] === "H" ? "landscape" : "portrait",
+    ...(rows > 0 ? { revisionRows: rows } : {}),
+    ...(fold !== undefined ? { fold } : {}),
+    ...(projection !== undefined ? { projection } : {})
+  };
 }
 
 /** A primeira inserção de folha do desenho, com as opções da definição e os valores da legenda. */
@@ -421,13 +501,9 @@ export type AddSheetOptions = SheetOptions & Readonly<{
 
 export type AddSheetResult = Readonly<{ document: CadDocument; referenceId: string }>;
 
-/**
- * Acrescenta a folha ao desenho: a definição (se ainda não houver), as camadas MOLDURA e TEXTOS (se faltarem) e uma
- * inserção na escala de plotagem, já com os campos da legenda preenchidos. A escala da folha leva em conta a
- * unidade do desenho (a folha é desenhada em mm).
- */
-export function addSheetToDocument(document: CadDocument, options: AddSheetOptions): AddSheetResult {
-  const blocks = document.blocks ?? [];
+// As camadas da folha, criando as que faltam. Podem já existir no desenho com outro id (mesmo nome): a definição
+// usa as do desenho.
+function ensureSheetLayers(document: CadDocument): Readonly<{ layers: ReadonlyArray<CadLayer>; frame: string; text: string }> {
   const layers = [...document.layers];
   const idOf = (name: string, fallback: string): string => layers.find((layer) => layer.name.toLowerCase() === name.toLowerCase() || layer.id === fallback)?.id ?? fallback;
 
@@ -437,14 +513,28 @@ export function addSheetToDocument(document: CadDocument, options: AddSheetOptio
     }
   }
 
-  // As camadas da folha podem já existir no desenho com outro id (mesmo nome): a definição usa as do desenho.
-  const frameLayerId = idOf("MOLDURA", SHEET_FRAME_LAYER_ID);
-  const definition = createSheetDefinition(options, { frame: frameLayerId, text: idOf("TEXTOS", SHEET_TEXT_LAYER_ID) });
+  return { layers, frame: idOf("MOLDURA", SHEET_FRAME_LAYER_ID), text: idOf("TEXTOS", SHEET_TEXT_LAYER_ID) };
+}
+
+// Unidade que a legenda mostra: a de trabalho do desenho.
+export function sheetUnitLabel(document: Pick<CadDocument, "units" | "displayUnit">): string {
+  return document.displayUnit || document.units;
+}
+
+/**
+ * Acrescenta a folha ao desenho: a definição (se ainda não houver), as camadas MOLDURA e TEXTOS (se faltarem) e uma
+ * inserção na escala de plotagem, já com os campos da legenda preenchidos (a unidade, se não vier, é a do desenho).
+ * A escala da folha leva em conta a unidade do desenho (a folha é desenhada em mm).
+ */
+export function addSheetToDocument(document: CadDocument, options: AddSheetOptions): AddSheetResult {
+  const blocks = document.blocks ?? [];
+  const { layers, frame: frameLayerId, text: textLayerId } = ensureSheetLayers(document);
+  const definition = createSheetDefinition(options, { frame: frameLayerId, text: textLayerId });
   const known = blocks.find((block) => block.name === definition.name);
   const usable = known ?? definition;
 
   const scale = (options.plotScale !== undefined && options.plotScale > 0 && Number.isFinite(options.plotScale) ? options.plotScale : 1) * convertUnit(1, "mm", document.units);
-  const attributes = createAttributeValues(usable, options.fields ?? {});
+  const attributes = createAttributeValues(usable, { ...options.fields, UNIDADE: options.fields?.UNIDADE || sheetUnitLabel(document) });
   const reference: BlockReferenceEntity = {
     id: options.id,
     layerId: frameLayerId,
@@ -546,6 +636,10 @@ export type SheetIndexRow = Readonly<{
   expectedDrawing: string | null;
   currentDrawing: string;
   title: string;
+  // Responsável técnico, registro no CREA ou CAU e ART ou RRT da legenda.
+  responsible: string;
+  registry: string;
+  art: string;
   format: SheetFormat;
   orientation: SheetOrientation;
   revision: string;
@@ -576,6 +670,9 @@ export function sheetIndex(document: CadDocument, numbering: SheetNumbering = {}
       expectedDrawing,
       currentDrawing,
       title: sheet.fields.TITULO ?? "",
+      responsible: sheet.fields.RESPONSAVEL ?? "",
+      registry: sheet.fields.REGISTRO ?? "",
+      art: sheet.fields.ART ?? "",
       format: sheet.options.format,
       orientation: sheet.options.orientation,
       revision: sheet.fields.REVISAO ?? "",
@@ -684,5 +781,258 @@ export class InsertSheetCommand implements CadCommand {
     const restored: CadDocument = { ...rest, layers: this.before.layers, entities: this.before.entities };
 
     return this.before.blocks !== undefined ? { ...restored, blocks: this.before.blocks } : restored;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Carimbo de todas as folhas (do modelo e dos layouts)
+
+// Troca as inserções de folha do modelo e dos layouts; devolve o mesmo desenho quando nada muda.
+function mapSheetReferences(document: CadDocument, map: (reference: BlockReferenceEntity, options: SheetOptions) => BlockReferenceEntity): CadDocument {
+  const mapEntities = (entities: ReadonlyArray<CadEntity>): ReadonlyArray<CadEntity> => {
+    let changed = false;
+    const next = entities.map((entity) => {
+      const options = entity.type === "block" ? parseSheetBlockName(entity.blockName) : null;
+      const mapped = options === null || entity.type !== "block" ? entity : map(entity, options);
+      changed ||= mapped !== entity;
+      return mapped;
+    });
+    return changed ? next : entities;
+  };
+  const entities = mapEntities(document.entities);
+  let layoutsChanged = false;
+  const layouts = document.layouts?.map((layout) => {
+    const next = mapEntities(layout.entities);
+    layoutsChanged ||= next !== layout.entities;
+    return next === layout.entities ? layout : { ...layout, entities: next };
+  });
+
+  if (entities === document.entities && !layoutsChanged) {
+    return document;
+  }
+
+  return { ...document, entities, ...(layoutsChanged && layouts !== undefined ? { layouts } : {}) };
+}
+
+export type SheetSummary = Readonly<{ total: number; outdated: number }>;
+
+/** Quantas folhas o desenho tem (modelo e layouts) e quantas ainda usam a legenda antiga. */
+export function sheetSummary(document: CadDocument): SheetSummary {
+  let total = 0;
+  let outdated = 0;
+
+  mapSheetReferences(document, (reference) => {
+    total += 1;
+    outdated += reference.blockName.endsWith(LEGEND_SUFFIX) ? 0 : 1;
+    return reference;
+  });
+
+  return { total, outdated };
+}
+
+export type SheetCommonFields = Readonly<{
+  // Campos com o mesmo valor em todas as folhas.
+  common: SheetFields;
+  // Campos que mudam de uma folha para outra.
+  varying: ReadonlyArray<string>;
+}>;
+
+/** O que o carimbo das folhas (modelo e layouts) tem em comum, para editar todas de uma vez. */
+export function sheetCommonFields(document: CadDocument): SheetCommonFields {
+  const sheets: SheetFields[] = [];
+
+  mapSheetReferences(document, (reference) => {
+    sheets.push(Object.fromEntries(Object.entries(reference.attributes ?? {}).map(([tag, entry]) => [tag, entry.value ?? ""])));
+    return reference;
+  });
+
+  const common: Record<string, string> = {};
+  const varying: string[] = [];
+
+  for (const { tag } of SHEET_FIELDS) {
+    const values = new Set(sheets.map((fields) => fields[tag] ?? ""));
+
+    if (values.size > 1) {
+      varying.push(tag);
+    } else {
+      common[tag] = [...values][0] ?? "";
+    }
+  }
+
+  return { common, varying };
+}
+
+// Base dos comandos de carimbo: o desfazer devolve as entidades, os layouts, as camadas e as definições.
+abstract class SheetRewriteCommand implements CadCommand {
+  abstract readonly type: string;
+  abstract readonly description: string;
+  abstract get id(): string;
+  private before: Pick<CadDocument, "layers" | "blocks" | "entities" | "layouts"> | null = null;
+  protected changedCount = 0;
+
+  get changed(): number {
+    return this.changedCount;
+  }
+
+  protected abstract rewrite(document: CadDocument): CadDocument;
+
+  execute(document: CadDocument): CadDocument {
+    this.before = {
+      layers: document.layers,
+      entities: document.entities,
+      ...(document.blocks !== undefined ? { blocks: document.blocks } : {}),
+      ...(document.layouts !== undefined ? { layouts: document.layouts } : {})
+    };
+    this.changedCount = 0;
+    return this.rewrite(document);
+  }
+
+  undo(document: CadDocument): CadDocument {
+    if (this.before === null) {
+      return document;
+    }
+
+    const { blocks: _blocks, layouts: _layouts, ...rest } = document;
+    return { ...rest, ...this.before };
+  }
+}
+
+/** Grava os campos informados na legenda de todas as folhas; os demais campos de cada folha ficam como estão. */
+export class UpdateSheetFieldsCommand extends SheetRewriteCommand {
+  readonly type = "UpdateSheetFieldsCommand";
+  readonly description = "Updates the title block of all sheets.";
+
+  constructor(readonly fields: SheetFields) {
+    super();
+  }
+
+  get id(): string {
+    return "cmd_update_sheet_fields";
+  }
+
+  protected rewrite(document: CadDocument): CadDocument {
+    return mapSheetReferences(document, (reference) => {
+      const tags = new Set(attributeDefinitions(findBlockDefinition(document.blocks, reference.blockName)?.entities ?? []).map((definition) => definition.attribute.tag));
+      const next = { ...(reference.attributes ?? {}) };
+      let touched = false;
+
+      for (const [tag, value] of Object.entries(this.fields)) {
+        if (tags.has(tag) && (next[tag]?.value ?? "") !== value) {
+          next[tag] = { ...(next[tag] ?? {}), value };
+          touched = true;
+        }
+      }
+
+      this.changedCount += touched ? 1 : 0;
+      return touched ? { ...reference, attributes: next } : reference;
+    });
+  }
+}
+
+// Altura da legenda antiga, sem os campos do responsável técnico e do local.
+const PREVIOUS_LEGEND_HEIGHT = 62;
+
+// Encurta as janelas de um layout que a legenda maior passaria a cobrir, sem mexer no que elas mostram acima dela.
+function shortenViewports(entities: ReadonlyArray<CadEntity>, sheet: BlockReferenceEntity, options: SheetOptions, units: string): ReadonlyArray<CadEntity> {
+  // No layout a folha é inserida em mm de papel, sem rotação e na escala 1.
+  if (Math.abs(sheet.rotation ?? 0) > 1e-9 || Math.abs((sheet.scaleX ?? 1) - 1) > 1e-9) {
+    return entities;
+  }
+
+  const spec = sheetFormatSpec(options.format);
+  const { width, height } = sheetSize(options);
+  const right = sheet.position.x + width - spec.margin;
+  const left = right - spec.legendWidth;
+  const bottom = sheet.position.y - spec.margin;
+  const revisions = revisionRowCount(options);
+  const table = revisions > 0 ? REVISION_HEADER_HEIGHT + revisions * REVISION_ROW_HEIGHT : 0;
+  const top = bottom - SHEET_LEGEND_HEIGHT - table;
+  const previousTop = bottom - PREVIOUS_LEGEND_HEIGHT - table;
+  let changed = false;
+
+  const next = entities.map((entity) => {
+    if (entity.type !== "viewport") {
+      return entity;
+    }
+
+    const entityBottom = entity.y + entity.height;
+    const overlaps = entity.x < right - 1e-6 && entity.x + entity.width > left + 1e-6 && entityBottom > top + 1e-6 && entity.y < top;
+
+    // Só as que respeitavam o selo antigo: as que já passavam por cima dele são escolha de quem desenhou.
+    if (!overlaps || entityBottom > previousTop + 1e-6) {
+      return entity;
+    }
+
+    changed = true;
+    const shortened = top - entity.y;
+    // O centro do modelo acompanha o centro da janela, para o desenho não se deslocar no papel.
+    const perUnit = entity.scale * convertUnit(1, units as CadDocument["units"], "mm");
+    return { ...entity, height: shortened, center: { x: entity.center.x, y: entity.center.y - (entity.height - shortened) / 2 / perUnit } };
+  });
+
+  return changed ? next : entities;
+}
+
+/**
+ * Converte as folhas da legenda antiga para a atual: os valores preenchidos (e a cor, altura e visibilidade ajustadas)
+ * são mantidos; textos de atributo que tinham sido movidos voltam ao lugar, porque as células mudaram. A definição
+ * antiga continua no desenho, com o que o usuário tenha acrescentado a ela no editor de blocos. Nos layouts, as
+ * janelas que a legenda maior cobriria são encurtadas.
+ */
+export class UpgradeSheetsCommand extends SheetRewriteCommand {
+  readonly type = "UpgradeSheetsCommand";
+  readonly description = "Upgrades the sheets to the current title block.";
+
+  get id(): string {
+    return "cmd_upgrade_sheets";
+  }
+
+  protected rewrite(document: CadDocument): CadDocument {
+    const { layers, frame, text } = ensureSheetLayers(document);
+    const added = new Map<string, BlockDefinition>();
+    const upgraded = mapSheetReferences(document, (reference, options) => {
+      if (reference.blockName.endsWith(LEGEND_SUFFIX)) {
+        return reference;
+      }
+
+      const name = sheetBlockName(options);
+      const definition = findBlockDefinition(document.blocks, name) ?? added.get(name) ?? createSheetDefinition(options, { frame, text });
+
+      if (findBlockDefinition(document.blocks, name) === undefined) {
+        added.set(name, definition);
+      }
+
+      const previous = reference.attributes ?? {};
+      const values = Object.fromEntries(Object.entries(previous).flatMap(([tag, entry]) => (entry.value === undefined ? [] : [[tag, entry.value]])));
+      const created = createAttributeValues(definition, { ...values, UNIDADE: values.UNIDADE || sheetUnitLabel(document) }) ?? {};
+      const attributes = Object.fromEntries(Object.entries(created).map(([tag, entry]) => {
+        const { position: _position, ...kept } = previous[tag] ?? {};
+        return [tag, { ...kept, ...entry }];
+      }));
+
+      this.changedCount += 1;
+      return { ...reference, blockName: name, attributes };
+    });
+
+    if (this.changedCount === 0) {
+      return document;
+    }
+
+    const layouts = upgraded.layouts?.map((layout) => {
+      const before = document.layouts?.find((candidate) => candidate.id === layout.id);
+
+      if (before === undefined || before.entities === layout.entities) {
+        return layout;
+      }
+
+      const entities = before.entities.reduce<ReadonlyArray<CadEntity>>((current, entity) => {
+        const options = entity.type === "block" && !entity.blockName.endsWith(LEGEND_SUFFIX) ? parseSheetBlockName(entity.blockName) : null;
+        return options === null || entity.type !== "block" ? current : shortenViewports(current, entity, options, document.units);
+      }, layout.entities);
+
+      return entities === layout.entities ? layout : { ...layout, entities };
+    });
+
+    return { ...upgraded, ...(layouts !== undefined ? { layouts } : {}), layers, blocks: [...(upgraded.blocks ?? []), ...added.values()] };
   }
 }

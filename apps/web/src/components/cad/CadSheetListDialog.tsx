@@ -1,10 +1,12 @@
-import { NumberSheetsCommand, sheetIndex, type SheetNumbering } from "@cad-web/cad-core";
+import { NumberSheetsCommand, UpdateSheetFieldsCommand, UpgradeSheetsCommand, sheetCommonFields, sheetIndex, sheetSummary, type SheetFields, type SheetNumbering } from "@cad-web/cad-core";
 import { serializeSheetIndexToCsv } from "@cad-web/cad-io";
 import { useMemo, useState } from "react";
 import { downloadBlob } from "../../services/dxfExportService";
 import { DEFAULT_SHEET_NUMBERING, loadSheetNumbering, storeSheetNumbering } from "../../services/sheetNumberingStore";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { SheetFieldsEditor } from "./CadSheetFields";
+import { storeTitleBlock } from "../../services/titleBlockStore";
 
 /** Lista de folhas do desenho: número de cada uma, o que está desatualizado, numerar, ir até a folha e CSV. */
 export function CadSheetListDialog({ cad, onClose }: { cad: CadStore; onClose(): void }) {
@@ -12,6 +14,37 @@ export function CadSheetListDialog({ cad, onClose }: { cad: CadStore; onClose():
   const [notice, setNotice] = useState<string | null>(null);
   const rows = useMemo(() => sheetIndex(cad.document, numbering), [cad.document, numbering]);
   const stale = rows.filter((row) => row.stale).length;
+  // Carimbo de todas as folhas, do modelo e dos layouts: só o que for digitado aqui é gravado.
+  const summary = useMemo(() => sheetSummary(cad.modelDocument), [cad.modelDocument]);
+  const shared = useMemo(() => sheetCommonFields(cad.modelDocument), [cad.modelDocument]);
+  const [edits, setEdits] = useState<SheetFields>({});
+  const [blockNotice, setBlockNotice] = useState<string | null>(null);
+
+  const applyFields = () => {
+    if (cad.isBlockedByBlockEdit() || Object.keys(edits).length === 0) {
+      return;
+    }
+
+    const command = new UpdateSheetFieldsCommand(edits);
+
+    if (cad.executeModelCommand(command)) {
+      storeTitleBlock(edits);
+      setEdits({});
+      setBlockNotice(command.changed === 0 ? "As folhas já tinham esses valores." : `Carimbo atualizado em ${command.changed} folha(s). Desfazer (Ctrl+Z) devolve os valores anteriores.`);
+    }
+  };
+
+  const upgrade = () => {
+    if (cad.isBlockedByBlockEdit()) {
+      return;
+    }
+
+    const command = new UpgradeSheetsCommand();
+
+    if (cad.executeModelCommand(command)) {
+      setBlockNotice(`${command.changed} folha(s) passaram para o carimbo atual. Desfazer (Ctrl+Z) devolve o anterior.`);
+    }
+  };
 
   const change = (patch: Partial<SheetNumbering>) => {
     const next = { ...numbering, ...patch };
@@ -138,6 +171,46 @@ export function CadSheetListDialog({ cad, onClose }: { cad: CadStore; onClose():
             {notice ?? (stale > 0 ? `${stale} folha(s) com número desatualizado (a seta mostra o valor novo). Numerar folhas corrige todas de uma vez.` : "Todas as folhas estão numeradas.")}
           </div>
         )}
+
+        {summary.outdated > 0 && (
+          <div role="status" className="cad-cloud-msg error">
+            {summary.outdated} folha(s) com o carimbo antigo, sem local, unidade, CREA/CAU e ART. Os valores preenchidos são mantidos;
+            o que foi acrescentado ao bloco antigo pelo editor de blocos não passa para o novo.
+            {" "}
+            <button type="button" className="cad-cloud-btn" onClick={upgrade}>Atualizar carimbo</button>
+          </div>
+        )}
+
+        {summary.total > 0 && (
+          <fieldset
+            className="cad-template-options"
+            onKeyDown={(event) => {
+              // Enter aqui grava o carimbo, sem disparar a numeração do formulário.
+              if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+                event.preventDefault();
+                applyFields();
+              }
+            }}
+          >
+            <legend>Carimbo de todas as folhas ({summary.total}, do modelo e dos layouts)</legend>
+            <SheetFieldsEditor
+              label="Carimbo de todas as folhas"
+              fields={{ ...shared.common, ...edits }}
+              onChange={(next) => {
+                setBlockNotice(null);
+                setEdits(Object.fromEntries(Object.entries(next).filter(([tag, value]) => shared.varying.includes(tag) ? value !== "" || edits[tag] !== undefined : value !== (shared.common[tag] ?? ""))));
+              }}
+              hide={["TITULO", "DESENHO", "REVISAO", "FOLHA", "ESCALA"]}
+              placeholder={(tag) => (shared.varying.includes(tag) ? "varia entre as folhas" : undefined)}
+            />
+            <span className="cad-template-hint">Título, desenho nº, revisão, folha e escala são de cada folha: duplo clique nela para editar.</span>
+            <div>
+              <button type="button" className="cad-cloud-btn primary" disabled={Object.keys(edits).length === 0} onClick={applyFields}>Aplicar a todas as folhas</button>
+            </div>
+          </fieldset>
+        )}
+
+        {blockNotice !== null && <div role="status" className="cad-cloud-msg notice">{blockNotice}</div>}
       </div>
     </Modal>
   );
