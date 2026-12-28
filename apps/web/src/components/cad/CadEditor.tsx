@@ -263,57 +263,58 @@ export function CadEditor() {
 
   return (
     <section className="app-shell">
-      <CadTopMenu
-        documentName="Desenho1"
-        canUndo={cad.canUndo}
-        canRedo={cad.canRedo}
-        onNew={() => {
-          if (!cad.isBlockedByBlockEdit()) {
-            cad.openLayout(null);
-            setTemplateDialog("new");
-          }
-        }}
-        onSheetList={() => {
-          cad.openLayout(null);
-          setSheetList(true);
-        }}
-        onSheet={() => {
-          if (!cad.isBlockedByBlockEdit()) {
-            cad.openLayout(null);
-            setSheetDialog(true);
-          }
-        }}
-        onTemplates={() => {
-          if (!cad.isBlockedByBlockEdit()) {
-            cad.openLayout(null);
-            setTemplateDialog("apply");
-          }
-        }}
-        onOpen={handleImportClick}
-        onSave={() => {
-          if (confirmLargeExport()) {
-            downloadCadDocument(cad.modelDocument);
-          }
-        }}
-        onImportSvg={handleImportSvgClick}
-        onImportDxf={handleImportDxfClick}
-        onExportDxf={handleOpenDxfExport}
-        onPlot={handleOpenPlot}
-        onExportSvg={() => {
-          if (confirmLargeExport()) {
-            downloadSvgDocument(cad.modelDocument);
-          }
-        }}
-        onCloud={() => {
-          if (!cad.isBlockedByBlockEdit()) {
-            setCloudOpen(true);
-          }
-        }}
-        onUndo={cad.undo}
-        onRedo={cad.redo}
-      />
-
       <CadRibbon
+        topMenu={
+          <CadTopMenu
+            documentName="Desenho1"
+            canUndo={cad.canUndo}
+            canRedo={cad.canRedo}
+            onNew={() => {
+              if (!cad.isBlockedByBlockEdit()) {
+                cad.openLayout(null);
+                setTemplateDialog("new");
+              }
+            }}
+            onSheetList={() => {
+              cad.openLayout(null);
+              setSheetList(true);
+            }}
+            onSheet={() => {
+              if (!cad.isBlockedByBlockEdit()) {
+                cad.openLayout(null);
+                setSheetDialog(true);
+              }
+            }}
+            onTemplates={() => {
+              if (!cad.isBlockedByBlockEdit()) {
+                cad.openLayout(null);
+                setTemplateDialog("apply");
+              }
+            }}
+            onOpen={handleImportClick}
+            onSave={() => {
+              if (confirmLargeExport()) {
+                downloadCadDocument(cad.modelDocument);
+              }
+            }}
+            onImportSvg={handleImportSvgClick}
+            onImportDxf={handleImportDxfClick}
+            onExportDxf={handleOpenDxfExport}
+            onPlot={handleOpenPlot}
+            onExportSvg={() => {
+              if (confirmLargeExport()) {
+                downloadSvgDocument(cad.modelDocument);
+              }
+            }}
+            onCloud={() => {
+              if (!cad.isBlockedByBlockEdit()) {
+                setCloudOpen(true);
+              }
+            }}
+            onUndo={cad.undo}
+            onRedo={cad.redo}
+          />
+        }
         activeTool={cad.activeTool}
         onToolChange={cad.setActiveTool}
         snapSettings={cad.snapSettings}

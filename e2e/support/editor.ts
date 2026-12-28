@@ -20,7 +20,7 @@ export class Editor {
     return editor;
   }
 
-  // Na primeira visita o editor traz um desenho de exemplo; os testes começam de um em branco.
+  // Os testes começam sempre de um desenho novo em branco, criado pela janela de templates.
   static async openBlank(page: Page): Promise<Editor> {
     const editor = await Editor.open(page);
     await editor.newBlankDrawing();

@@ -63,6 +63,8 @@ import { useState, type ReactNode } from "react";
 import type { ActiveCadTool, SurveyDialogKind } from "../../state/useCadStore";
 
 type CadRibbonProps = Readonly<{
+  // Menu CAD, acesso rapido e nome do desenho, exibidos na mesma linha das abas.
+  topMenu: ReactNode;
   activeTool: ActiveCadTool;
   onToolChange(tool: ActiveCadTool): void;
   snapSettings: SnapSettings;
@@ -231,20 +233,23 @@ export function CadRibbon(props: CadRibbonProps) {
 
   return (
     <div className="cad-ribbon-shell">
-      <div className="cad-ribbon-tabs" role="tablist" aria-label="Abas de ferramentas">
-        {ribbonTabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            className={`cad-ribbon-tab ${activeTab === tab.id ? "active" : ""}`}
-            onClick={() => setActiveTab(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <header className="cad-header">
+        <div className="cad-ribbon-tabs" role="tablist" aria-label="Abas de ferramentas">
+          {ribbonTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              className={`cad-ribbon-tab ${activeTab === tab.id ? "active" : ""}`}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        {props.topMenu}
+      </header>
 
       <nav className="cad-ribbon" aria-label="Ferramentas CAD">
         {activeTab === "inicio" && (
