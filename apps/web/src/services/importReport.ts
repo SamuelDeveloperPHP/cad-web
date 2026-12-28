@@ -16,6 +16,7 @@ export function describeDrawingImport(fileName: string, report: DxfImportReport,
       ...(report.layouts !== undefined && report.layouts > 0 ? [`${count(report.layouts, "layout", "layouts")} de papel com ${count(report.viewports ?? 0, "janela", "janelas")}.`] : []),
       // Os avisos do leitor de DWG vêm da biblioteca de terceiros, que só escreve em inglês.
       ...(dwg === null ? [] : [`Versão do DWG: AutoCAD ${dwg.release}.`, ...dwg.warnings.map((warning) => `Aviso do leitor de DWG (em inglês): ${warning}`)]),
+      ...(report.images !== undefined && report.images > 0 ? [`${count(report.images, "imagem raster", "imagens raster")}: o arquivo guarda só o caminho de cada imagem. Escolha os arquivos na janela Imagens (Inserir → Arquivos) para vê-las; sem eles aparece só a moldura.`] : []),
       ...(skipped.length > 0 ? [`Ignorados ou simplificados: ${skipped.join(", ")}.`] : []),
       ...report.warnings
     ]

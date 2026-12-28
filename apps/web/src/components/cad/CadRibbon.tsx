@@ -61,7 +61,10 @@ import {
   TrendingUp,
   Table,
   RefreshCw,
-  Triangle
+  Triangle,
+  ImagePlus,
+  Images,
+  Crop
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { ActiveCadTool, SurveyDialogKind } from "../../state/useCadStore";
@@ -80,6 +83,9 @@ type CadRibbonProps = Readonly<{
   onPlot(): void;
   // Abre a janela de layout novo (espaço de papel).
   onNewLayout(): void;
+  // Imagens raster: escolher o arquivo a inserir e abrir a janela de arquivos de imagem do desenho.
+  onInsertImage(): void;
+  onManageImages(): void;
   onExportCsv(): void;
   // Topografia: abre a janela de georreferência, importar pontos ou superfície/curvas; exporta os pontos em CSV.
   onSurvey(kind: SurveyDialogKind): void;
@@ -307,6 +313,17 @@ export function CadRibbon(props: CadRibbonProps) {
               {blockTools.map((tool) => (
                 <RibbonToolButton key={tool.id} tool={tool} activeTool={props.activeTool} onToolChange={props.onToolChange} />
               ))}
+            </RibbonGroup>
+            <RibbonGroup title="Imagens">
+              <button className="cad-ribbon-btn" type="button" onClick={props.onInsertImage} title="Inserir imagem raster (JPEG, PNG, GIF, BMP ou WebP) — IMAGEATTACH">
+                <ImagePlus size={20} />
+                <span>Imagem</span>
+              </button>
+              <RibbonToolButton tool={{ id: "imageClip", label: "Recortar", icon: Crop }} activeTool={props.activeTool} onToolChange={props.onToolChange} />
+              <button className="cad-ribbon-btn" type="button" onClick={props.onManageImages} title="Arquivos de imagem do desenho: faltando, trocar, limpar não usadas">
+                <Images size={20} />
+                <span>Arquivos</span>
+              </button>
             </RibbonGroup>
             <RibbonGroup title="Layout">
               <button className="cad-ribbon-btn" type="button" onClick={props.onNewLayout} title="Novo layout: prancha em mm de papel com janelas sobre o modelo">

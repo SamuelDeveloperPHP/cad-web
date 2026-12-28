@@ -38,6 +38,7 @@ import type { CadEntity } from "@cad-web/cad-core";
 import { UpdateEntityCommand, viewportAsPolyline, viewportContainsPaperPoint, viewportOutline } from "@cad-web/cad-core";
 import { CadContextMenu } from "./CadContextMenu";
 import { ProgressiveLayer } from "./progressiveLayer";
+import { imageBitmaps } from "../../services/imageBitmaps";
 import { DynamicInputOverlay } from "./DynamicInputOverlay";
 import {
   buildDynamicSubmission,
@@ -117,14 +118,14 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
     layer.request(store.viewport, (context) => {
       // Num layout: o papel, as entidades dele e as janelas sobre o modelo (sem o grid do modelo, que não vale no papel).
       if (layout !== undefined) {
-        return new LayoutRenderJob(context, store.modelDocument, layout, store.viewport, DEFAULT_RENDER_STYLE, { screenSize: screen });
+        return new LayoutRenderJob(context, store.modelDocument, layout, store.viewport, DEFAULT_RENDER_STYLE, { screenSize: screen, imageSource: imageBitmaps.source });
       }
 
       // O grid de referencia pode ser ocultado pelo botao Grid (aba Precisao).
       if (store.gridVisible) {
         renderGrid2D(context, store.viewport, screen);
       }
-      return new DocumentRenderJob(context, store.document, store.viewport, DEFAULT_RENDER_STYLE, { screenSize: screen, background: CANVAS_BACKGROUND });
+      return new DocumentRenderJob(context, store.document, store.viewport, DEFAULT_RENDER_STYLE, { screenSize: screen, background: CANVAS_BACKGROUND, imageSource: imageBitmaps.source });
     });
   }, []);
 
@@ -149,7 +150,7 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
           return null;
         }
 
-        return new DocumentRenderJob(context, { ...store.document, entities: viewportsAsOutlines(selected) }, store.workViewport, SELECTION_RENDER_STYLE, { screenSize: screen });
+        return new DocumentRenderJob(context, { ...store.document, entities: viewportsAsOutlines(selected) }, store.workViewport, SELECTION_RENDER_STYLE, { screenSize: screen, imageSource: imageBitmaps.source });
       },
       activeViewportClip(store)
     );
@@ -241,6 +242,17 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
   useLayoutEffect(() => {
     scheduleBaseDraw();
   }, [cad.document, cad.modelDocument, cad.activeLayout, cad.activeLayoutId, cad.viewport, cad.gridVisible, scheduleBaseDraw]);
+
+  // Uma bitmap de imagem que acabou de ser decodificada (ou de chegar da nuvem) refaz a base, a seleção e o overlay.
+  useEffect(
+    () =>
+      imageBitmaps.subscribe(() => {
+        scheduleBaseDraw();
+        scheduleSelectionDraw();
+        scheduleOverlayDraw();
+      }),
+    [scheduleBaseDraw, scheduleSelectionDraw, scheduleOverlayDraw]
+  );
 
   // O destaque da seleção também é uma camada em cache: não é redesenhado a cada movimento do mouse.
   useLayoutEffect(() => {
@@ -941,10 +953,16 @@ function renderGhostEntitiesPreview(
   context.globalAlpha = 0.65;
   context.setLineDash([10, 6]);
 
-  renderDocument2D(context, { ...cad.document, entities }, cad.workViewport, {
-    strokeColor: "#f59e0b",
-    lineWidth: 1.5
-  });
+  renderDocument2D(
+    context,
+    { ...cad.document, entities },
+    cad.workViewport,
+    {
+      strokeColor: "#f59e0b",
+      lineWidth: 1.5
+    },
+    { imageSource: imageBitmaps.source }
+  );
 
   context.restore();
 }

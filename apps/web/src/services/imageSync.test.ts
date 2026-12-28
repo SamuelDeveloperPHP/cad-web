@@ -152,4 +152,33 @@ describe("sincronização dos arquivos de imagem", () => {
 
     expect(calls).toEqual({ upload: [], download: [], list: 0 });
   });
+
+  it("tentar de novo apaga as esperas e as falhas e refaz a rodada", async () => {
+    let fail = true;
+    const { sync, local, cloud, timers } = fake({
+      upload: async () => {
+        if (fail) throw new ImageCloudError(413, "limite");
+      }
+    });
+    local.set("a", bytes(1));
+    local.set("b", bytes(2));
+    sync.update({ drawingId: "d1", canWrite: true, hashes: ["a"] });
+    await flush();
+    expect(sync.snapshot().failed).toHaveLength(1);
+
+    sync.update({ drawingId: "d1", canWrite: false, hashes: ["x"] });
+    await flush();
+    expect(timers.filter((timer) => !timer.cancelled)).toHaveLength(1);
+
+    fail = false;
+    cloud.set("x", bytes(9));
+    sync.retry();
+    await flush();
+
+    expect(sync.snapshot().failed).toEqual([]);
+    // A espera antiga foi cancelada e o arquivo, que já estava na nuvem, chegou na rodada nova.
+    expect(timers.filter((timer) => !timer.cancelled)).toHaveLength(0);
+    expect(sync.snapshot().waiting).toEqual([]);
+    expect(local.get("x")).toEqual(bytes(9));
+  });
 });

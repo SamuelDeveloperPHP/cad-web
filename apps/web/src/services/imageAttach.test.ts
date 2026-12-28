@@ -86,4 +86,15 @@ describe("fornecer arquivos que faltavam (DXF/DWG)", () => {
     expect(result).toMatchObject({ ok: true, definition: { id: "a", name: "velha.png", path: "C:\\velha.png", width: 10, height: 20 } });
     expect(result.ok && result.definition.hash).not.toBe("0".repeat(64));
   });
+
+  it("com o critério da janela, definição que tem hash mas não tem o arquivo aqui também recebe o arquivo", async () => {
+    setImageFileBackend(createMemoryImageBackend());
+    const withHash: CadImageDefinition = { id: "a", name: "planta.png", hash: "0".repeat(64), format: "png" };
+    const result = await provideImageFiles([file("planta.png", PNG)], [withHash], deps(), (definition) => definition.hash === "0".repeat(64));
+
+    expect(result.definitions).toHaveLength(1);
+    expect(result.definitions[0]!.hash).not.toBe("0".repeat(64));
+    // Sem o critério, só valem as definições sem hash.
+    expect((await provideImageFiles([file("planta.png", PNG)], [withHash], deps())).definitions).toHaveLength(0);
+  });
 });

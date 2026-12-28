@@ -82,6 +82,15 @@ export class ImageSync {
     void this.run();
   }
 
+  /** Tenta de novo agora o que está esperando ou falhou (botão "Tentar de novo" da janela de imagens). */
+  retry(): void {
+    this.clearTimers();
+    this.attempts.clear();
+    this.failed.clear();
+    this.publish();
+    void this.run();
+  }
+
   dispose(): void {
     this.generation += 1;
     this.clearTimers();

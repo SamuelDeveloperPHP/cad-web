@@ -22,13 +22,16 @@ import {
   imageOutline,
   imagePixelToWorld,
   imageRotation,
+  imageInsertionPoint,
   imageSize,
   imageWorldToPixel,
   listImageUsage,
   mergeDocuments,
   mirrorEntity,
   moveEntity,
+  resizeImageWidth,
   rotateEntity,
+  rotateImageAboutInsertion,
   scaleEntity,
   stretchEntity,
   transformEntityByMatrix,
@@ -287,5 +290,39 @@ describe("sincronização, comparação e mesclagem", () => {
 
     expect(result.conflicts).toEqual([]);
     expect(result.merged?.images).toEqual([stored]);
+  });
+});
+
+describe("largura e giro em torno do ponto de inserção", () => {
+  const turned = createImageEntity({ id: "i", layerId: "layer_0", imageId: "d", widthPixels: 200, heightPixels: 100, insertion: { x: 50, y: 300 }, width: 200, rotation: 0.3 });
+
+  it("mudar a largura mantém proporção, giro e o ponto de inserção", () => {
+    const resized = resizeImageWidth(turned, 500)!;
+
+    expect(imageSize(resized).width).toBeCloseTo(500, 9);
+    expect(imageSize(resized).height).toBeCloseTo(250, 9);
+    expect(imageRotation(resized)).toBeCloseTo(0.3, 12);
+    expect(imageInsertionPoint(resized).x).toBeCloseTo(50, 9);
+    expect(imageInsertionPoint(resized).y).toBeCloseTo(300, 9);
+  });
+
+  it("recusa largura zero, negativa ou inválida", () => {
+    expect(resizeImageWidth(turned, 0)).toBeNull();
+    expect(resizeImageWidth(turned, -3)).toBeNull();
+    expect(resizeImageWidth(turned, Number.NaN)).toBeNull();
+  });
+
+  it("girar muda só o ângulo e mantém tamanho e ponto de inserção; girar de volta devolve o quadro", () => {
+    const rotated = rotateImageAboutInsertion(turned, 0.5);
+
+    expect(imageRotation(rotated)).toBeCloseTo(0.8, 12);
+    expect(imageSize(rotated).width).toBeCloseTo(200, 9);
+    expect(imageSize(rotated).height).toBeCloseTo(100, 9);
+    expect(imageInsertionPoint(rotated).x).toBeCloseTo(50, 9);
+    expect(imageInsertionPoint(rotated).y).toBeCloseTo(300, 9);
+
+    const back = rotateImageAboutInsertion(rotated, -0.5);
+    expect(back.origin.x).toBeCloseTo(turned.origin.x, 9);
+    expect(back.origin.y).toBeCloseTo(turned.origin.y, 9);
   });
 });

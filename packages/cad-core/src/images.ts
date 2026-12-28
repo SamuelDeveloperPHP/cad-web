@@ -210,6 +210,39 @@ export function moveImage(image: ImageEntity, displacement: Point2D): ImageEntit
   return { ...image, origin: { x: image.origin.x + displacement.x, y: image.origin.y + displacement.y } };
 }
 
+/** Ponto de inserção da imagem: o canto inferior esquerdo do quadro, em torno do qual ela escala e gira (como no AutoCAD). */
+export function imageInsertionPoint(image: ImageEntity): Point2D {
+  return imageCorners(image)[3];
+}
+
+/** Muda a largura do quadro mantendo a proporção e o ponto de inserção; null se a largura não for positiva ou o quadro for degenerado. */
+export function resizeImageWidth(image: ImageEntity, width: number): ImageEntity | null {
+  const current = imageSize(image).width;
+
+  if (!Number.isFinite(width) || width <= 0 || current < EPSILON) {
+    return null;
+  }
+
+  const factor = width / current;
+  const anchor = imageInsertionPoint(image);
+
+  return transformImage(image, (point) => ({ x: anchor.x + (point.x - anchor.x) * factor + 0, y: anchor.y + (point.y - anchor.y) * factor + 0 }));
+}
+
+/** Gira a imagem (radianos do mundo) em torno do ponto de inserção. */
+export function rotateImageAboutInsertion(image: ImageEntity, radians: number): ImageEntity {
+  const anchor = imageInsertionPoint(image);
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+
+  return transformImage(image, (point) => {
+    const dx = point.x - anchor.x;
+    const dy = point.y - anchor.y;
+
+    return { x: anchor.x + dx * cos - dy * sin + 0, y: anchor.y + dx * sin + dy * cos + 0 };
+  });
+}
+
 /** A imagem só anda no Stretch quando os quatro cantos do quadro estão dentro da janela. */
 export function stretchImage(image: ImageEntity, window: BoundingBox, displacement: Point2D): ImageEntity {
   return imageCorners(image).every((corner) => boundingBoxContainsPoint(window, corner)) ? moveImage(image, displacement) : image;

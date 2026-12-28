@@ -94,9 +94,12 @@ export type ProvideResult = Readonly<{
 export async function provideImageFiles(
   files: ReadonlyArray<Blob & { name: string }>,
   definitions: ReadonlyArray<CadImageDefinition>,
-  deps: ImageAttachDeps = DEFAULT_DEPS
+  deps: ImageAttachDeps = DEFAULT_DEPS,
+  // Quais definições esperam um arquivo: por padrão as que vieram sem ele; a janela inclui as que têm hash mas cujo
+  // arquivo não está neste navegador (desenho aberto de um arquivo JSON, sem nuvem para baixá-lo).
+  isMissing: (definition: CadImageDefinition) => boolean = (definition) => definition.hash === undefined
 ): Promise<ProvideResult> {
-  const missing = definitions.filter((definition) => definition.hash === undefined);
+  const missing = definitions.filter(isMissing);
   const byKey = new Map<string, CadImageDefinition[]>();
 
   for (const definition of missing) {
