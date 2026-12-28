@@ -369,6 +369,10 @@ export function CadRibbon(props: CadRibbonProps) {
                 <ChartArea size={20} />
                 <span>Volumes</span>
               </button>
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("surfaceVolume")} title="Volume entre dois levantamentos ou superfícies, terreno × terreno (VOLSUP)">
+                <Layers size={20} />
+                <span>Superfícies</span>
+              </button>
             </RibbonGroup>
           </>
         )}

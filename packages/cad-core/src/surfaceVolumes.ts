@@ -109,6 +109,21 @@ export function ensureSurfaceVolumeLayers(document: CadDocument, ids: ReadonlyAr
   return { document: layers.length === document.layers.length ? document : { ...document, layers }, layerIds };
 }
 
+export type SurveyPointLayer = Readonly<{ id: string; name: string; count: number }>;
+
+/** Camadas que têm pontos com cota (as candidatas a superfície), da mais para a menos populosa. */
+export function surveyPointLayers(document: CadDocument): SurveyPointLayer[] {
+  const counts = new Map<string, number>();
+
+  for (const entity of document.entities) {
+    if (entity.type === "point" && entity.elevation !== undefined) counts.set(entity.layerId, (counts.get(entity.layerId) ?? 0) + 1);
+  }
+
+  return [...counts.entries()]
+    .map(([id, count]) => ({ id, name: document.layers.find((layer) => layer.id === id)?.name ?? id, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
 /** Ids das entidades que formam a superfície descrita (pontos das camadas, mais as linhas de quebra). */
 function sourceEntityIds(document: CadDocument, source: SurfaceSource): string[] | undefined {
   if (source.layerIds.length === 0 && !source.breaklines) return undefined;

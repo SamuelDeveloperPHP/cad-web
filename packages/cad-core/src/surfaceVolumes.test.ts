@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CommandHistory, createEmptyDocument, GenerateSurfaceVolumeCommand, planSurfaceVolume, regionPolygon, type CadDocument, type CadEntity, type CadLayer } from "./index";
+import { CommandHistory, createEmptyDocument, GenerateSurfaceVolumeCommand, planSurfaceVolume, regionPolygon, surveyPointLayers, type CadDocument, type CadEntity, type CadLayer } from "./index";
 
 // Duas superfícies de 10 m × 10 m (desenho em mm): "ANTES" plana na cota 100 e "DEPOIS" com plano inclinado.
 function twoSurveys(depois: (x: number, y: number) => number): CadDocument {
@@ -83,5 +83,16 @@ describe("volume entre superfícies no desenho", () => {
     history.undo();
     expect(history.document.entities).toHaveLength(withRegion.entities.length);
     expect(history.document.layers).toHaveLength(withRegion.layers.length);
+  });
+
+  it("lista as camadas com pontos cotados, da mais populosa para a menos", () => {
+    const document = twoSurveys(() => 101);
+    const withExtra: CadDocument = { ...document, entities: [...document.entities, { id: "x", type: "point", layerId: "depois", position: { x: 1, y: 1 } }, { id: "y", type: "point", layerId: "antes", position: { x: 2, y: 2 }, elevation: 5 }] };
+
+    expect(surveyPointLayers(withExtra)).toEqual([
+      { id: "antes", name: "LEV_ANTES", count: 26 },
+      { id: "depois", name: "LEV_DEPOIS", count: 25 }
+    ]);
+    expect(surveyPointLayers(createEmptyDocument("vazio"))).toEqual([]);
   });
 });

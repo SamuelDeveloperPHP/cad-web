@@ -21,6 +21,7 @@ import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
 import { CadAlignmentDialog } from "./CadAlignmentDialog";
 import { CadCoordinateTableDialog } from "./CadCoordinateTableDialog";
+import { CadSurfaceVolumeDialog } from "./CadSurfaceVolumeDialog";
 import { ScaleSelect } from "./CadTemplateDialog";
 
 /**
@@ -650,6 +651,8 @@ export function CadSurveyDialogs({ cad, onImported }: { cad: CadStore; onImporte
       return <CadAlignmentDialog cad={cad} onClose={close} onDrawn={onImported} initialTab="volumes" />;
     case "coordinates":
       return <CadCoordinateTableDialog cad={cad} onClose={close} />;
+    case "surfaceVolume":
+      return <CadSurfaceVolumeDialog cad={cad} onClose={close} />;
   }
 }
 

@@ -1812,6 +1812,15 @@ button {
   font-size: 12px;
 }
 
+/* Quadro de volumes: uma camada de material por bloco. */
+.cad-material-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  border-top: 1px solid var(--cad-border-soft);
+}
+
 .cad-template-manage {
   display: flex;
   flex-wrap: wrap;
