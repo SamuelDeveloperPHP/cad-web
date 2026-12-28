@@ -4,6 +4,11 @@ import { Editor, type ExportedDocument } from "./support/editor.js";
 
 const types = (document: ExportedDocument): string[] => document.entities.map((entity) => entity.type).sort();
 
+test("abre vazio na primeira visita, sem nenhum objeto", async ({ page }) => {
+  const editor = await Editor.open(page);
+  await editor.expectEntities(0);
+});
+
 test("desenha com o mouse e digitando, cota com snap, desfaz e recupera depois de recarregar", async ({ page }) => {
   const editor = await Editor.openBlank(page);
   await editor.calibrate();
