@@ -42,6 +42,7 @@ export * from "./contours";
 export * from "./utm";
 export * from "./tinBreaklines";
 export * from "./alignment";
+export * from "./alignmentCurves";
 export * from "./profile";
 export * from "./gradeLine";
 export * from "./crossSection";
