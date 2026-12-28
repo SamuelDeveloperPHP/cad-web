@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  alignmentCurvatureAt,
   alignmentJointDistances,
   alignmentLength,
   alignmentPointAt,
@@ -51,5 +52,23 @@ describe("alignment", () => {
     const back = reverseAlignment([line(0, 0, 10, 0), curve]);
     expect(segmentStartPoint(back[0]!).x).toBeCloseTo(20, 9);
     expect(segmentEndPoint(back[1]!)).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe("curvatura do eixo", () => {
+  it("é nula na reta e dá o raio e o lado do centro no arco", () => {
+    for (const clockwise of [true, false]) {
+      const segments: AlignmentSegment[] = [{ type: "line", start: { x: -20, y: 0 }, end: { x: 0, y: 0 } }, { type: "arc", center: { x: 0, y: 10 }, radius: 10, startAngle: -Math.PI / 2, endAngle: clockwise ? 0 : -Math.PI, clockwise }];
+
+      expect(alignmentCurvatureAt(segments, 5)).toBeNull();
+
+      const curvature = alignmentCurvatureAt(segments, 20 + 5)!;
+      const position = alignmentPointAt(segments, 25);
+      // O ponto a meio caminho do centro (afastamento com o sinal do lado do centro) fica mais perto dele.
+      const toward = { x: position.point.x - position.left.x * curvature.centerSide * 5, y: position.point.y - position.left.y * curvature.centerSide * 5 };
+
+      expect(curvature.radius).toBe(10);
+      expect(Math.hypot(toward.x, toward.y - 10)).toBeLessThan(Math.hypot(position.point.x, position.point.y - 10));
+    }
   });
 });

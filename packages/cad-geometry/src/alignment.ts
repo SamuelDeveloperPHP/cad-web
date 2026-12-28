@@ -123,6 +123,36 @@ export function alignmentPointAt(segments: ReadonlyArray<AlignmentSegment>, dist
   return { point: { x: 0, y: 0 }, tangent: { x: 1, y: 0 }, left: { x: 0, y: -1 } };
 }
 
+export type AlignmentCurvature = Readonly<{
+  // Raio do trecho (mesma unidade do desenho).
+  radius: number;
+  // Lado do centro da curva: −1 = esquerda de quem avança (afastamentos negativos), +1 = direita.
+  centerSide: -1 | 1;
+}>;
+
+/** Curvatura do eixo a `distance` do início; null nas retas. */
+export function alignmentCurvatureAt(segments: ReadonlyArray<AlignmentSegment>, distance: number): AlignmentCurvature | null {
+  let remaining = Math.max(0, distance);
+
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index]!;
+    const length = segmentLength(segment);
+
+    if (remaining <= length || index === segments.length - 1) {
+      if (segment.type === "line") return null;
+
+      const position = positionOnSegment(segment, Math.min(remaining, length));
+      const toCenter = { x: segment.center.x - position.point.x, y: segment.center.y - position.point.y };
+
+      return { radius: segment.radius, centerSide: toCenter.x * position.left.x + toCenter.y * position.left.y > 0 ? -1 : 1 };
+    }
+
+    remaining -= length;
+  }
+
+  return null;
+}
+
 /** Distâncias (do início) das emendas entre trechos, sem o início e o fim. */
 export function alignmentJointDistances(segments: ReadonlyArray<AlignmentSegment>): number[] {
   const joints: number[] = [];

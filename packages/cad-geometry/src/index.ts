@@ -46,5 +46,7 @@ export * from "./profile";
 export * from "./gradeLine";
 export * from "./crossSection";
 export * from "./earthwork";
+export * from "./massHaul";
+export * from "./surfaceVolume";
 export * from "./annotation";
 export * from "./snapTracking";
