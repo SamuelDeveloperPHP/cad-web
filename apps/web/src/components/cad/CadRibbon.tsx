@@ -54,6 +54,7 @@ import {
   Globe,
   MapPin,
   Mountain,
+  Shovel,
   ChartArea,
   TrendingUp,
   Table,
@@ -382,6 +383,10 @@ export function CadRibbon(props: CadRibbonProps) {
               <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("surfaceVolume")} title="Volume entre dois levantamentos ou superfícies, terreno × terreno (VOLSUP)">
                 <Layers size={20} />
                 <span>Superfícies</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("platform")} title="Plataforma de terraplanagem: cota, taludes de corte e aterro e volume contra o terreno (PLATAFORMA)">
+                <Shovel size={20} />
+                <span>Plataforma</span>
               </button>
             </RibbonGroup>
           </>

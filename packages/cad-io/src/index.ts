@@ -11,6 +11,7 @@ export { aciToHex, trueColorToHex } from "./dxfColors";
 export * from "./dxfExportModern";
 export * from "./roadwayReport";
 export * from "./surfaceVolumeReport";
+export * from "./platformReport";
 export * from "./coordinateReport";
 
 /**

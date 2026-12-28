@@ -658,3 +658,30 @@ export function createSurfaceLocator(surface: TinSurface): SurfaceLocator {
     }
   };
 }
+
+/**
+ * Monta um `Tin` a partir de vértices e triângulos já prontos (malha regular de uma plataforma, por exemplo).
+ * As semiarestas opostas são calculadas; `hull` fica vazio porque a malha pode ter furos e bordas côncavas.
+ */
+export function tinFromTriangles(vertices: ReadonlyArray<SurveyVertex>, triangles: ReadonlyArray<number>): Tin {
+  const indices = Uint32Array.from(triangles);
+  const halfedges = new Int32Array(indices.length).fill(-1);
+  const open = new Map<number, number>();
+  const count = Math.max(1, vertices.length);
+
+  for (let e = 0; e < indices.length; e++) {
+    const a = indices[e]!;
+    const b = indices[e % 3 === 2 ? e - 2 : e + 1]!;
+    const opposite = open.get(b * count + a);
+
+    if (opposite !== undefined) {
+      halfedges[e] = opposite;
+      halfedges[opposite] = e;
+      open.delete(b * count + a);
+    } else {
+      open.set(a * count + b, e);
+    }
+  }
+
+  return { vertices, triangles: indices, halfedges, hull: new Uint32Array(0), skippedVertices: [] };
+}

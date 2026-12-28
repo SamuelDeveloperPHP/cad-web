@@ -25,6 +25,7 @@ import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
 import { CadAlignmentDialog } from "./CadAlignmentDialog";
 import { CadCoordinateTableDialog } from "./CadCoordinateTableDialog";
+import { CadPlatformDialog } from "./CadPlatformDialog";
 import { CadSurfaceVolumeDialog } from "./CadSurfaceVolumeDialog";
 import { BreaklineLayerPicker, TerrainLayerPicker } from "./CadTerrainLayerPicker";
 import { ScaleSelect } from "./CadTemplateDialog";
@@ -806,6 +807,8 @@ export function CadSurveyDialogs({ cad, onImported }: { cad: CadStore; onImporte
       return <CadTerrainLayersDialog cad={cad} onClose={close} />;
     case "exportPoints":
       return <CadSurveyExportDialog cad={cad} onClose={close} />;
+    case "platform":
+      return <CadPlatformDialog cad={cad} onClose={close} />;
   }
 }
 

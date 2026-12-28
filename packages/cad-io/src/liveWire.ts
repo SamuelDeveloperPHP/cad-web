@@ -1,9 +1,9 @@
 import type { CadDocument, CollectionDelta, DeltaItem, DocumentDelta } from "@cad-web/cad-core";
-import { fromCadJsonDocument, validateBlockDefinitionItem, validateCadEntityItem, validateLayerItem, validateAlignmentItem, validateLayoutItem } from "./json";
+import { fromCadJsonDocument, validateBlockDefinitionItem, validateCadEntityItem, validateLayerItem, validateAlignmentItem, validateLayoutItem, validatePlatformItem } from "./json";
 
 // Fio da sincronização ao vivo: o servidor guarda o desenho no formato nativo salvo (JSON de `serializeCadDocument`)
 // e os deltas do kernel usam os nomes do documento em memória. A única diferença de nomes entre os dois é
-// `units` (memória) × `unit` (arquivo); as coleções (entities, layers, dimensionStyles, blocks, layouts, alignments) coincidem.
+// `units` (memória) × `unit` (arquivo); as coleções (entities, layers, dimensionStyles, blocks, layouts, alignments, platforms) coincidem.
 
 const MEMORY_TO_FILE: Readonly<Record<string, string>> = { units: "unit" };
 const FILE_TO_MEMORY: Readonly<Record<string, string>> = { unit: "units" };
@@ -51,7 +51,8 @@ const ITEM_VALIDATORS: Readonly<Record<string, ItemValidator>> = {
   dimensionStyles: () => undefined,
   blocks: (item) => validateBlockDefinitionItem(item),
   layouts: (item) => validateLayoutItem(item),
-  alignments: (item) => validateAlignmentItem(item)
+  alignments: (item) => validateAlignmentItem(item),
+  platforms: (item) => validatePlatformItem(item)
 };
 
 function isValidItem(item: DeltaItem, key: "id" | "name", validate: ItemValidator): boolean {

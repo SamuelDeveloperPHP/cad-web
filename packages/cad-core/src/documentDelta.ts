@@ -48,7 +48,9 @@ const COLLECTIONS: ReadonlyArray<readonly [name: string, key: "id" | "name"]> = 
   ["blocks", "name"],
   ["layouts", "id"],
   // O alinhamento inteiro é uma unidade (traçado, greide e seção-tipo).
-  ["alignments", "id"]
+  ["alignments", "id"],
+  // A plataforma inteira (contorno, cota e taludes) é uma unidade.
+  ["platforms", "id"]
 ];
 const COLLECTION_NAMES = new Set(COLLECTIONS.map(([name]) => name));
 

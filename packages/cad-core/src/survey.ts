@@ -162,6 +162,15 @@ export function translateDocumentToUtm(document: CadDocument): CadDocument {
           }))
         }
       : {}),
+    ...(document.platforms !== undefined
+      ? {
+          platforms: document.platforms.map((platform) => ({
+            ...platform,
+            outline: platform.outline.map(shift),
+            drawing: platform.drawing.tableOrigin === undefined ? platform.drawing : { ...platform.drawing, tableOrigin: shift(platform.drawing.tableOrigin) }
+          }))
+        }
+      : {}),
     ...(document.layouts !== undefined
       ? {
           layouts: document.layouts.map((layout) => ({

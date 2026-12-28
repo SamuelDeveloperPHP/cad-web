@@ -1,4 +1,5 @@
 import type { BlockDefinition, CadDocument, CadEntity, CadLayer, CadLayout } from "./index";
+import type { CadPlatform } from "./platforms";
 import type { CadAlignment } from "./roadway";
 import { stableStringify } from "./jsonStable";
 
@@ -17,6 +18,8 @@ export type MergeConflict = Readonly<{
   layout?: Readonly<{ base?: CadLayout; ours?: CadLayout; theirs?: CadLayout }>;
   // Conflito num alinhamento inteiro.
   alignment?: Readonly<{ base?: CadAlignment; ours?: CadAlignment; theirs?: CadAlignment }>;
+  // Conflito numa plataforma de terraplanagem inteira.
+  platform?: Readonly<{ base?: CadPlatform; ours?: CadPlatform; theirs?: CadPlatform }>;
 }>;
 
 /** Resultado do merge: documento mesclado (ou null quando ha conflitos). */
@@ -129,6 +132,8 @@ export function mergeDocuments(
   conflicts.push(...layoutMerge.conflicts);
   const alignmentMerge = mergeAlignments(base.alignments ?? [], ours.alignments ?? [], theirs.alignments ?? []);
   conflicts.push(...alignmentMerge.conflicts);
+  const platformMerge = mergePlatforms(base.platforms ?? [], ours.platforms ?? [], theirs.platforms ?? []);
+  conflicts.push(...platformMerge.conflicts);
 
   if (conflicts.length > 0) {
     return { merged: null, conflicts };
@@ -156,7 +161,9 @@ export function mergeDocuments(
   const withoutLayouts: CadDocument = { ...ours, layers: mergedLayers, entities: mergedEntities };
   const withLayouts: CadDocument = ours.layouts === undefined && theirs.layouts === undefined ? withoutLayouts : { ...withoutLayouts, layouts: layoutMerge.layouts };
   const { alignments: _alignments, ...withoutAlignments } = withLayouts;
-  const merged: CadDocument = alignmentMerge.alignments.length === 0 ? withoutAlignments : { ...withoutAlignments, alignments: alignmentMerge.alignments };
+  const withAlignments: CadDocument = alignmentMerge.alignments.length === 0 ? withoutAlignments : { ...withoutAlignments, alignments: alignmentMerge.alignments };
+  const { platforms: _platforms, ...withoutPlatforms } = withAlignments;
+  const merged: CadDocument = platformMerge.items.length === 0 ? withoutPlatforms : { ...withoutPlatforms, platforms: platformMerge.items };
 
   if (ours.blocks !== undefined || theirs.blocks !== undefined) {
     const mergedBlocks = unionBy<BlockDefinition>(
@@ -168,6 +175,41 @@ export function mergeDocuments(
   }
 
   return { merged, conflicts: [] };
+}
+
+/** Merge 3-vias das plataformas por id, cada uma como unidade inteira (mesma regra dos alinhamentos). */
+function mergePlatforms(
+  base: ReadonlyArray<CadPlatform>,
+  ours: ReadonlyArray<CadPlatform>,
+  theirs: ReadonlyArray<CadPlatform>
+): Readonly<{ items: ReadonlyArray<CadPlatform>; conflicts: ReadonlyArray<MergeConflict> }> {
+  const baseMap = new Map(base.map((item) => [item.id, item]));
+  const oursMap = new Map(ours.map((item) => [item.id, item]));
+  const theirsMap = new Map(theirs.map((item) => [item.id, item]));
+  const items: CadPlatform[] = [];
+  const conflicts: MergeConflict[] = [];
+
+  for (const id of new Set([...oursMap.keys(), ...theirsMap.keys()])) {
+    const be = baseMap.get(id);
+    const oe = oursMap.get(id);
+    const te = theirsMap.get(id);
+
+    if (oe !== undefined && te !== undefined) {
+      if (equal(oe, te)) items.push(oe);
+      else if (be === undefined) conflicts.push({ entityId: id, kind: "added-both", platform: { ours: oe, theirs: te } });
+      else if (equal(be, oe)) items.push(te);
+      else if (equal(be, te)) items.push(oe);
+      else conflicts.push({ entityId: id, kind: "modified-both", platform: { base: be, ours: oe, theirs: te } });
+      continue;
+    }
+
+    const only = (oe ?? te)!;
+
+    if (be === undefined) items.push(only);
+    else if (!equal(be, only)) conflicts.push({ entityId: id, kind: "modified-deleted", platform: { base: be, ...(oe !== undefined ? { ours: oe } : { theirs: te! }) } });
+  }
+
+  return { items, conflicts };
 }
 
 /** Merge 3-vias dos alinhamentos por id, cada um como unidade (mesma regra dos layouts). */

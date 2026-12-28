@@ -59,6 +59,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 6.4.1 ✅ | Volumes avançados           | Correção de curvatura (Pappus), camadas de material, distâncias de transporte (DMT), talude aberto e volume terreno × terreno | cad-geometry, cad-core, cad-io, web-ui |
 | 6.4.2 ✅ | Camadas do levantamento    | Um levantamento por camada na importação e escolha das camadas do terreno em alinhamento, curvas, volume entre superfícies, tabelas e cotas | cad-core, cad-tools, cad-io, web-ui |
 | 6.5 ✅ | Cotas de nível e inclinação   | Cota de elevação, declividade em porcentagem e tabela de coordenadas                                | cad-geometry, cad-core, cad-tools           |
+| 6.6 ✅ | Plataformas de terraplanagem | Contorno, cota (horizontal, inclinada ou por três vértices), taludes de corte e aterro com bermas, linhas de pé e crista e volume contra o terreno | cad-geometry, cad-core, cad-io, web-ui |
 
 ## Fase 4 — Plotagem e entrega
 

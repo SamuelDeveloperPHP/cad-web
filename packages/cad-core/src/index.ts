@@ -350,6 +350,8 @@ export type CadDocument = Readonly<{
   georeference?: GeoReference;
   // Alinhamentos (eixos de projeto) com greide e seção-tipo; ausente em documentos sem nenhum.
   alignments?: ReadonlyArray<import("./roadway").CadAlignment>;
+  // Plataformas de terraplanagem (contorno, cota, taludes); ausente em documentos sem nenhuma.
+  platforms?: ReadonlyArray<import("./platforms").CadPlatform>;
 }>;
 
 // O ponto (0,0) do desenho está em (originEasting, originNorthing) do fuso `zone`, em metros, no datum indicado.
@@ -368,6 +370,7 @@ export * from "./survey";
 export * from "./surfaceVolumes";
 export * from "./roadway";
 export * from "./roadwayDrawing";
+export * from "./platforms";
 export * from "./documentTemplate";
 export * from "./templateCatalog";
 export * from "./sheet";
