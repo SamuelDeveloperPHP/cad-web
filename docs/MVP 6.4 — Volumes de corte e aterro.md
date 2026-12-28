@@ -39,9 +39,11 @@ Volumes de terraplenagem entre o terreno do levantamento e o projeto (greide + s
 
 ## Limites conhecidos
 
+Os itens abaixo, exceto o primeiro, foram resolvidos no [MVP 6.4.1 — Volumes avançados](MVP%206.4.1%20—%20Volumes%20avançados.md).
+
 - **Não conferido** contra Civil 3D (ou outro software de referência) nem com dados de campo reais.
-- Sem correção de curvatura (Pappus): em curvas, o volume usa o comprimento medido no eixo.
-- Um único material: sem categorias de solo/rocha, um fator de homogeneização para o trecho inteiro.
-- O diagrama de massas não calcula distâncias médias de transporte nem a distribuição entre cortes e aterros.
-- Onde o talude não alcança o terreno, a área (e o volume) fica subestimada; a seção é avisada e marcada no CSV.
-- Volume entre dois levantamentos (terreno × terreno) não faz parte: o projeto é sempre greide + seção-tipo.
+- ~~Sem correção de curvatura (Pappus)~~ — resolvido no 6.4.1.
+- ~~Um único material~~ — resolvido no 6.4.1 (camadas de material, cada uma com os seus fatores).
+- ~~Sem distâncias médias de transporte nem distribuição entre cortes e aterros~~ — resolvido no 6.4.1 (DMT, momentos, bota-fora e empréstimo).
+- ~~Onde o talude não alcança o terreno, o volume fica subestimado~~ — resolvido no 6.4.1 (faixa alargada sozinha, motivo da seção aberta e prolongamento opcional do terreno).
+- ~~Volume entre dois levantamentos (terreno × terreno)~~ — resolvido no 6.4.1.
