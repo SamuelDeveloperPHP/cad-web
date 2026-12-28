@@ -7,9 +7,11 @@ import {
   gradeElevationAt,
   gradeSlopes,
   sectionElevationAt,
+  flattenAlignment,
   segmentLength,
   validateGradeLine,
   verticalCurves,
+  type AlignmentSegment,
   type LevelReference,
   type Point2D,
   type SectionPoint,
@@ -106,6 +108,14 @@ const textHeightFor = (document: CadDocument, scale: number): number => convertU
 // Planta
 // ------------------------------------------------------------------------------------------------
 
+/** Nome do ponto notável na emenda entre dois trechos: TS/SC/CS/ST nas espirais, PC/PT nos arcos e PI nas retas. */
+function jointName(before: AlignmentSegment["type"], after: AlignmentSegment["type"]): string {
+  if (before === "line") return after === "spiral" ? "TS" : after === "arc" ? "PC" : "PI";
+  if (before === "spiral") return after === "line" ? "ST" : after === "arc" ? "SC" : "SS";
+
+  return after === "line" ? "PT" : after === "spiral" ? "CS" : "PCC";
+}
+
 function drawPlan(sheet: Sheet, document: CadDocument, alignment: CadAlignment, analysis: AlignmentAnalysis): void {
   const perMeter = convertUnit(1, "m", document.units);
   const h = sheet.textHeight;
@@ -113,9 +123,12 @@ function drawPlan(sheet: Sheet, document: CadDocument, alignment: CadAlignment, 
   for (const segment of alignment.segments) {
     if (segment.type === "line") {
       sheet.line("axis", segment.start, segment.end);
-    } else {
+    } else if (segment.type === "arc") {
       const { center, radius, startAngle, endAngle, clockwise } = segment;
       sheet.add("axis", { type: "arc", center, radius, startAngle, endAngle, clockwise });
+    } else {
+      // A espiral vira polilinha (flecha de 1 cm no terreno).
+      sheet.polyline("axis", flattenAlignment([segment], 0.01 * convertUnit(1, "m", document.units)).points);
     }
   }
 
@@ -150,7 +163,7 @@ function drawPlan(sheet: Sheet, document: CadDocument, alignment: CadAlignment, 
   alignmentJointDistances(alignment.segments).forEach((distance, index) => {
     const before = alignment.segments[index]!;
     const after = alignment.segments[index + 1]!;
-    const name = after.type === "arc" ? (before.type === "arc" ? "PCC" : "PC") : before.type === "arc" ? "PT" : "PI";
+    const name = jointName(before.type, after.type);
     const { point, left } = alignmentPointAt(alignment.segments, distance);
     const right = { x: -left.x, y: -left.y };
     sheet.line("stations", point, { x: point.x + right.x * 1.5 * h, y: point.y + right.y * 1.5 * h });
@@ -169,6 +182,11 @@ function drawPlan(sheet: Sheet, document: CadDocument, alignment: CadAlignment, 
 // ------------------------------------------------------------------------------------------------
 
 const PROFILE_ROWS = ["ESTACA", "COTA TERRENO", "COTA PROJETO", "CORTE (+) / ATERRO (−)", "RAMPA", "ALINHAMENTO"] as const;
+// Linhas extras do quadro quando há superelevação ou superlargura (abaixo do alinhamento).
+const PLATFORM_ROWS = ["SUPERELEV. ESQ. (%)", "SUPERELEV. DIR. (%)", "SUPERLARG. ESQ. (m)", "SUPERLARG. DIR. (m)"] as const;
+
+/** Nomes das linhas do quadro do perfil deste alinhamento. */
+const profileRowNames = (analysis: AlignmentAnalysis): ReadonlyArray<string> => (analysis.platform.length > 0 ? [...PROFILE_ROWS, ...PLATFORM_ROWS] : PROFILE_ROWS);
 const PROFILE_ROW_HEIGHT = 6;
 
 /** Menor passo "redondo" de cota que deixa as linhas afastadas o bastante. */
@@ -210,7 +228,10 @@ function drawProfile(sheet: Sheet, document: CadDocument, alignment: CadAlignmen
   const y = (z: number): number => origin.y - (z - datum) * vertical;
   const right = x(analysis.endStation);
   const rowHeight = PROFILE_ROW_HEIGHT * h;
-  const bottom = origin.y + rowHeight * PROFILE_ROWS.length;
+  const rowNames = profileRowNames(analysis);
+  const bottom = origin.y + rowHeight * rowNames.length;
+  // Fim da linha do alinhamento (a última das linhas básicas).
+  const alignmentBottom = origin.y + rowHeight * PROFILE_ROWS.length;
   const labelWidth = sheet.width("CORTE (+) / ATERRO (−)") + 2 * h;
   const left = origin.x - labelWidth;
 
@@ -225,7 +246,7 @@ function drawProfile(sheet: Sheet, document: CadDocument, alignment: CadAlignmen
 
   sheet.line("frame", { x: origin.x, y: y(top) }, { x: origin.x, y: bottom });
   sheet.line("frame", { x: right, y: y(top) }, { x: right, y: bottom });
-  PROFILE_ROWS.forEach((name, index) => {
+  rowNames.forEach((name, index) => {
     const lineY = origin.y + rowHeight * (index + 1);
     sheet.line("frame", { x: left, y: lineY }, { x: right, y: lineY });
     sheet.text("text", { x: left + h, y: lineY - rowHeight / 2 }, name);
@@ -247,6 +268,15 @@ function drawProfile(sheet: Sheet, document: CadDocument, alignment: CadAlignmen
     if (row.ground !== null) value(1, number(row.ground));
     if (row.design !== null) value(2, number(row.design));
     if (row.difference !== null) value(3, `${row.difference > 0 ? "+" : ""}${number(row.difference)}`);
+
+    const platform = analysis.platform[analysis.rows.indexOf(row)];
+
+    if (platform !== undefined) {
+      value(6, number(platform.leftSlope));
+      value(7, number(platform.rightSlope));
+      value(8, number(platform.leftWidening));
+      value(9, number(platform.rightWidening));
+    }
   }
 
   // Terreno.
@@ -308,8 +338,13 @@ function drawProfile(sheet: Sheet, document: CadDocument, alignment: CadAlignmen
     const a = origin.x + distance;
     const b = a + length;
     distance += length;
-    sheet.line("frame", { x: b, y: origin.y + rowHeight * 5 }, { x: b, y: bottom });
-    const content = segment.type === "arc" ? `R=${number(segment.radius / perMeter)}\nD=${number(length / perMeter)}` : `T=${number(length / perMeter)}`;
+    sheet.line("frame", { x: b, y: origin.y + rowHeight * 5 }, { x: b, y: alignmentBottom });
+    const content =
+      segment.type === "arc"
+        ? `R=${number(segment.radius / perMeter)}\nD=${number(length / perMeter)}`
+        : segment.type === "spiral"
+          ? `Ls=${number(length / perMeter)}`
+          : `T=${number(length / perMeter)}`;
 
     if (length >= sheet.width(content.split("\n")[0]!)) sheet.text("text", { x: (a + b) / 2, y: rowY(5) }, content, { align: "center" });
   }
@@ -389,7 +424,7 @@ function drawSections(sheet: Sheet, document: CadDocument, alignment: CadAlignme
       // Afastamento e cota nas bordas da plataforma e nos off-sets.
       const points = section.design.points;
       const marks = new Set<SectionPoint>([points[0]!, points[points.length - 1]!]);
-      for (const offset of [-alignment.template.leftWidth, 0, alignment.template.rightWidth]) {
+      for (const offset of [-section.platform.leftWidth, 0, section.platform.rightWidth]) {
         const found = points.find((p) => Math.abs(p.offset - offset) < 1e-6);
         if (found !== undefined) marks.add(found);
       }
@@ -411,7 +446,14 @@ function drawSections(sheet: Sheet, document: CadDocument, alignment: CadAlignme
       .join("   ");
     const top = base - (span + 0.5) * u - h;
     const lines = [title, cotas];
-    if (section.design !== null) lines.push(`Corte ${number(section.cutArea)} m²   Aterro ${number(section.fillArea)} m²`);
+    if (section.design !== null) {
+      const { platform } = section;
+      const banked = Math.abs(platform.leftSlope - alignment.template.crossSlope) > 1e-6 || Math.abs(platform.rightSlope - alignment.template.crossSlope) > 1e-6;
+
+      if (banked) lines.push(`Inclin. E ${number(platform.leftSlope)} %   D ${number(platform.rightSlope)} %`);
+      if (platform.leftWidening > 1e-6 || platform.rightWidening > 1e-6) lines.push(`Superlargura E ${number(platform.leftWidening)}   D ${number(platform.rightWidening)} m`);
+      lines.push(`Corte ${number(section.cutArea)} m²   Aterro ${number(section.fillArea)} m²`);
+    }
     sheet.text("sectionText", { x: center, y: top }, lines.join("\n"), { align: "center", valign: "bottom" });
   });
 }
@@ -641,7 +683,7 @@ export function planAlignmentDrawing(document: CadDocument, alignment: CadAlignm
   }
 
   if (groups.includes("sections")) {
-    const below = { x: profileOrigin.x, y: profileOrigin.y + (PROFILE_ROW_HEIGHT * PROFILE_ROWS.length + 12) * profileText };
+    const below = { x: profileOrigin.x, y: profileOrigin.y + (PROFILE_ROW_HEIGHT * profileRowNames(analysis).length + 12) * profileText };
     const origin = anchorOrigin(document, alignment.id, "sections", drawing.sectionsOrigin) ?? below;
     const sheet = new Sheet(groupPrefix(alignment.id, "sections"), layerIds, sectionText);
     drawSections(sheet, document, alignment, analysis, origin);

@@ -370,6 +370,7 @@ export * from "./survey";
 export * from "./surfaceVolumes";
 export * from "./roadway";
 export * from "./roadwayDrawing";
+export * from "./roadwayCurves";
 export * from "./platforms";
 export * from "./documentTemplate";
 export * from "./templateCatalog";

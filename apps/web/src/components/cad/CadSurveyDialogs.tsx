@@ -799,6 +799,10 @@ export function CadSurveyDialogs({ cad, onImported }: { cad: CadStore; onImporte
       return <CadAlignmentDialog cad={cad} onClose={close} onDrawn={onImported} />;
     case "volumes":
       return <CadAlignmentDialog cad={cad} onClose={close} onDrawn={onImported} initialTab="volumes" />;
+    case "curves":
+      return <CadAlignmentDialog cad={cad} onClose={close} onDrawn={onImported} initialTab="curves" />;
+    case "superelevation":
+      return <CadAlignmentDialog cad={cad} onClose={close} onDrawn={onImported} initialTab="super" />;
     case "coordinates":
       return <CadCoordinateTableDialog cad={cad} onClose={close} />;
     case "surfaceVolume":

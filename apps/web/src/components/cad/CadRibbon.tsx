@@ -55,6 +55,8 @@ import {
   MapPin,
   Mountain,
   Shovel,
+  CornerUpRight,
+  Gauge,
   ChartArea,
   TrendingUp,
   Table,
@@ -375,6 +377,14 @@ export function CadRibbon(props: CadRibbonProps) {
               <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("alignment")} title="Alinhamento, perfil longitudinal e seções transversais (ALINHAMENTO)">
                 <Route size={20} />
                 <span>Alinhamento</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("curves")} title="Curvas horizontais com espirais de transição (clotoide) por PI (TRANSICAO)">
+                <CornerUpRight size={20} />
+                <span>Transições</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("superelevation")} title="Superelevação e superlargura por estaca (SUPERELEVACAO)">
+                <Gauge size={20} />
+                <span>Superelev.</span>
               </button>
               <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("volumes")} title="Volumes de corte e aterro e diagrama de massas (VOLUMES)">
                 <ChartArea size={20} />

@@ -1,5 +1,6 @@
 import {
   alignmentCurvatureAt,
+  alignmentCurves,
   alignmentJointDistances,
   alignmentLength,
   alignmentPointAt,
@@ -18,12 +19,26 @@ import {
   sectionAreaDetails,
   sectionElevationAt,
   sectionMaterialCuts,
+  setAlignmentCurve,
+  stationSection,
+  mergeSuperelevationRamps,
+  mergeWidening,
+  superelevationRamp,
+  wideningRamp,
+  validateSuperelevation,
+  validateWidening,
   validateGradeLine,
   validateEarthworkSettings,
   validateSectionTemplate,
   type AlignmentSegment,
   type AreaMoment,
+  type AlignmentCurve,
+  type CurveSpec,
   type DesignSection,
+  type StationSection,
+  type SuperelevationPivot,
+  type SuperelevationSettings,
+  type WideningPoint,
   type SideKind,
   type EarthworkResult,
   type EarthworkSection,
@@ -102,6 +117,9 @@ export type CadAlignment = Readonly<{
   drawing: AlignmentDrawingSettings;
   // Método e fatores dos volumes; ausente nos alinhamentos antigos (vale DEFAULT_EARTHWORK).
   earthwork?: EarthworkSettings;
+  // Superelevação e superlargura por estaca; ausentes = a seção-tipo vale em todo o eixo (alinhamentos antigos).
+  superelevation?: SuperelevationSettings;
+  widening?: ReadonlyArray<WideningPoint>;
 }>;
 
 export const DEFAULT_SECTION_TEMPLATE: SectionTemplate = { leftWidth: 5, rightWidth: 5, crossSlope: 2, cutSlope: 1, fillSlope: 1.5, benchHeight: 0, benchWidth: 0 };
@@ -234,6 +252,13 @@ export function alignmentStations(document: CadDocument, alignment: CadAlignment
     if (extra >= start && extra <= end) stations.push(extra);
   }
 
+  // Onde a superelevação e a superlargura mudam de taxa também merecem seção.
+  if (alignment.sections.atJoints) {
+    for (const point of [...(alignment.superelevation?.points ?? []), ...(alignment.widening ?? [])]) {
+      if (point.station > start && point.station < end) stations.push(point.station);
+    }
+  }
+
   return stations.sort((a, b) => a - b).filter((station, index, all) => index === 0 || station - all[index - 1]! > 0.01);
 }
 
@@ -266,6 +291,8 @@ export type CrossSectionResult = Readonly<{
   fillMoment: number;
   // Corte de cada categoria de material (quando há categorias).
   materials?: ReadonlyArray<AreaMoment>;
+  // Forma da plataforma na estaca (larguras com a superlargura, inclinações e cota do eixo em relação ao greide).
+  platform: StationSection;
   // Faixa efetivamente levantada de cada lado (m), depois do alargamento automático.
   leftSwath: number;
   rightSwath: number;
@@ -275,6 +302,20 @@ export type CrossSectionResult = Readonly<{
   estimated?: boolean;
 }>;
 
+// Superelevação e superlargura numa estaca do quadro: inclinações, larguras e cotas do eixo e das bordas.
+export type PlatformRow = Readonly<{
+  station: number;
+  leftSlope: number;
+  rightSlope: number;
+  leftWidening: number;
+  rightWidening: number;
+  leftWidth: number;
+  rightWidth: number;
+  axis: number | null;
+  leftEdge: number | null;
+  rightEdge: number | null;
+}>;
+
 export type AlignmentAnalysis = Readonly<{
   length: number;
   startStation: number;
@@ -282,6 +323,8 @@ export type AlignmentAnalysis = Readonly<{
   // Terreno ao longo do eixo, com `distance` = estaca em metros.
   profile: ProfileRuns;
   rows: ReadonlyArray<StationRow>;
+  // Vazio quando o alinhamento não tem superelevação nem superlargura.
+  platform: ReadonlyArray<PlatformRow>;
   sections: ReadonlyArray<CrossSectionResult>;
   // Volumes entre as seções; null quando as seções não foram calculadas.
   earthwork: EarthworkResult | null;
@@ -314,6 +357,14 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
   const templateError = validateSectionTemplate(alignment.template);
   if (templateError !== null) warnings.push(templateError);
 
+  // Tabelas com defeito não valem: o cálculo segue com a seção-tipo e o motivo é avisado.
+  const superelevationError = alignment.superelevation === undefined ? null : validateSuperelevation(alignment.superelevation);
+  const wideningError = alignment.widening === undefined ? null : validateWidening(alignment.widening);
+  if (superelevationError !== null) warnings.push(superelevationError);
+  if (wideningError !== null) warnings.push(wideningError);
+  const superelevation = superelevationError === null ? alignment.superelevation : undefined;
+  const widening = wideningError === null ? alignment.widening : undefined;
+
   const stations = alignmentStations(document, alignment);
   const rows: StationRow[] = stations.map((station) => {
     const ground = profileElevationAt(profile, station);
@@ -321,6 +372,27 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
 
     return { station, ground, design, difference: ground !== null && design !== null ? ground - design : null };
   });
+
+  const platformRows: PlatformRow[] =
+    superelevation !== undefined || (widening?.length ?? 0) > 0
+      ? rows.map((row) => {
+          const platform = stationSection(alignment.template, superelevation, widening, row.station);
+          const axis = row.design === null ? null : row.design + platform.lift;
+
+          return {
+            station: row.station,
+            leftSlope: platform.leftSlope,
+            rightSlope: platform.rightSlope,
+            leftWidening: platform.leftWidening,
+            rightWidening: platform.rightWidening,
+            leftWidth: platform.leftWidth,
+            rightWidth: platform.rightWidth,
+            axis,
+            leftEdge: axis === null ? null : axis - platform.leftFall * platform.leftWidth,
+            rightEdge: axis === null ? null : axis - platform.rightFall * platform.rightWidth
+          };
+        })
+      : [];
 
   if (profile.length === 0 && surface.triangleIds.length > 0) warnings.push("O eixo não passa sobre a superfície.");
   else if (rows.some((row) => row.ground === null)) warnings.push("Há estacas fora da superfície levantada (sem cota de terreno).");
@@ -337,7 +409,10 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
   const settings = settingsError === null ? chosen : DEFAULT_EARTHWORK;
   const categories = settings.materials !== undefined && settings.materials.length > 0 ? settings.materials : null;
 
-  const sectionAt = (station: number, ground: number | null, designElevation: number | null): CrossSectionResult => {
+  const sectionAt = (station: number, ground: number | null, gradeElevation: number | null): CrossSectionResult => {
+    // A cota do greide é a do eixo de giro; a do eixo sobe ou desce conforme a superelevação.
+    const platform = stationSection(alignment.template, superelevation, widening, station);
+    const designElevation = gradeElevation === null ? null : gradeElevation + platform.lift;
     const position = alignmentPointAt(alignment.segments, (station - start) * perMeter);
     const at = (offset: number): Point2D => ({ x: position.point.x - position.left.x * offset * perMeter, y: position.point.y - position.left.y * offset * perMeter });
     const sample = (left: number, right: number): SectionPoint[] => {
@@ -351,7 +426,7 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
       return run.map((point) => ({ offset: point.distance - left, z: point.z }));
     };
     const designOf = (terrain: ReadonlyArray<SectionPoint>): DesignSection | null =>
-      designElevation !== null && templateError === null && sectionElevationAt(terrain, 0) !== null ? designCrossSection(terrain, designElevation, alignment.template) : null;
+      designElevation !== null && templateError === null && sectionElevationAt(terrain, 0) !== null ? designCrossSection(terrain, designElevation, alignment.template, platform) : null;
 
     let left = leftSwath;
     let right = rightSwath;
@@ -412,6 +487,7 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
       cutMoment: details.cutMoment,
       fillMoment: details.fillMoment,
       ...(materials !== undefined ? { materials } : {}),
+      platform,
       leftSwath: left,
       rightSwath: right,
       ...(leftReason !== undefined || rightReason !== undefined ? { open: { ...(leftReason !== undefined ? { left: leftReason } : {}), ...(rightReason !== undefined ? { right: rightReason } : {}) } } : {}),
@@ -473,12 +549,12 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
     }
     if (earthwork.fallbacks > 0) warnings.push(`Em ${earthwork.fallbacks} trecho(s) não há seção do meio: o volume saiu pela média das áreas.`);
     if (earthwork.curvatureSkipped > 0) warnings.push(`Em ${earthwork.curvatureSkipped} trecho(s) em curva não foi possível aplicar a correção de curvatura.`);
-    if (settings.curvature === true && sections.some((section) => section.design !== null) && !alignment.segments.some((segment) => segment.type === "arc")) {
-      warnings.push("A correção de curvatura está ligada, mas o eixo não tem trechos em arco (splines e polilinhas valem como retas).");
+    if (settings.curvature === true && sections.some((section) => section.design !== null) && !alignment.segments.some((segment) => segment.type !== "line")) {
+      warnings.push("A correção de curvatura está ligada, mas o eixo não tem trechos em arco ou espiral (splines e polilinhas valem como retas).");
     }
   }
 
-  return { length, startStation: start, endStation: end, profile, rows, sections, earthwork, terrain: report, warnings: [...new Set(warnings)] };
+  return { length, startStation: start, endStation: end, profile, rows, platform: platformRows, sections, earthwork, terrain: report, warnings: [...new Set(warnings)] };
 }
 
 /** Greide que acompanha o terreno, com um PIV a cada `spacing` metros (ponto de partida para editar). */
