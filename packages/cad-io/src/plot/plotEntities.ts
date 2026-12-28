@@ -97,6 +97,8 @@ function intersects(a: BoundingBox, b: BoundingBox): boolean {
 export type PagePainterOptions = Readonly<{
   // Camadas congeladas só nesta página (as janelas de layout podem congelar camadas do modelo).
   hiddenLayerIds?: ReadonlySet<string>;
+  // Parte do modelo a desenhar, quando não é a do recorte retangular da página (janela de layout com contorno girado).
+  visibleWindow?: BoundingBox;
 }>;
 
 export class PagePainter {
@@ -117,7 +119,7 @@ export class PagePainter {
     this.hiddenLayerIds = options.hiddenLayerIds ?? new Set();
     // A janela visível cobre a área recortada (em escala fixa com ladrilhos o recorte pode ser menor que a janela).
     const { clip, scale, offsetX, offsetY, window } = page;
-    this.visibleWindow = {
+    this.visibleWindow = options.visibleWindow ?? {
       minX: window.minX + (clip.x - offsetX) / scale,
       minY: window.minY + (clip.y - offsetY) / scale,
       maxX: window.minX + (clip.x + clip.width - offsetX) / scale,

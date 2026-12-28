@@ -1,4 +1,4 @@
-import { findLayout, viewportModelWindow, viewportPaperPerUnit, type CadDocument, type RectangleEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { findLayout, viewportAnchor, viewportAsPolyline, viewportModelWindow, viewportOutline, viewportPaperPerUnit, type CadDocument, type ViewportEntity } from "@cad-web/cad-core";
 import { PdfDocument, type PdfPage } from "./pdfWriter";
 import { PagePainter } from "./plotEntities";
 import { DEFAULT_PLOT_LAYOUT, planPlot, type PlotArea, type PlotLayout, type PlotPage } from "./plotPages";
@@ -133,22 +133,37 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
   const mmPerUnit = viewportPaperPerUnit({ scale: 1 }, document.units);
 
   for (const viewport of viewports) {
-    const window = viewportModelWindow(viewport, document.units);
+    const anchor = viewportAnchor(viewport);
+    const twist = viewport.twist ?? 0;
+    // O centro do modelo cai na âncora; o giro da vista vem de uma matriz em volta dela (o recorte fica de fora dela).
     const viewportPage: PlotPage = {
       label: page.label,
       widthMm: page.widthMm,
       heightMm: page.heightMm,
-      window,
+      window: { minX: viewport.center.x, minY: viewport.center.y, maxX: viewport.center.x, maxY: viewport.center.y },
       scale: viewport.scale * mmPerUnit,
-      offsetX: viewport.x,
-      offsetY: viewport.y,
+      offsetX: anchor.x,
+      offsetY: anchor.y,
       clip: { x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height }
     };
-    const painter = new PagePainter(document, viewportPage, pdfPage, style, { hiddenLayerIds: new Set(viewport.frozenLayerIds ?? []) });
+    const painter = new PagePainter(document, viewportPage, pdfPage, style, { hiddenLayerIds: new Set(viewport.frozenLayerIds ?? []), visibleWindow: viewportModelWindow(viewport, document.units) });
 
     pdfPage.save();
-    pdfPage.rect(viewport.x, page.heightMm - viewport.y - viewport.height, viewport.width, viewport.height);
+    viewportOutline(viewport).forEach((vertex, index) => {
+      if (index === 0) pdfPage.moveTo(vertex.x, page.heightMm - vertex.y);
+      else pdfPage.lineTo(vertex.x, page.heightMm - vertex.y);
+    });
+    pdfPage.closePath();
     pdfPage.clip();
+
+    if (twist !== 0) {
+      // Y do papel do PDF é para cima: o giro (Y para baixo) vira o giro oposto em volta da âncora.
+      const pivotX = anchor.x;
+      const pivotY = page.heightMm - anchor.y;
+      const cos = Math.cos(twist);
+      const sin = Math.sin(twist);
+      pdfPage.concat(cos, -sin, sin, cos, pivotX - cos * pivotX - sin * pivotY, pivotY + sin * pivotX - cos * pivotY);
+    }
 
     for (const entity of document.entities) {
       painter.addEntity(entity);
@@ -166,8 +181,8 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
 
   for (const viewport of viewports) {
     if (viewport.showFrame === false) continue;
-    const frame: RectangleEntity = { id: `${viewport.id}~moldura`, type: "rectangle", layerId: viewport.layerId, x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height, ...(viewport.color !== undefined ? { color: viewport.color } : {}), ...(viewport.lineThickness !== undefined ? { lineThickness: viewport.lineThickness } : {}), ...(viewport.lineType !== undefined ? { lineType: viewport.lineType } : {}) };
-    frames.addEntity(frame);
+    const { id: _id, ...frame } = viewportAsPolyline(viewport);
+    frames.addEntity({ ...frame, id: `${viewport.id}~moldura`, ...(viewport.color !== undefined ? { color: viewport.color } : {}), ...(viewport.lineThickness !== undefined ? { lineThickness: viewport.lineThickness } : {}), ...(viewport.lineType !== undefined ? { lineType: viewport.lineType } : {}) });
   }
 
   frames.flush();

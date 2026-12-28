@@ -1,4 +1,4 @@
-import { addSheetToDocument, createEmptyDocument, createLayout, type CadDocument, type CadEntity } from "@cad-web/cad-core";
+import { addSheetToDocument, createEmptyDocument, createLayout, viewportAnchor, viewportOutline, withViewportOutline, type CadDocument, type CadEntity, type ViewportEntity } from "@cad-web/cad-core";
 import { unzlibSync } from "fflate";
 import { writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -338,6 +338,35 @@ describe("layouts no PDF", () => {
     const noFrame = inspectPdf((await createPlotPdf(documentWithLayout({ showFrame: false }), { area: { kind: "layouts" } }))!.bytes).contents[0]!;
     // A moldura é um retângulo fechado (quatro segmentos e "h") desenhado por último; sem ela, há um traçado a menos.
     expect((withFrame.match(/\nS\n/g) ?? []).length).toBe((noFrame.match(/\nS\n/g) ?? []).length + 1);
+  });
+
+  it("janela poligonal recorta pelo contorno (m, l, h, W n) e a vista girada usa a matriz em volta da âncora", async () => {
+    const plain = documentWithLayout();
+    const vp = plain.layouts![0]!.entities.find((entity) => entity.id === "vp") as ViewportEntity;
+    const triangle = withViewportOutline(vp, [{ x: vp.x, y: vp.y }, { x: vp.x + vp.width, y: vp.y }, { x: vp.x + vp.width / 2, y: vp.y + vp.height }]);
+    const content = inspectPdf((await createPlotPdf(documentWithLayout(triangle), { area: { kind: "layouts" } }))!.bytes).contents[0]!;
+
+    // O contorno triangular vira um caminho de 3 vértices fechado e usado como recorte.
+    expect(/[\d.-]+ [\d.-]+ m\n[\d.-]+ [\d.-]+ l\n[\d.-]+ [\d.-]+ l\nh\nW n\n/.test(content)).toBe(true);
+    // Só a matriz de milímetros da página: sem giro, não há outra.
+    expect((content.match(/ cm\n/g) ?? []).length).toBe(1);
+
+    const turned = withViewportOutline({ ...vp, twist: Math.PI / 2 }, [...(viewportOutline(vp) as Array<{ x: number; y: number }>)]);
+    const twisted = inspectPdf((await createPlotPdf(documentWithLayout(turned), { area: { kind: "layouts" } }))!.bytes).contents[0]!;
+    const matrices = [...twisted.matchAll(/([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) cm\n/g)];
+    expect(matrices).toHaveLength(2);
+    const [a, b, c, d, e, f] = matrices[1]!.slice(1).map(Number) as [number, number, number, number, number, number];
+    const anchor = viewportAnchor(vp);
+    const apply = (x: number, y: number) => ({ x: a * x + c * y + e, y: b * x + d * y + f });
+
+    // A âncora (centro do modelo) é o ponto fixo da matriz, e o giro de 90° leva (80, 40) de papel para (-40, -80) no PDF.
+    const fixed = apply(anchor.x, 297 - anchor.y);
+    expect(fixed.x).toBeCloseTo(anchor.x, 6);
+    expect(fixed.y).toBeCloseTo(297 - anchor.y, 6);
+    const origin = apply(0, 0);
+    const moved = apply(80, -40);
+    expect(moved.x - origin.x).toBeCloseTo(-40, 6);
+    expect(moved.y - origin.y).toBeCloseTo(-80, 6);
   });
 
   it("escolhe layouts por id e avisa quando não há nenhum", async () => {

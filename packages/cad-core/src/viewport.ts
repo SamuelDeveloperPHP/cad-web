@@ -1,67 +1,193 @@
-import { boundingBoxContainsPoint, convertUnit, transformPoint, type BoundingBox, type Matrix2D, type Point2D } from "@cad-web/cad-geometry";
-import type { ViewportEntity } from "./index";
+import { boundingBoxContainsPoint, convertUnit, distancePointToSegment, isValidOutline, pointInPolygon, transformPoint, type BoundingBox, type Matrix2D, type Point2D } from "@cad-web/cad-geometry";
+import type { PolylineEntity, ViewportEntity } from "./index";
 
 /**
- * Janela de layout (viewport): geometria e escala. O retângulo mora no papel (mm); o modelo aparece dentro dele
- * na escala `scale` (papel:modelo, adimensional), com `center` (ponto do modelo) no centro do retângulo. As
- * transformações do papel (mover, girar, escalar, espelhar, esticar) só mudam o retângulo: a escala do modelo e o
- * enquadramento continuam os mesmos, e a janela não gira (continua com os lados paralelos ao papel).
+ * Janela de layout (viewport): geometria e escala. O contorno mora no papel (mm): o retângulo x/y/width/height ou, na
+ * janela poligonal, o polígono `clip` (x/y/width/height guardam então a caixa dele). O modelo aparece dentro do
+ * contorno na escala `scale` (papel:modelo, adimensional), com o ponto `center` do modelo no `anchor` do papel (o
+ * centro do retângulo quando não há âncora) e girado de `twist`. As transformações do papel (mover, girar, escalar,
+ * espelhar, esticar) mudam o contorno; girar acrescenta o giro à vista, e editar o contorno não move o conteúdo.
  */
 
 const MIN_SIZE_MM = 1;
+const TWO_PI = Math.PI * 2;
+const EPSILON = 1e-9;
 
 export const VIEWPORT_MIN_SIZE_MM = MIN_SIZE_MM;
 
+function boxOf(points: ReadonlyArray<Point2D>): BoundingBox {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const point of points) {
+    minX = Math.min(minX, point.x);
+    minY = Math.min(minY, point.y);
+    maxX = Math.max(maxX, point.x);
+    maxY = Math.max(maxY, point.y);
+  }
+
+  return { minX, minY, maxX, maxY };
+}
+
+/** A janela é poligonal (tem `clip` com três ou mais vértices). */
+export function isClippedViewport(viewport: Pick<ViewportEntity, "clip">): boolean {
+  return viewport.clip !== undefined && viewport.clip.length >= 3;
+}
+
+/** Vértices do contorno no papel (sentido horário na tela, partindo do canto superior esquerdo, no retângulo). */
+export function viewportOutline(viewport: ViewportEntity): ReadonlyArray<Point2D> {
+  if (isClippedViewport(viewport)) {
+    return viewport.clip!;
+  }
+
+  return [
+    { x: viewport.x, y: viewport.y },
+    { x: viewport.x + viewport.width, y: viewport.y },
+    { x: viewport.x + viewport.width, y: viewport.y + viewport.height },
+    { x: viewport.x, y: viewport.y + viewport.height }
+  ];
+}
+
 export function viewportBoundingBox(viewport: ViewportEntity): BoundingBox {
-  return { minX: viewport.x, minY: viewport.y, maxX: viewport.x + viewport.width, maxY: viewport.y + viewport.height };
+  return isClippedViewport(viewport) ? boxOf(viewport.clip!) : { minX: viewport.x, minY: viewport.y, maxX: viewport.x + viewport.width, maxY: viewport.y + viewport.height };
 }
 
 export function viewportPaperCenter(viewport: ViewportEntity): Point2D {
   return { x: viewport.x + viewport.width / 2, y: viewport.y + viewport.height / 2 };
 }
 
-function withCenter(viewport: ViewportEntity, center: Point2D): ViewportEntity {
-  return { ...viewport, x: center.x - viewport.width / 2, y: center.y - viewport.height / 2 };
+/** Ponto do papel em que o `center` do modelo aparece. */
+export function viewportAnchor(viewport: ViewportEntity): Point2D {
+  return viewport.anchor ?? viewportPaperCenter(viewport);
+}
+
+/** O ponto (papel) está dentro do contorno da janela, bordas incluídas (com folga `tolerance`, em mm). */
+export function viewportContainsPaperPoint(viewport: ViewportEntity, point: Point2D, tolerance = 1e-6): boolean {
+  const box = viewportBoundingBox(viewport);
+
+  if (point.x < box.minX - tolerance || point.x > box.maxX + tolerance || point.y < box.minY - tolerance || point.y > box.maxY + tolerance) {
+    return false;
+  }
+
+  if (!isClippedViewport(viewport)) {
+    return true;
+  }
+
+  const outline = viewport.clip!;
+
+  if (pointInPolygon(point, outline)) {
+    return true;
+  }
+
+  return outline.some((vertex, index) => distancePointToSegment(point, vertex, outline[(index + 1) % outline.length]!) <= tolerance);
+}
+
+/** O contorno da janela como polilinha fechada (seleção, snaps, destaque e desenho da moldura). */
+export function viewportAsPolyline(viewport: ViewportEntity): PolylineEntity {
+  return { id: viewport.id, layerId: viewport.layerId, type: "polyline", points: viewportOutline(viewport).map((point) => ({ ...point })), closed: true };
+}
+
+/** A janela com o contorno `outline` (polígono) e a caixa em dia; âncora, centro, escala e giro ficam como estavam. */
+export function withViewportOutline(viewport: ViewportEntity, outline: ReadonlyArray<Point2D>): ViewportEntity {
+  const box = boxOf(outline);
+  return { ...viewport, clip: outline.map((point) => ({ ...point })), x: box.minX, y: box.minY, width: box.maxX - box.minX, height: box.maxY - box.minY, anchor: viewportAnchor(viewport) };
+}
+
+function reorient(viewport: ViewportEntity, outline: ReadonlyArray<Point2D>, anchor: Point2D, twist: number): ViewportEntity {
+  const next = withViewportOutline(viewport, outline);
+  const normalized = ((twist % TWO_PI) + TWO_PI) % TWO_PI;
+  const { twist: _twist, ...rest } = next;
+  return { ...rest, anchor, ...(Math.min(normalized, TWO_PI - normalized) > EPSILON ? { twist: normalized } : {}) };
+}
+
+function rotatePoint(point: Point2D, pivot: Point2D, angleRadians: number): Point2D {
+  const cos = Math.cos(angleRadians);
+  const sin = Math.sin(angleRadians);
+  const dx = point.x - pivot.x;
+  const dy = point.y - pivot.y;
+  return { x: pivot.x + dx * cos - dy * sin, y: pivot.y + dx * sin + dy * cos };
 }
 
 export function moveViewport(viewport: ViewportEntity, displacement: Point2D): ViewportEntity {
-  return { ...viewport, x: viewport.x + displacement.x, y: viewport.y + displacement.y };
+  const moved = { ...viewport, x: viewport.x + displacement.x, y: viewport.y + displacement.y };
+  const shift = (point: Point2D): Point2D => ({ x: point.x + displacement.x, y: point.y + displacement.y });
+  return {
+    ...moved,
+    ...(viewport.clip === undefined ? {} : { clip: viewport.clip.map(shift) }),
+    ...(viewport.anchor === undefined ? {} : { anchor: shift(viewport.anchor) })
+  };
 }
 
-// Girar a seleção leva o centro da janela em volta do pivô; a janela em si continua paralela ao papel.
+/**
+ * Girar a seleção leva a janela inteira em volta do pivô e gira a vista junto (o modelo continua no mesmo lugar
+ * dentro dela). Um retângulo que gira vira janela poligonal; girar zero não muda nada.
+ */
 export function rotateViewport(viewport: ViewportEntity, pivot: Point2D, angleRadians: number): ViewportEntity {
-  const center = viewportPaperCenter(viewport);
-  const cos = Math.cos(angleRadians);
-  const sin = Math.sin(angleRadians);
-  const dx = center.x - pivot.x;
-  const dy = center.y - pivot.y;
-  return withCenter(viewport, { x: pivot.x + dx * cos - dy * sin, y: pivot.y + dx * sin + dy * cos });
+  if (Math.abs(angleRadians) <= EPSILON) {
+    return viewport;
+  }
+
+  return reorient(
+    viewport,
+    viewportOutline(viewport).map((point) => rotatePoint(point, pivot, angleRadians)),
+    rotatePoint(viewportAnchor(viewport), pivot, angleRadians),
+    (viewport.twist ?? 0) + angleRadians
+  );
 }
 
-// Escalar a seleção redimensiona o retângulo em torno do pivô; a escala do modelo (o conteúdo) não muda.
+// Escalar a seleção redimensiona o contorno em torno do pivô; a escala do modelo (o conteúdo) não muda.
 export function scaleViewport(viewport: ViewportEntity, pivot: Point2D, factor: number): ViewportEntity {
   if (!(factor > 0) || !Number.isFinite(factor)) {
     return viewport;
   }
+
+  const scalePoint = (point: Point2D): Point2D => ({ x: pivot.x + (point.x - pivot.x) * factor, y: pivot.y + (point.y - pivot.y) * factor });
 
   return {
     ...viewport,
     x: pivot.x + (viewport.x - pivot.x) * factor,
     y: pivot.y + (viewport.y - pivot.y) * factor,
     width: viewport.width * factor,
-    height: viewport.height * factor
+    height: viewport.height * factor,
+    ...(viewport.clip === undefined ? {} : { clip: viewport.clip.map(scalePoint) }),
+    ...(viewport.anchor === undefined ? {} : { anchor: scalePoint(viewport.anchor) })
   };
 }
 
+// Espelhar leva o contorno para o outro lado do eixo; o conteúdo não é espelhado (a vista continua legível).
 export function mirrorViewport(viewport: ViewportEntity, matrix: Matrix2D): ViewportEntity {
-  return withCenter(viewport, transformPoint(viewportPaperCenter(viewport), matrix));
+  if (!isClippedViewport(viewport)) {
+    const center = transformPoint(viewportPaperCenter(viewport), matrix);
+    const moved = { ...viewport, x: center.x - viewport.width / 2, y: center.y - viewport.height / 2 };
+    return viewport.anchor === undefined ? moved : { ...moved, anchor: transformPoint(viewport.anchor, matrix) };
+  }
+
+  return reorient(viewport, viewport.clip!.map((point) => transformPoint(point, matrix)), transformPoint(viewportAnchor(viewport), matrix), viewport.twist ?? 0);
 }
 
 /**
- * Esticar com janela de captura (como o retângulo): as arestas cujos cantos estão dentro da janela andam. Com os
- * quatro cantos dentro, a janela inteira se move; se as arestas se cruzarem, a janela fica como estava.
+ * Esticar com janela de captura: no retângulo, as arestas cujos cantos estão dentro da janela andam (com os quatro
+ * cantos dentro, a janela inteira se move; se as arestas se cruzarem, fica como estava). Na janela poligonal, andam os
+ * vértices dentro da janela de captura, e a janela só muda se o resultado continuar um polígono simples.
  */
 export function stretchViewport(viewport: ViewportEntity, window: BoundingBox, displacement: Point2D): ViewportEntity {
+  if (isClippedViewport(viewport)) {
+    const outline = viewport.clip!;
+    const moved = outline.map((point) => (boundingBoxContainsPoint(window, point) ? { x: point.x + displacement.x, y: point.y + displacement.y } : point));
+
+    if (!outline.some((point) => boundingBoxContainsPoint(window, point))) {
+      return viewport;
+    }
+
+    if (outline.every((point) => boundingBoxContainsPoint(window, point))) {
+      return moveViewport(viewport, displacement);
+    }
+
+    return viewportOutlineIsValid(moved) ? withViewportOutline(viewport, moved) : viewport;
+  }
+
   const left = viewport.x;
   const right = viewport.x + viewport.width;
   const top = viewport.y;
@@ -86,6 +212,22 @@ export function stretchViewport(viewport: ViewportEntity, window: BoundingBox, d
   }
 
   return { ...viewport, x: nextLeft, y: nextTop, width: nextRight - nextLeft, height: nextBottom - nextTop };
+}
+
+/** Polígono com 3 ou mais vértices, área não nula, caixa de pelo menos 1 mm e sem arestas que se cruzam. */
+export function viewportOutlineIsValid(outline: ReadonlyArray<Point2D>): boolean {
+  return isValidOutline(outline, MIN_SIZE_MM);
+}
+
+/** Janela poligonal a partir de um contorno (por exemplo, uma polilinha fechada); `null` se o contorno não servir. */
+export function viewportFromOutline(viewport: ViewportEntity, outline: ReadonlyArray<Point2D>): ViewportEntity | null {
+  return viewportOutlineIsValid(outline) ? withViewportOutline(viewport, outline) : null;
+}
+
+/** A janela volta a ser o retângulo da caixa do contorno (sem recorte); a vista não muda. */
+export function viewportToRectangle(viewport: ViewportEntity): ViewportEntity {
+  const { clip: _clip, ...rest } = viewport;
+  return { ...rest, anchor: viewportAnchor(viewport) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -160,26 +302,31 @@ export function viewportPaperPerUnit(viewport: Pick<ViewportEntity, "scale">, un
   return viewport.scale * convertUnit(1, units, "mm");
 }
 
-/** Parte do modelo que a janela mostra, em unidades do desenho. */
-export function viewportModelWindow(viewport: ViewportEntity, units: string): BoundingBox {
-  const perUnit = viewportPaperPerUnit(viewport, units);
-  const halfWidth = viewport.width / perUnit / 2;
-  const halfHeight = viewport.height / perUnit / 2;
-  return { minX: viewport.center.x - halfWidth, minY: viewport.center.y - halfHeight, maxX: viewport.center.x + halfWidth, maxY: viewport.center.y + halfHeight };
-}
-
-/** Ponto do modelo para o papel (mm, Y para baixo) pela janela. */
+/** Ponto do modelo para o papel (mm, Y para baixo) pela janela, com a escala, a âncora e o giro da vista. */
 export function viewportModelToPaper(viewport: ViewportEntity, units: string, point: Point2D): Point2D {
   const perUnit = viewportPaperPerUnit(viewport, units);
-  const center = viewportPaperCenter(viewport);
-  return { x: center.x + (point.x - viewport.center.x) * perUnit, y: center.y + (point.y - viewport.center.y) * perUnit };
+  const anchor = viewportAnchor(viewport);
+  const local = { x: (point.x - viewport.center.x) * perUnit, y: (point.y - viewport.center.y) * perUnit };
+  const rotated = rotatePoint(local, { x: 0, y: 0 }, viewport.twist ?? 0);
+  return { x: anchor.x + rotated.x, y: anchor.y + rotated.y };
 }
 
-/** Ponto do papel para o modelo pela janela. */
+/** Ponto do papel para o modelo pela janela (inverso de `viewportModelToPaper`). */
 export function viewportPaperToModel(viewport: ViewportEntity, units: string, point: Point2D): Point2D {
   const perUnit = viewportPaperPerUnit(viewport, units);
-  const center = viewportPaperCenter(viewport);
-  return { x: viewport.center.x + (point.x - center.x) / perUnit, y: viewport.center.y + (point.y - center.y) / perUnit };
+  const anchor = viewportAnchor(viewport);
+  const local = rotatePoint({ x: point.x - anchor.x, y: point.y - anchor.y }, { x: 0, y: 0 }, -(viewport.twist ?? 0));
+  return { x: viewport.center.x + local.x / perUnit, y: viewport.center.y + local.y / perUnit };
+}
+
+/** Contorno da janela no modelo (unidades do desenho): a região do modelo que a janela mostra. */
+export function viewportModelRegion(viewport: ViewportEntity, units: string): ReadonlyArray<Point2D> {
+  return viewportOutline(viewport).map((point) => viewportPaperToModel(viewport, units, point));
+}
+
+/** Menor caixa do modelo (unidades do desenho) que contém a parte mostrada pela janela. */
+export function viewportModelWindow(viewport: ViewportEntity, units: string): BoundingBox {
+  return boxOf(viewportModelRegion(viewport, units));
 }
 
 /**

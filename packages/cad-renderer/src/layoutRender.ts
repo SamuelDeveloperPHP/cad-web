@@ -1,4 +1,5 @@
-import { layoutWorkingDocument, viewportPaperPerUnit, type CadDocument, type CadLayout, type ViewportEntity } from "@cad-web/cad-core";
+import { layoutWorkingDocument, viewportAnchor, viewportModelWindow, viewportOutline, viewportPaperPerUnit, type CadDocument, type CadLayout, type ViewportEntity } from "@cad-web/cad-core";
+import type { Point2D } from "@cad-web/cad-geometry";
 import { DocumentRenderJob, type RenderStats } from "./renderJob";
 import { DEFAULT_RENDER_STYLE, type RenderStyle, type ScreenSize, type Viewport } from "./types";
 
@@ -16,18 +17,43 @@ export const DEFAULT_PAPER_BORDER = "#8a97ab";
 
 /**
  * O viewport (origem e escala em pixels por unidade do modelo) com que o modelo aparece dentro de uma janela do
- * layout, dado o viewport do papel na tela. Funções puras: o renderer só lê a geometria.
+ * layout, dado o viewport do papel na tela. Vale sem o giro da vista (`twist`): com giro, o desenho aplica a rotação
+ * em volta da âncora por cima deste viewport (`viewportTwistPivot`). Funções puras: o renderer só lê a geometria.
  */
 export function viewportContentViewport(viewport: ViewportEntity, units: CadDocument["units"], paperViewport: Viewport): Viewport {
   const paperPerUnit = viewportPaperPerUnit(viewport, units);
   const scale = paperPerUnit * paperViewport.scale;
+  const anchor = viewportAnchor(viewport);
   return {
     scale,
     origin: {
-      x: viewport.center.x + (paperViewport.origin.x - (viewport.x + viewport.width / 2)) / paperPerUnit,
-      y: viewport.center.y + (paperViewport.origin.y - (viewport.y + viewport.height / 2)) / paperPerUnit
+      x: viewport.center.x + (paperViewport.origin.x - anchor.x) / paperPerUnit,
+      y: viewport.center.y + (paperViewport.origin.y - anchor.y) / paperPerUnit
     }
   };
+}
+
+/** A âncora da janela na tela (pixels), centro do giro da vista. */
+export function viewportTwistPivot(viewport: ViewportEntity, paperViewport: Viewport): Point2D {
+  const anchor = viewportAnchor(viewport);
+  return { x: (anchor.x - paperViewport.origin.x) * paperViewport.scale, y: (anchor.y - paperViewport.origin.y) * paperViewport.scale };
+}
+
+function outlinePath(context: CanvasRenderingContext2D, viewport: ViewportEntity, paperViewport: Viewport): void {
+  context.beginPath();
+
+  viewportOutline(viewport).forEach((vertex, index) => {
+    const x = (vertex.x - paperViewport.origin.x) * paperViewport.scale;
+    const y = (vertex.y - paperViewport.origin.y) * paperViewport.scale;
+
+    if (index === 0) {
+      context.moveTo(x, y);
+    } else {
+      context.lineTo(x, y);
+    }
+  });
+
+  context.closePath();
 }
 
 type Stage = "paper" | "layout" | "viewports" | "frames" | "done";
@@ -138,10 +164,18 @@ export class LayoutRenderJob {
         const document: CadDocument = hiddenInViewport.size === 0 ? this.modelDocument : { ...this.modelDocument, layers: this.modelDocument.layers.map((layer) => (hiddenInViewport.has(layer.id) ? { ...layer, visible: false } : layer)) };
         const view = viewportContentViewport(viewport, this.modelDocument.units, this.paperViewport);
         context.save();
-        context.beginPath();
-        context.rect((viewport.x - this.paperViewport.origin.x) * this.paperViewport.scale, (viewport.y - this.paperViewport.origin.y) * this.paperViewport.scale, viewport.width * this.paperViewport.scale, viewport.height * this.paperViewport.scale);
+        outlinePath(context, viewport, this.paperViewport);
         context.clip();
-        this.current = new DocumentRenderJob(context, document, view, this.style, this.options.screenSize === undefined ? {} : { screenSize: this.options.screenSize });
+
+        // Giro da vista: o modelo é desenhado como sempre e a rotação em volta da âncora vem por cima do recorte.
+        if (viewport.twist !== undefined && viewport.twist !== 0) {
+          const pivot = viewportTwistPivot(viewport, this.paperViewport);
+          context.translate(pivot.x, pivot.y);
+          context.rotate(viewport.twist);
+          context.translate(-pivot.x, -pivot.y);
+        }
+
+        this.current = new DocumentRenderJob(context, document, view, this.style, { ...(this.options.screenSize === undefined ? {} : { screenSize: this.options.screenSize }), visibleWorld: viewportModelWindow(viewport, this.modelDocument.units) });
       }
 
       if (this.current.step(budget)) {
@@ -201,7 +235,8 @@ export class LayoutRenderJob {
       if (viewport.showFrame === false) continue;
       const layer = this.modelDocument.layers.find((candidate) => candidate.id === viewport.layerId);
       context.strokeStyle = viewport.color ?? layer?.color ?? this.style.strokeColor;
-      context.strokeRect((viewport.x - view.origin.x) * view.scale, (viewport.y - view.origin.y) * view.scale, viewport.width * view.scale, viewport.height * view.scale);
+      outlinePath(context, viewport, view);
+      context.stroke();
     }
 
     context.restore();

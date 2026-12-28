@@ -13,7 +13,7 @@ import {
   type SnapSettings,
   type SnapTracking
 } from "@cad-web/cad-geometry";
-import { entityBoundingBox, annotationAnchors, annotationPrimitives, expandBlockReference, getDocumentSpatialIndex, type BlockAnnotationContext, type BlockDefinition, type CadEntity } from "@cad-web/cad-core";
+import { entityBoundingBox, annotationAnchors, annotationPrimitives, expandBlockReference, getDocumentSpatialIndex, viewportAsPolyline, type BlockAnnotationContext, type BlockDefinition, type CadEntity } from "@cad-web/cad-core";
 import type { ToolContext } from "../contracts/ToolContext";
 import type { ToolPointerEvent } from "../contracts/ToolEvent";
 import type { SnapService } from "../contracts/ToolContext";
@@ -108,9 +108,9 @@ export class ObjectSnapService implements SnapService {
       });
     }
 
-    // A janela de layout (viewport) oferece os snaps do seu retângulo (cantos, meios das arestas, interseções).
+    // A janela de layout (viewport) oferece os snaps do seu contorno (cantos, meios das arestas, interseções).
     if (candidates.some((entity) => entity.type === "viewport")) {
-      candidates = candidates.map((entity): CadEntity => (entity.type === "viewport" ? { id: entity.id, layerId: entity.layerId, type: "rectangle", x: entity.x, y: entity.y, width: entity.width, height: entity.height } : entity));
+      candidates = candidates.map((entity): CadEntity => (entity.type === "viewport" ? viewportAsPolyline(entity) : entity));
     }
 
     // As entidades extras da ferramenta ativa entram junto dos candidatos do índice espacial.

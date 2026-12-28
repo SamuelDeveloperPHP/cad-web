@@ -1,5 +1,5 @@
 import {
-  COORDINATE_COLUMNS, type CadAlignment, type CadPlatform, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
+  COORDINATE_COLUMNS, viewportOutlineIsValid, type CadAlignment, type CadPlatform, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
 
 export const CAD_IO_APPLICATION = "CAD-WEB";
 export const CAD_IO_SCHEMA_VERSION = "1.0.0";
@@ -896,6 +896,26 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
 
     if (entity.frozenLayerIds !== undefined && (!Array.isArray(entity.frozenLayerIds) || entity.frozenLayerIds.some((layerId: unknown) => typeof layerId !== "string"))) {
       throw new CadIoValidationError("Viewport frozenLayerIds must be an array of strings", `${path}.frozenLayerIds`);
+    }
+
+    if (entity.twist !== undefined) {
+      assertFiniteNumber(entity.twist, `${path}.twist`);
+    }
+
+    if (entity.anchor !== undefined) {
+      validatePoint(entity.anchor, `${path}.anchor`);
+    }
+
+    if (entity.clip !== undefined) {
+      if (!Array.isArray(entity.clip) || entity.clip.length < 3) {
+        throw new CadIoValidationError("Viewport clip must have at least 3 points", `${path}.clip`);
+      }
+
+      entity.clip.forEach((point: unknown, index: number) => validatePoint(point, `${path}.clip[${index}]`));
+
+      if (!viewportOutlineIsValid(entity.clip as ReadonlyArray<{ x: number; y: number }>)) {
+        throw new CadIoValidationError("Viewport clip must be a simple polygon", `${path}.clip`);
+      }
     }
 
     return;

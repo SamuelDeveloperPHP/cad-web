@@ -3,6 +3,7 @@ import { curveOfEntity, spanEndpoints, wrapAngle, curvePointAt } from "./curveTr
 import { ellipseParamAtPoint, ellipsePointAtParam, normalizeEllipseAxes, normalizeEllipseSweep } from "./ellipse";
 import { getRectangleCorners } from "./explode";
 import { fitPointsToBezierChain } from "./spline";
+import { isValidOutline } from "./simplePolygon";
 import { getSplineGripPoints, splineUsesFitGrips, updateSplineByGrip } from "./splineGrips";
 import type { Point2D } from "./types";
 
@@ -45,7 +46,8 @@ type EllipseShape = Readonly<{
 type PolylineShape = Readonly<{ type: "polyline"; points: ReadonlyArray<Point2D>; closed: boolean }>;
 type RectangleShape = Readonly<{ type: "rectangle"; x: number; y: number; width: number; height: number; rotation?: number }>;
 // A janela de layout (viewport) edita-se como um retângulo sem rotação, em mm de papel.
-type ViewportShape = Readonly<{ type: "viewport"; x: number; y: number; width: number; height: number }>;
+// A janela poligonal (`clip`) edita-se como uma polilinha fechada; a caixa x/y/width/height acompanha o contorno.
+type ViewportShape = Readonly<{ type: "viewport"; x: number; y: number; width: number; height: number; clip?: ReadonlyArray<Point2D> | undefined }>;
 type TextShape = Readonly<{ type: "text"; position: Point2D }>;
 // O ponto topográfico tem um só grip: a posição.
 type PointShape = Readonly<{ type: "point"; position: Point2D }>;
@@ -101,6 +103,10 @@ export function getEntityGripPoints(entity: GripEntityShape): ReadonlyArray<Enti
     }
     case "viewport":
     case "rectangle": {
+      if (entity.type === "viewport" && entity.clip !== undefined && entity.clip.length >= 3) {
+        return getEntityGripPoints({ type: "polyline", points: entity.clip, closed: true });
+      }
+
       const corners = getRectangleCorners(entity);
       return [
         ...corners.map((corner, index) => square(`c:${index}`, corner)),
@@ -155,8 +161,14 @@ function updateShape(entity: GripEntityShape, gripId: string, point: Point2D): P
     case "polyline":
       return updatePolyline(entity, gripId, point);
     case "viewport":
-    case "rectangle":
+    case "rectangle": {
+      if (entity.type === "viewport" && entity.clip !== undefined && entity.clip.length >= 3) {
+        const update = updatePolyline({ type: "polyline", points: entity.clip, closed: true }, gripId, point);
+        return update?.points === undefined ? null : withClip(update.points);
+      }
+
       return updateRectangle(entity, gripId, point);
+    }
     case "text":
     case "point":
       return gripId === "insert" ? { position: copy(point) } : null;
@@ -179,7 +191,24 @@ function updateShape(entity: GripEntityShape, gripId: string, point: Point2D): P
   }
 }
 
+// Contorno novo da janela poligonal: o polígono precisa continuar simples; a caixa é a do contorno.
+function withClip(points: ReadonlyArray<Point2D>): Partial<ViewportShape> | null {
+  if (!isValidOutline(points, 1)) return null;
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { clip: points.map(copy), x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+function viewportAsPolylineShape(entity: GripEntityShape): PolylineShape | null {
+  return entity.type === "viewport" && entity.clip !== undefined && entity.clip.length >= 3 ? { type: "polyline", points: entity.clip, closed: true } : null;
+}
+
 export function gripVertexOptions(entity: GripEntityShape, gripId: string): GripVertexOptions {
+  const asPolyline = viewportAsPolylineShape(entity);
+  if (asPolyline !== null) return gripVertexOptions(asPolyline, gripId);
+
   if (entity.type === "polyline") {
     const vertex = parseIndexedId(gripId, "v");
     if (vertex !== null && vertex < entity.points.length) {
@@ -208,6 +237,14 @@ export function addVertexAtGrip<T extends GripEntityShape>(entity: T, gripId: st
 
   if (!gripVertexOptions(shape, gripId).canAdd) return null;
 
+  const outline = viewportAsPolylineShape(shape);
+
+  if (outline !== null) {
+    const added = addVertexAtGrip(outline, gripId, point);
+    const update = added === null ? null : withClip(added.entity.points);
+    return added === null || update === null ? null : { entity: { ...entity, ...update } as T, gripId: added.gripId };
+  }
+
   if (shape.type === "polyline") {
     const index = parseIndexedId(gripId, "v") ?? parseIndexedId(gripId, "m")!;
     const points = [...shape.points.slice(0, index + 1), copy(point), ...shape.points.slice(index + 1)];
@@ -228,6 +265,14 @@ export function removeVertexAtGrip<T extends GripEntityShape>(entity: T, gripId:
   const shape = entity as GripEntityShape;
 
   if (!gripVertexOptions(shape, gripId).canRemove) return null;
+
+  const outline = viewportAsPolylineShape(shape);
+
+  if (outline !== null) {
+    const removed = removeVertexAtGrip(outline, gripId);
+    const update = removed === null ? null : withClip(removed.points);
+    return update === null ? null : ({ ...entity, ...update } as T);
+  }
 
   if (shape.type === "polyline") {
     const index = parseIndexedId(gripId, "v")!;

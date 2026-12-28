@@ -113,11 +113,15 @@ describe("transformações da janela", () => {
     const vp = viewport();
     expect(moveEntity(vp, { x: 10, y: -5 })).toMatchObject({ x: 30, y: 25, width: 200, height: 100, scale: 1 / 100 });
 
-    // Girar 90° em torno do canto (0,0) leva o centro (120, 80) para (-80, 120); a janela não gira.
+    // Girar 90° em torno do canto (0,0) leva o centro (120, 80) para (-80, 120); a janela vira poligonal (caixa 100 × 200)
+    // e a vista gira junto.
     const rotated = rotateEntity(vp, { x: 0, y: 0 }, Math.PI / 2) as ViewportEntity;
     expect(rotated.x + rotated.width / 2).toBeCloseTo(-80, 9);
     expect(rotated.y + rotated.height / 2).toBeCloseTo(120, 9);
-    expect(rotated.width).toBe(200);
+    expect(rotated.width).toBeCloseTo(100, 9);
+    expect(rotated.height).toBeCloseTo(200, 9);
+    expect(rotated.twist).toBeCloseTo(Math.PI / 2, 12);
+    expect(rotated.clip).toHaveLength(4);
 
     const scaled = scaleEntity(vp, { x: 0, y: 0 }, 0.5) as ViewportEntity;
     expect(scaled).toMatchObject({ x: 10, y: 15, width: 100, height: 50, scale: 1 / 100 });

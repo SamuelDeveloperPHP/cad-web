@@ -1,4 +1,4 @@
-import { annotationPrimitives, entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, resolveDimensionStyle, type CadDocument, type CadEntity, type DimensionEntity, type EntityId, type HatchEntity } from "@cad-web/cad-core";
+import { annotationPrimitives, entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, viewportOutline, resolveDimensionStyle, type CadDocument, type CadEntity, type DimensionEntity, type EntityId, type HatchEntity } from "@cad-web/cad-core";
 import {
   buildAlignedDimensionGeometry,
   buildAngularDimensionGeometry,
@@ -117,16 +117,10 @@ export function entityDistance(entity: CadEntity, point: Point2D, document: CadD
         distancePointToSegment(options.worldPoint, p4, p1)
       );
     } else if (entity.type === "viewport") {
-      // A janela de layout é apanhada pelo contorno, como um retângulo sem rotação.
-      const right = entity.x + entity.width;
-      const bottom = entity.y + entity.height;
+      // A janela de layout é apanhada pelo contorno (retângulo ou polígono).
       // Quase sempre a janela coincide com a moldura da folha; um pequeno bônus faz o clique na borda comum pegar a janela.
-      candidateDistance = Math.min(
-        distancePointToSegment(options.worldPoint, { x: entity.x, y: entity.y }, { x: right, y: entity.y }),
-        distancePointToSegment(options.worldPoint, { x: right, y: entity.y }, { x: right, y: bottom }),
-        distancePointToSegment(options.worldPoint, { x: right, y: bottom }, { x: entity.x, y: bottom }),
-        distancePointToSegment(options.worldPoint, { x: entity.x, y: bottom }, { x: entity.x, y: entity.y })
-      ) - toleranceWorld * 0.5;
+      const outline = viewportOutline(entity);
+      candidateDistance = Math.min(...outline.map((vertex, index) => distancePointToSegment(options.worldPoint, vertex, outline[(index + 1) % outline.length]!))) - toleranceWorld * 0.5;
     } else if (entity.type === "circle") {
       const distToCenter = distance(options.worldPoint, entity.center);
       candidateDistance = Math.abs(distToCenter - entity.radius);

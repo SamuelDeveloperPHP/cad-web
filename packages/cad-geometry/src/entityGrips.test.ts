@@ -160,6 +160,46 @@ describe("adding and removing vertices by grip", () => {
   });
 });
 
+describe("grips da janela poligonal", () => {
+  const triangle = { type: "viewport" as const, x: 0, y: 0, width: 100, height: 80, clip: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 80 }] };
+
+  it("mostra os vértices e os meios das arestas como numa polilinha fechada", () => {
+    const grips = getEntityGripPoints(triangle);
+
+    expect(grips.filter((grip) => grip.id.startsWith("v:"))).toHaveLength(3);
+    expect(grips.filter((grip) => grip.id.startsWith("m:"))).toHaveLength(3);
+  });
+
+  it("arrastar um vértice mantém a caixa em dia e recusa contorno que se cruza", () => {
+    const moved = updateEntityByGrip(triangle, "v:2", { x: 50, y: 120 })!;
+
+    expect(moved.clip?.[2]).toEqual({ x: 50, y: 120 });
+    expect(moved).toMatchObject({ x: 0, y: 0, width: 100, height: 120 });
+
+    const square = { ...triangle, clip: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 80 }, { x: 0, y: 80 }] };
+
+    expect(updateEntityByGrip(square, "v:2", { x: -50, y: 20 })).toBeNull();
+  });
+
+  it("insere e remove vértices, mantendo ao menos três", () => {
+    expect(gripVertexOptions(triangle, "v:0")).toEqual({ canAdd: true, canRemove: false });
+
+    const added = addVertexAtGrip(triangle, "m:0", { x: 50, y: -10 })!;
+
+    expect(added.entity.clip).toHaveLength(4);
+    expect(added.gripId).toBe("v:1");
+    expect(added.entity).toMatchObject({ y: -10, height: 90 });
+    expect(removeVertexAtGrip(added.entity, "v:1")?.clip).toHaveLength(3);
+    expect(removeVertexAtGrip(triangle, "v:0")).toBeNull();
+  });
+
+  it("a janela retangular continua com os grips de canto", () => {
+    const rectangle = { type: "viewport" as const, x: 0, y: 0, width: 100, height: 80 };
+
+    expect(getEntityGripPoints(rectangle).filter((grip) => grip.id.startsWith("c:"))).toHaveLength(4);
+  });
+});
+
 function expectPoint(actual: Point2D, expected: Point2D, digits = 9): void {
   expect(actual.x).toBeCloseTo(expected.x, digits);
   expect(actual.y).toBeCloseTo(expected.y, digits);

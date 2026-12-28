@@ -35,6 +35,7 @@ export * from "./splineExtend";
 export * from "./filletSpline";
 export * from "./splineGrips";
 export * from "./entityGrips";
+export * from "./simplePolygon";
 export * from "./hatch";
 export * from "./hatchBoundary";
 export * from "./tin";
