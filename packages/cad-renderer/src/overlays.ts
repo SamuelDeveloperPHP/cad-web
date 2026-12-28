@@ -153,6 +153,31 @@ export function renderSnapMarker2D(
     context.lineTo(point.x, point.y);
     context.lineTo(point.x, point.y + radius);
     context.stroke();
+  } else if (snapType === "apparent") {
+    // Interseção aparente: quadrado com um "X" (convenção do AutoCAD).
+    context.strokeRect(point.x - radius, point.y - radius, radius * 2, radius * 2);
+    context.beginPath();
+    context.moveTo(point.x - radius, point.y - radius);
+    context.lineTo(point.x + radius, point.y + radius);
+    context.moveTo(point.x + radius, point.y - radius);
+    context.lineTo(point.x - radius, point.y + radius);
+    context.stroke();
+  } else if (snapType === "extension") {
+    // Extensão: três tracinhos em linha.
+    context.beginPath();
+    for (const offset of [-radius, -radius / 4, radius / 2]) {
+      context.moveTo(point.x + offset, point.y);
+      context.lineTo(point.x + offset + radius / 2, point.y);
+    }
+    context.stroke();
+  } else if (snapType === "parallel") {
+    // Paralelo: duas retas inclinadas.
+    context.beginPath();
+    context.moveTo(point.x - radius, point.y + radius);
+    context.lineTo(point.x + radius / 3, point.y - radius);
+    context.moveTo(point.x - radius / 3, point.y + radius);
+    context.lineTo(point.x + radius, point.y - radius);
+    context.stroke();
   } else if (snapType === "tangent") {
     // Tangente: círculo com uma reta tangente no topo (convenção do AutoCAD).
     context.beginPath();
@@ -386,42 +411,54 @@ export function renderAngleArc2D(
   context.restore();
 }
 
+// Um nome para cada tipo: o compilador cobra o rótulo de um snap novo.
+const SNAP_LABELS: Record<SnapType, string> = {
+  endpoint: "Endpoint",
+  insertion: "Insertion",
+  node: "Node",
+  midpoint: "Midpoint",
+  center: "Center",
+  quadrant: "Quadrant",
+  intersection: "Intersection",
+  perpendicular: "Perpendicular",
+  tangent: "Tangent",
+  apparent: "Apparent Intersection",
+  extension: "Extension",
+  parallel: "Parallel",
+  nearest: "Nearest"
+};
+
 function getSnapLabel(snapType: SnapType): string {
-  if (snapType === "endpoint") {
-    return "Endpoint";
+  return SNAP_LABELS[snapType];
+}
+
+/** Caminhos tracejados dos snaps rastreados (já em coordenadas de tela) e a cruz de cada extremidade adquirida. */
+export function renderSnapTracking2D(
+  context: CanvasRenderingContext2D,
+  guides: ReadonlyArray<ReadonlyArray<Point2D>>,
+  acquired: ReadonlyArray<Point2D>
+): void {
+  context.save();
+  context.strokeStyle = "#f59e0b";
+  context.lineWidth = 1;
+  context.setLineDash([4, 4]);
+
+  for (const path of guides) {
+    context.beginPath();
+    path.forEach((point, index) => (index === 0 ? context.moveTo(point.x, point.y) : context.lineTo(point.x, point.y)));
+    context.stroke();
   }
 
-  if (snapType === "insertion") {
-    return "Insertion";
+  context.setLineDash([]);
+
+  for (const point of acquired) {
+    context.beginPath();
+    context.moveTo(point.x - 4, point.y);
+    context.lineTo(point.x + 4, point.y);
+    context.moveTo(point.x, point.y - 4);
+    context.lineTo(point.x, point.y + 4);
+    context.stroke();
   }
 
-  if (snapType === "node") {
-    return "Node";
-  }
-
-  if (snapType === "midpoint") {
-    return "Midpoint";
-  }
-
-  if (snapType === "center") {
-    return "Center";
-  }
-
-  if (snapType === "quadrant") {
-    return "Quadrant";
-  }
-
-  if (snapType === "intersection") {
-    return "Intersection";
-  }
-
-  if (snapType === "perpendicular") {
-    return "Perpendicular";
-  }
-
-  if (snapType === "tangent") {
-    return "Tangent";
-  }
-
-  return "Nearest";
+  context.restore();
 }

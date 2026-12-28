@@ -11,6 +11,7 @@ import {
   renderDimensionGrips2D,
   renderGrid2D,
   renderSnapMarker2D,
+  renderSnapTracking2D,
   renderEntityGrips2D,
   screenToWorld,
   worldToScreen,
@@ -822,6 +823,17 @@ function renderRubberBandPreview(
 }
 
 function renderActiveSnapMarker(context: CanvasRenderingContext2D, cad: CadStore): void {
+  const acquired = cad.snapResult?.acquired ?? [];
+  const guides = cad.snapResult?.candidate?.guides ?? [];
+
+  if (acquired.length > 0 || guides.length > 0) {
+    renderSnapTracking2D(
+      context,
+      guides.map((path) => path.map((point) => worldToScreen(point, cad.viewport))),
+      acquired.map((point) => worldToScreen(point, cad.viewport))
+    );
+  }
+
   if (cad.snapResult?.snapped !== true || cad.snapResult.candidate === undefined) {
     return;
   }

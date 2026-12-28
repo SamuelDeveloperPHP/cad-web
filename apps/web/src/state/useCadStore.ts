@@ -715,8 +715,14 @@ export function useCadStore(): CadStore {
     // O ponto de referência da ferramenta ativa habilita os marcadores de perpendicular e tangente.
     const referencePoint = tool?.getSnapReferencePoint?.() ?? undefined;
     const result = context.snapService.findSnap(event, context, extraEntities, referencePoint);
-    setSnapResult(result?.snapped === true ? result : null);
+    // Sem snap, o resultado ainda interessa enquanto houver extremidades adquiridas para marcar.
+    setSnapResult(result?.snapped === true || (result?.acquired?.length ?? 0) > 0 ? result : null);
   }, [activeTool, toolRegistry]);
+
+  // O que o rastreamento adquiriu não vale para outro comando, outro espaço nem um desenho alterado.
+  useEffect(() => {
+    snapService.resetTracking();
+  }, [snapService, activeTool, activeLayoutId, modelDocument]);
 
   const processToolResult = useCallback((result: ToolResult) => {
     if (result.type === "preview") {
@@ -982,7 +988,10 @@ export function useCadStore(): CadStore {
     (event: ToolPointerEvent) => {
       dispatchToActiveTool((toolId, context) => {
         updateSnapResultFromPointer(event, context);
-        return toolRegistry.resolve(toolId)?.onPointerDown(event, context) ?? { type: "none" };
+        const result = toolRegistry.resolve(toolId)?.onPointerDown(event, context) ?? { type: "none" };
+        // Como no AutoCAD, escolhido o ponto o rastreamento recomeça.
+        context.snapService.resetTracking?.();
+        return result;
       });
     },
     [dispatchToActiveTool, toolRegistry, updateSnapResultFromPointer]

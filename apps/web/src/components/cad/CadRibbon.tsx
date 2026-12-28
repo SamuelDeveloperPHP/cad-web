@@ -400,6 +400,9 @@ export function CadRibbon(props: CadRibbonProps) {
                   <SnapCheckbox label="Intersection" checked={props.snapSettings.intersection} onChange={(checked) => props.onSnapSettingsChange({ ...props.snapSettings, intersection: checked })} />
                   <SnapCheckbox label="Perpendicular" checked={props.snapSettings.perpendicular} onChange={(checked) => props.onSnapSettingsChange({ ...props.snapSettings, perpendicular: checked })} />
                   <SnapCheckbox label="Tangent" checked={props.snapSettings.tangent} onChange={(checked) => props.onSnapSettingsChange({ ...props.snapSettings, tangent: checked })} />
+                  <SnapCheckbox label="Extension" checked={props.snapSettings.extension} onChange={(checked) => props.onSnapSettingsChange({ ...props.snapSettings, extension: checked })} />
+                  <SnapCheckbox label="Parallel" checked={props.snapSettings.parallel} onChange={(checked) => props.onSnapSettingsChange({ ...props.snapSettings, parallel: checked })} />
+                  <SnapCheckbox label="Apparent" checked={props.snapSettings.apparent} onChange={(checked) => props.onSnapSettingsChange({ ...props.snapSettings, apparent: checked })} />
                   <SnapCheckbox label="Nearest" checked={props.snapSettings.nearest} onChange={(checked) => props.onSnapSettingsChange({ ...props.snapSettings, nearest: checked })} />
                 </div>
               </details>

@@ -47,3 +47,4 @@ export * from "./gradeLine";
 export * from "./crossSection";
 export * from "./earthwork";
 export * from "./annotation";
+export * from "./snapTracking";

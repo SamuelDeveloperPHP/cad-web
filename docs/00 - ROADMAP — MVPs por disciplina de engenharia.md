@@ -31,7 +31,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 4.0 | TextEntity + TextTool         | Texto simples com estilo (fonte, altura, rotação, alinhamento); pré-requisito para blocos com atributos | cad-core, cad-renderer, cad-io, cad-tools, web-ui |
 | 4.1 | Line types e lineweights      | Tipos de linha (contínua, tracejada, traço-ponto, centro, oculta) e espessuras por layer e por entidade | cad-core, cad-renderer, cad-io, web-ui      |
 | 4.2 | HatchEntity + HatchTool       | Hachura de contorno fechado com padrões (ANSI31, sólido, concreto, terra); detecção de contorno em `cad-geometry` | cad-geometry, cad-core, cad-renderer, cad-io, cad-tools, web-ui |
-| 4.3 | Snaps avançados II            | Perpendicular, tangente, quadrante, interseção aparente, extensão, paralelo                         | cad-geometry, cad-tools                     |
+| 4.3 ✅ | Snaps avançados II            | Perpendicular, tangente, quadrante, interseção aparente, extensão, paralelo                         | cad-geometry, cad-tools                     |
 | 4.4 | Grips e edição direta         | Arrastar vértices, centro e raio na seleção sem ativar ferramenta                                   | cad-tools, cad-renderer, web-ui             |
 
 ## Fase 2 — Blocos e biblioteca (elétrica, hidráulica, mecânica, eletromecânica)

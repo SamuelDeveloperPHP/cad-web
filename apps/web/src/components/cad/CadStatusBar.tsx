@@ -337,6 +337,9 @@ function formatActiveSnaps(settings: SnapSettings): string {
     settings.intersection ? "Intersection" : null,
     settings.perpendicular ? "Perpendicular" : null,
     settings.tangent ? "Tangent" : null,
+    settings.extension ? "Extension" : null,
+    settings.parallel ? "Parallel" : null,
+    settings.apparent ? "Apparent" : null,
     settings.nearest ? "Nearest" : null
   ].filter((snap): snap is string => snap !== null);
 
