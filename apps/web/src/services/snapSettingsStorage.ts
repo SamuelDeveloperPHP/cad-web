@@ -39,6 +39,9 @@ function normalizeSnapSettings(value: unknown): SnapSettings {
     perpendicular: typeof candidate.perpendicular === "boolean" ? candidate.perpendicular : DEFAULT_SNAP_SETTINGS.perpendicular,
     tangent: typeof candidate.tangent === "boolean" ? candidate.tangent : DEFAULT_SNAP_SETTINGS.tangent,
     nearest: typeof candidate.nearest === "boolean" ? candidate.nearest : DEFAULT_SNAP_SETTINGS.nearest,
+    apparent: typeof candidate.apparent === "boolean" ? candidate.apparent : DEFAULT_SNAP_SETTINGS.apparent,
+    extension: typeof candidate.extension === "boolean" ? candidate.extension : DEFAULT_SNAP_SETTINGS.extension,
+    parallel: typeof candidate.parallel === "boolean" ? candidate.parallel : DEFAULT_SNAP_SETTINGS.parallel,
     tolerancePx:
       typeof candidate.tolerancePx === "number" && Number.isFinite(candidate.tolerancePx)
         ? candidate.tolerancePx

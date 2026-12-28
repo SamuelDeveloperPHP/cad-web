@@ -1,12 +1,17 @@
 import {
+  acquireSnapTracking,
   constrainToOrtho,
   DEFAULT_SNAP_SETTINGS,
+  EMPTY_SNAP_TRACKING,
   findBestSnap,
   snapToleranceWorld,
+  trackingEdgePoint,
+  trackingEdges,
   type Point2D,
   type SnapEntity,
   type SnapResult,
-  type SnapSettings
+  type SnapSettings,
+  type SnapTracking
 } from "@cad-web/cad-geometry";
 import { entityBoundingBox, annotationAnchors, annotationPrimitives, expandBlockReference, getDocumentSpatialIndex, type BlockAnnotationContext, type BlockDefinition, type CadEntity } from "@cad-web/cad-core";
 import type { ToolContext } from "../contracts/ToolContext";
@@ -19,7 +24,14 @@ import type { SnapService } from "../contracts/ToolContext";
 export const MAX_SNAP_CANDIDATES = 48;
 
 export class ObjectSnapService implements SnapService {
+  // Memória dos snaps rastreados; vale até um ponto ser escolhido, o comando mudar ou o desenho mudar.
+  private tracking: SnapTracking = EMPTY_SNAP_TRACKING;
+
   constructor(private readonly settings: SnapSettings = DEFAULT_SNAP_SETTINGS) {}
+
+  resetTracking(): void {
+    this.tracking = EMPTY_SNAP_TRACKING;
+  }
 
   findSnap(
     event: ToolPointerEvent,
@@ -106,14 +118,25 @@ export class ObjectSnapService implements SnapService {
       ? [...(candidates as ReadonlyArray<SnapEntity>), ...extraEntities]
       : (candidates as ReadonlyArray<SnapEntity>);
 
-    return findBestSnap(
+    const tracks = this.settings.extension || this.settings.parallel || this.settings.apparent;
+
+    if (tracks) {
+      this.tracking = acquireSnapTracking(this.tracking, allCandidates.flatMap(trackingEdges), event.worldPoint, tolerance);
+    }
+
+    const result = findBestSnap(
       event.worldPoint,
       event.screenPoint,
       allCandidates,
       this.settings,
       context.viewport,
-      referencePoint
+      referencePoint,
+      tracks ? this.tracking : undefined
     );
+
+    return this.settings.extension && this.tracking.extensions.length > 0
+      ? { ...result, acquired: this.tracking.extensions.map(trackingEdgePoint) }
+      : result;
   }
 }
 

@@ -20,6 +20,15 @@ import {
   evaluateBezierChain,
   nearestOnBezierChain
 } from "./spline";
+import {
+  apparentIntersectionPoints,
+  extensionPoint,
+  parallelPoint,
+  trackedEdgeList,
+  type SnapTracking,
+  type TrackingEdge,
+  type TrackingPoint
+} from "./snapTracking";
 
 export type SnapType =
   | "endpoint"
@@ -31,6 +40,9 @@ export type SnapType =
   | "intersection"
   | "perpendicular"
   | "tangent"
+  | "apparent"
+  | "extension"
+  | "parallel"
   | "nearest";
 
 export type SnapSettings = Readonly<{
@@ -45,6 +57,9 @@ export type SnapSettings = Readonly<{
   perpendicular: boolean;
   tangent: boolean;
   nearest: boolean;
+  apparent: boolean;
+  extension: boolean;
+  parallel: boolean;
   tolerancePx: number;
 }>;
 
@@ -54,6 +69,8 @@ export type SnapCandidate = Readonly<{
   entityId: string;
   distancePx: number;
   priority: number;
+  // Caminhos tracejados dos snaps rastreados (extensão, paralelo, interseção aparente).
+  guides?: ReadonlyArray<ReadonlyArray<Point2D>>;
 }>;
 
 export type SnapResult = Readonly<{
@@ -61,6 +78,8 @@ export type SnapResult = Readonly<{
   point: Point2D;
   rawPoint: Point2D;
   candidate?: SnapCandidate;
+  // Extremidades adquiridas pelo rastreamento, para marcar na tela.
+  acquired?: ReadonlyArray<Point2D>;
 }>;
 
 export type SnapViewport = Readonly<{
@@ -165,6 +184,9 @@ export const DEFAULT_SNAP_SETTINGS: SnapSettings = {
   perpendicular: true,
   tangent: true,
   nearest: true,
+  apparent: true,
+  extension: true,
+  parallel: true,
   tolerancePx: 12
 };
 
@@ -178,7 +200,11 @@ const SNAP_PRIORITY: Record<SnapType, number> = {
   tangent: 4,
   quadrant: 3,
   center: 2,
-  nearest: 1
+  nearest: 1,
+  // Os rastreados ficam abaixo dos snaps sobre os objetos; a interseção aparente, logo abaixo da real.
+  apparent: 6.5,
+  extension: 1.5,
+  parallel: 1.4
 };
 
 // Converte uma SnapEllipseEntity para a geometria pura usada pelas funções de elipse.
@@ -636,8 +662,10 @@ export function findBestSnap(
   entities: ReadonlyArray<SnapEntity>,
   settings: SnapSettings,
   viewport: SnapViewport,
-  // Ponto de referência (o ponto anterior do desenho em andamento); habilita perpendicular e tangente.
-  referencePoint?: Point2D
+  // Ponto de referência (o ponto anterior do desenho em andamento); habilita perpendicular, tangente e paralelo.
+  referencePoint?: Point2D,
+  // O que o cursor já adquiriu; habilita extensão, paralelo e interseção aparente.
+  tracking?: SnapTracking
 ): SnapResult {
   if (!settings.enabled || settings.tolerancePx <= 0) {
     return createUnsnappedResult(rawPoint);
@@ -726,6 +754,10 @@ export function findBestSnap(
     }
   }
 
+  if (tracking !== undefined) {
+    candidates.push(...trackingCandidates(tracking, rawPoint, screenPoint, settings, viewport, referencePoint));
+  }
+
   const viableCandidates = candidates
     .filter((candidate) => candidate.distancePx <= settings.tolerancePx)
     .sort((left, right) => right.priority - left.priority || left.distancePx - right.distancePx);
@@ -742,6 +774,69 @@ export function findBestSnap(
     rawPoint,
     candidate
   };
+}
+
+// Arestas de uma entidade que o rastreamento pode adquirir (linhas, lados, polylines, arcos e círculos).
+export function trackingEdges(entity: SnapEntity): ReadonlyArray<TrackingEdge> {
+  if (entity.type === "ellipse" || entity.type === "spline") {
+    return [];
+  }
+
+  return snapEntityToPrimitives(entity).flatMap((primitive): ReadonlyArray<TrackingEdge> => {
+    if (primitive.kind === "segment") {
+      return [{ entityId: entity.id, kind: "segment", a: primitive.a, b: primitive.b }];
+    }
+
+    if (primitive.kind === "circle") {
+      return [
+        primitive.arc === undefined
+          ? { entityId: entity.id, kind: "circle", center: primitive.center, radius: primitive.radius }
+          : { entityId: entity.id, kind: "arc", type: "arc", center: primitive.center, radius: primitive.radius, ...primitive.arc }
+      ];
+    }
+
+    return [];
+  });
+}
+
+function trackingCandidates(
+  tracking: SnapTracking,
+  rawPoint: Point2D,
+  screenPoint: Point2D,
+  settings: SnapSettings,
+  viewport: SnapViewport,
+  referencePoint: Point2D | undefined
+): ReadonlyArray<SnapCandidate> {
+  const tolerance = snapToleranceWorld(settings, viewport);
+  const toCandidate = (type: SnapType, found: TrackingPoint | null): ReadonlyArray<SnapCandidate> =>
+    found === null ? [] : [{ ...createSnapCandidate(type, found.point, found.entityId, screenPoint, viewport), guides: found.guides }];
+  const candidates: SnapCandidate[] = [];
+
+  if (settings.extension) {
+    for (const extension of tracking.extensions) {
+      candidates.push(...toCandidate("extension", extensionPoint(extension, rawPoint, tolerance)));
+    }
+  }
+
+  if (settings.parallel && referencePoint !== undefined) {
+    for (const edge of tracking.edges) {
+      candidates.push(...toCandidate("parallel", parallelPoint(edge, referencePoint, rawPoint, tolerance)));
+    }
+  }
+
+  if (settings.apparent) {
+    const edges = trackedEdgeList(tracking);
+
+    edges.forEach((first, index) => {
+      for (const second of edges.slice(index + 1)) {
+        for (const found of apparentIntersectionPoints(first, second)) {
+          candidates.push(...toCandidate("apparent", found));
+        }
+      }
+    });
+  }
+
+  return candidates;
 }
 
 export function snapToleranceWorld(settings: SnapSettings, viewport: SnapViewport): number {

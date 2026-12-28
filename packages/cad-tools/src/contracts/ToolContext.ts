@@ -21,6 +21,8 @@ export interface SnapService {
     extraEntities?: ReadonlyArray<SnapEntity>,
     referencePoint?: Point2D
   ): SnapResult | null;
+  // Esquece o que o rastreamento (extensão, paralelo, interseção aparente) adquiriu.
+  resetTracking?(): void;
 }
 
 export interface CommandBus {
