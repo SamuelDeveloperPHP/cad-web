@@ -1,4 +1,4 @@
-import { formatStation, type AlignmentAnalysis, type CadAlignment } from "@cad-web/cad-core";
+import { formatStation, type AlignmentAnalysis, type CadAlignment, type CurveRow } from "@cad-web/cad-core";
 import { DEFAULT_EARTHWORK } from "@cad-web/cad-geometry";
 
 /**
@@ -200,6 +200,73 @@ export function serializeSectionPointsToCsv(alignment: CadAlignment, analysis: A
     for (const [name, points] of [["terreno", section.terrain], ["projeto", section.design?.points ?? []]] as const) {
       for (const point of points) rows.push([cell(alignment.name), station, name, value(point.offset), value(point.z)]);
     }
+  }
+
+  return csv(rows);
+}
+
+const KIND_LABELS: Readonly<Record<CurveRow["kind"], string>> = { corner: "Vértice vivo", circular: "Circular", spiral: "Espiral–circular–espiral" };
+
+/** Tabela de curvas horizontais: um registro por PI, com raio, espirais, tangentes e as estacas TS, SC, CS e ST. */
+export function serializeCurveTableToCsv(alignment: CadAlignment, curves: ReadonlyArray<CurveRow>): string {
+  const station = (stationValue: number): string => formatStation(stationValue, alignment.stationFormat, alignment.stationInterval);
+  const rows = [
+    [
+      "Alinhamento", "PI", "Tipo", "Deflexão (°)", "Raio (m)", "Ls entrada (m)", "Ls saída (m)", "Arco (m)", "Tangente entrada (m)", "Tangente saída (m)",
+      "TS/PC", "SC", "CS", "ST/PT", "Estaca TS/PC (m)", "Estaca ST/PT (m)"
+    ]
+  ];
+
+  for (const curve of curves) {
+    const hasCurve = curve.radius !== null;
+
+    rows.push([
+      cell(alignment.name),
+      String(curve.index + 1),
+      KIND_LABELS[curve.kind],
+      value(curve.deflection, 4),
+      value(curve.radius),
+      hasCurve ? value(curve.lsIn) : "",
+      hasCurve ? value(curve.lsOut) : "",
+      hasCurve ? value(curve.arcLength) : "",
+      hasCurve ? value(curve.tangentIn) : "",
+      hasCurve ? value(curve.tangentOut) : "",
+      station(curve.startStation),
+      hasCurve && curve.lsIn > 0 ? station(curve.scStation) : "",
+      hasCurve && curve.lsOut > 0 ? station(curve.csStation) : "",
+      station(curve.endStation),
+      value(curve.startStation),
+      value(curve.endStation)
+    ]);
+  }
+
+  return csv(rows);
+}
+
+/** Superelevação e superlargura por estaca: inclinações, larguras e cotas do eixo e das bordas da plataforma. */
+export function serializeSuperelevationToCsv(alignment: CadAlignment, analysis: AlignmentAnalysis): string {
+  const rows = [
+    [
+      "Alinhamento", "Estaca", "Distância (m)", "Inclinação esq. (%)", "Inclinação dir. (%)", "Superlargura esq. (m)", "Superlargura dir. (m)",
+      "Largura esq. (m)", "Largura dir. (m)", "Cota eixo (m)", "Cota borda esq. (m)", "Cota borda dir. (m)"
+    ]
+  ];
+
+  for (const row of analysis.platform) {
+    rows.push([
+      cell(alignment.name),
+      formatStation(row.station, alignment.stationFormat, alignment.stationInterval),
+      value(row.station),
+      value(row.leftSlope, 2),
+      value(row.rightSlope, 2),
+      value(row.leftWidening),
+      value(row.rightWidening),
+      value(row.leftWidth),
+      value(row.rightWidth),
+      value(row.axis),
+      value(row.leftEdge),
+      value(row.rightEdge)
+    ]);
   }
 
   return csv(rows);

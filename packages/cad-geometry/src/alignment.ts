@@ -117,7 +117,7 @@ export function reverseSegment(segment: AlignmentSegment): AlignmentSegment {
     const end = spiralPointAt(segment, segment.length);
 
     // Percorrida ao contrário, a tangente gira meia volta e a curvatura troca de sinal.
-    return { type: "spiral", start: end.point, heading: end.heading + Math.PI, length: segment.length, startCurvature: -segment.endCurvature, endCurvature: -segment.startCurvature };
+    return { type: "spiral", start: end.point, heading: end.heading + Math.PI, length: segment.length, startCurvature: 0 - segment.endCurvature, endCurvature: 0 - segment.startCurvature };
   }
 
   return segment.type === "line"

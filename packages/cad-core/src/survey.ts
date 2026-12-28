@@ -12,6 +12,7 @@ import {
   polylineLength,
   simplifyContour,
   surfaceElevationRange,
+  translateAlignmentSegment,
   tinSurfaceEdges,
   utmToLatLon,
   type ContourLine,
@@ -151,7 +152,7 @@ export function translateDocumentToUtm(document: CadDocument): CadDocument {
       ? {
           alignments: document.alignments.map((alignment) => ({
             ...alignment,
-            segments: alignment.segments.map((segment) => (segment.type === "line" ? { ...segment, start: shift(segment.start), end: shift(segment.end) } : { ...segment, center: shift(segment.center) })),
+            segments: alignment.segments.map((segment) => translateAlignmentSegment(segment, dx, dy)),
             surface: alignment.surface.boundary === undefined ? alignment.surface : { ...alignment.surface, boundary: alignment.surface.boundary.map(shift) },
             drawing: {
               ...alignment.drawing,

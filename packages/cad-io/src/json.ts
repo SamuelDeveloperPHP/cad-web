@@ -252,6 +252,12 @@ function validateAlignments(alignments: unknown): void {
         finite(segment.startAngle, `${field}.startAngle`);
         finite(segment.endAngle, `${field}.endAngle`);
         if (typeof segment.clockwise !== "boolean") fail(`${field}.clockwise`);
+      } else if (segment.type === "spiral") {
+        point(segment.start, `${field}.start`);
+        finite(segment.heading, `${field}.heading`);
+        if (finite(segment.length, `${field}.length`) <= 0) fail(`${field}.length`);
+        finite(segment.startCurvature, `${field}.startCurvature`);
+        finite(segment.endCurvature, `${field}.endCurvature`);
       } else {
         fail(`${field}.type`);
       }
@@ -290,6 +296,23 @@ function validateAlignments(alignments: unknown): void {
     list(sections.extraStations, "sections.extraStations").forEach((value) => finite(value, "sections.extraStations"));
     if (sections.maxSwath !== undefined && finite(sections.maxSwath, "sections.maxSwath") <= 0) fail("sections.maxSwath");
     if (sections.terrainExtension !== undefined && sections.terrainExtension !== "none" && sections.terrainExtension !== "flat") fail("sections.terrainExtension");
+
+    // Superelevação e superlargura são opcionais (alinhamentos antigos não têm).
+    if (alignment.superelevation !== undefined) {
+      const superelevation = record(alignment.superelevation, "superelevation");
+      if (superelevation.pivot !== "axis" && superelevation.pivot !== "left" && superelevation.pivot !== "right") fail("superelevation.pivot");
+      list(superelevation.points, "superelevation.points").forEach((value, pointIndex) => {
+        const entry = record(value, `superelevation.points[${pointIndex}]`);
+        for (const key of ["station", "left", "right"]) finite(entry[key], `superelevation.points[${pointIndex}].${key}`);
+      });
+    }
+
+    if (alignment.widening !== undefined) {
+      list(alignment.widening, "widening").forEach((value, pointIndex) => {
+        const entry = record(value, `widening[${pointIndex}]`);
+        for (const key of ["station", "left", "right"]) finite(entry[key], `widening[${pointIndex}].${key}`);
+      });
+    }
 
     const drawing = record(alignment.drawing, "drawing");
     for (const field of ["profileScale", "verticalExaggeration", "sectionScale", "sectionColumns"]) {
