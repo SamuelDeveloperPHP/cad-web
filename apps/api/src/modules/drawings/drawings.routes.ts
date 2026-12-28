@@ -11,6 +11,7 @@ import {
 import { authorizeDrawing, currentUser } from '../rbac/access.js';
 import { recordAudit } from '../audit/audit.service.js';
 import { notFound } from '../../errors.js';
+import { pruneOrphanAssets } from '../../repositories/assets.repo.js';
 import { assertLayerPermissions, loadRestrictions } from '../disciplines/disciplines.service.js';
 import { hasLayerRestrictions } from '../rbac/layerRules.js';
 
@@ -101,6 +102,8 @@ export function drawingRoutes({ db, realtime }: AppDeps): Router {
       throw notFound('Desenho nao encontrado');
     }
     realtime?.dropDrawing(auth.tenantId, req.params.drawingId);
+    // Os arquivos de imagem que so esse desenho usava deixam de ocupar espaco.
+    await pruneOrphanAssets(db, auth.tenantId);
     await recordAudit(db, req, {
       tenantId: auth.tenantId,
       actor: { id: auth.id, email: auth.email },

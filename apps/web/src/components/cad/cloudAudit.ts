@@ -29,6 +29,7 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "drawing.saved": "Desenho salvo",
   "drawing.live_edited": "Desenho editado ao vivo",
   "drawing.deleted": "Desenho excluído",
+  "drawing.asset_uploaded": "Imagem enviada ao desenho",
   "drawing.checkout": "Desenho restaurado de um commit",
   "branch.created": "Branch criada",
   "commit.created": "Commit criado",

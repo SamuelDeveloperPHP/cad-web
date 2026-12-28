@@ -101,7 +101,17 @@ const realtime = createRealtime({
   ...(env.trustProxy !== undefined ? { trustProxy: env.trustProxy } : {}),
 });
 
-const deps: AppDeps = { db, jwtSecret, rateLimit: true, logger, mailer, appUrl, realtime, observability };
+const deps: AppDeps = {
+  db,
+  jwtSecret,
+  rateLimit: true,
+  logger,
+  mailer,
+  appUrl,
+  realtime,
+  observability,
+  assets: { maxBytes: env.assetMaxMb * 1024 * 1024, tenantQuotaBytes: env.assetTenantQuotaMb * 1024 * 1024 },
+};
 if (env.redisUrl && cluster) {
   const redisUrl = env.redisUrl;
   deps.redisCheck = () => cluster.ping();

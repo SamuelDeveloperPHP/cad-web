@@ -43,6 +43,8 @@ export interface TestAppOverrides {
   rateLimitStore?: (name: string) => Store;
   /** Substitui a conferencia do Redis na prontidao (padrao: o `ping` do barramento, se houver). */
   redisCheck?: () => Promise<boolean>;
+  /** Limites dos arquivos de imagem (padrao: 25 MB por arquivo e sem cota). */
+  assets?: { maxBytes: number; tenantQuotaBytes: number };
   /** Reaproveita o banco de outra instancia de teste: duas instancias da API sobre o mesmo PostgreSQL. */
   shareDatabaseWith?: TestApp;
 }
@@ -76,6 +78,7 @@ export async function makeTestApp(overrides: TestAppOverrides = {}): Promise<Tes
     ...(overrides.corsOrigins ? { corsOrigins: overrides.corsOrigins } : {}),
     ...(overrides.logger ? { logger: overrides.logger } : {}),
     ...(overrides.opsToken ? { opsToken: overrides.opsToken } : {}),
+    ...(overrides.assets ? { assets: overrides.assets } : {}),
     ...(overrides.rateLimitStore ? { rateLimitStore: overrides.rateLimitStore } : {}),
     ...(overrides.redisCheck
       ? { redisCheck: overrides.redisCheck }

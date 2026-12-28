@@ -1,0 +1,70 @@
+{
+  "description": "Formato do arquivo de imagem pela assinatura (cad-core detectImageFormat e a API devem concordar).",
+  "cases": [
+    {
+      "name": "jpeg",
+      "hex": "ffd8ffe000",
+      "format": "jpeg"
+    },
+    {
+      "name": "png",
+      "hex": "89504e470d0a1a0a00",
+      "format": "png"
+    },
+    {
+      "name": "gif89a",
+      "hex": "4749463839612e2e2e2e2e",
+      "format": "gif"
+    },
+    {
+      "name": "gif87a",
+      "hex": "4749463837612e2e2e2e2e",
+      "format": "gif"
+    },
+    {
+      "name": "bmp",
+      "hex": "424d000000000000000000000000280000000000000000000000",
+      "format": "bmp"
+    },
+    {
+      "name": "bmp só com BM (texto)",
+      "hex": "424d206973206120746578742066696c65207468617420737461727473206c696b652061206269746d6170",
+      "format": null
+    },
+    {
+      "name": "webp",
+      "hex": "52494646000000005745425056503820",
+      "format": "webp"
+    },
+    {
+      "name": "riff que não é webp (wav)",
+      "hex": "524946460000000057415645666d7420",
+      "format": null
+    },
+    {
+      "name": "tiff",
+      "hex": "49492a00",
+      "format": null
+    },
+    {
+      "name": "pdf",
+      "hex": "255044462d312e37",
+      "format": null
+    },
+    {
+      "name": "svg",
+      "hex": "3c73766720786d6c6e733d27687474703a2f2f7777772e77332e6f72672f323030302f737667272f3e",
+      "format": null
+    },
+    {
+      "name": "vazio",
+      "hex": "",
+      "format": null
+    },
+    {
+      "name": "jpeg curto",
+      "hex": "ffd8",
+      "format": null
+    }
+  ]
+}

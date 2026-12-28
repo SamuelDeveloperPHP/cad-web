@@ -78,6 +78,13 @@
       "when": 1798455176985,
       "tag": "0010_observability",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798499809154,
+      "tag": "0011_assets",
+      "breakpoints": true
     }
   ]
 }

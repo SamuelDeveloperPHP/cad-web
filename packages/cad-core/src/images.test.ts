@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   InsertImageCommand,
@@ -52,10 +53,20 @@ describe("formato do arquivo de imagem", () => {
     expect(detectImageFormat(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0]))).toBe("jpeg");
     expect(detectImageFormat(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))).toBe("png");
     expect(detectImageFormat(new TextEncoder().encode("GIF89a...."))).toBe("gif");
-    expect(detectImageFormat(Uint8Array.from([0x42, 0x4d, 0, 0]))).toBe("bmp");
+    expect(detectImageFormat(Uint8Array.from([0x42, 0x4d, ...new Array(12).fill(0), 40, 0, 0, 0, ...new Array(8).fill(0)]))).toBe("bmp");
+    expect(detectImageFormat(Uint8Array.from([0x42, 0x4d, 0, 0]))).toBeNull(); // só "BM" não basta
     expect(detectImageFormat(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 "))).toBe("webp");
     expect(detectImageFormat(Uint8Array.from([0x49, 0x49, 0x2a, 0x00]))).toBeNull(); // TIFF
     expect(detectImageFormat(new Uint8Array())).toBeNull();
+  });
+
+  it("concorda com os vetores compartilhados com a API", () => {
+    const vectors = JSON.parse(readFileSync(new URL("../test-vectors/image-signatures.json", import.meta.url), "utf8")) as { cases: Array<{ name: string; hex: string; format: string | null }> };
+
+    for (const item of vectors.cases) {
+      const bytes = Uint8Array.from((item.hex.match(/../g) ?? []).map((pair) => Number.parseInt(pair, 16)));
+      expect(detectImageFormat(bytes), item.name).toBe(item.format);
+    }
   });
 
   it("nome do arquivo de um caminho do Windows ou do Unix, sem diferenciar caixa na chave", () => {
