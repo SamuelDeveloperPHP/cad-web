@@ -793,6 +793,14 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
       }
     }
 
+    if (entity.lineSpacing !== undefined) {
+      assertFiniteNumber(entity.lineSpacing, `${path}.lineSpacing`);
+
+      if (!(entity.lineSpacing > 0)) {
+        throw new CadIoValidationError("Text lineSpacing must be greater than zero", `${path}.lineSpacing`);
+      }
+    }
+
     validateAttributeDefinition((entity as { attribute?: unknown }).attribute, `${path}.attribute`);
     return;
   }

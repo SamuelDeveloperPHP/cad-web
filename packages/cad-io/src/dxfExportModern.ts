@@ -33,7 +33,7 @@ import {
 } from "@cad-web/cad-geometry";
 import { annotationsAsBlocks } from "./dxfAnnotations";
 import { aciToHex } from "./dxfColors";
-import { encodeCaret } from "./dxfText";
+import { encodeCaret, DXF_MTEXT_LINE_RATIO, DXF_TEXT_CAP_RATIO } from "./dxfText";
 import { thicknessToLineweight } from "./dxfLineweight";
 import { buildDimensionExport as buildDimensionExportUnsafe, type DimensionExport, type DimensionPrimitive } from "./dxfDimension";
 
@@ -766,7 +766,7 @@ class DxfExporter {
     this.g(9, "$DIMSCALE");
     this.gn(40, 1);
     this.g(9, "$DIMTXT");
-    this.gn(40, this.x(standardDim.textHeight));
+    this.gn(40, this.capHeight(standardDim.textHeight));
     this.g(9, "$DIMASZ");
     this.gn(40, this.x(standardDim.arrowSize));
     this.g(9, "$DIMEXO");
@@ -1023,7 +1023,7 @@ class DxfExporter {
     this.gn(41, this.x(style.arrowSize));
     this.gn(42, this.x(style.extensionOffset));
     this.gn(44, this.x(style.extensionOvershoot));
-    this.gn(140, this.x(style.textHeight));
+    this.gn(140, this.capHeight(style.textHeight));
     // DIMTSZ > 0 troca as setas por marcas arquitetônicas, como o tipo "tick" do CAD-WEB.
     this.gn(142, style.arrowType === "tick" ? this.x(style.arrowSize) : 0);
     // DIMLFAC: do comprimento gravado no arquivo ao valor exibido (unidade de exibição e fator do estilo).
@@ -1570,7 +1570,7 @@ class DxfExporter {
       this.begin("TEXT", owner, layer, look);
       this.g(100, "AcDbText");
       this.point(10, entity.position);
-      this.gn(40, entity.height / this.p.scale);
+      this.gn(40, this.capHeight(entity.height));
       this.g(1, content);
       this.gn(50, degrees);
       this.textShape(entity);
@@ -1599,7 +1599,7 @@ class DxfExporter {
     this.begin("MTEXT", owner, layer, look);
     this.g(100, "AcDbMText");
     this.point(10, entity.position);
-    this.gn(40, entity.height / this.p.scale);
+    this.gn(40, this.capHeight(entity.height));
     this.gn(41, 0);
     this.g(71, row * 3 + column + 1);
     this.g(72, 1);
@@ -1626,8 +1626,14 @@ class DxfExporter {
     this.gn(21, Math.sin(radians));
     this.gn(31, 0);
     this.g(73, 1);
-    this.gn(44, TEXT_LINE_SPACING_RATIO / (5 / 3));
+    // Fator de espaçamento, dentro dos limites do AutoCAD.
+    this.gn(44, Math.max(0.25, Math.min(4, (entity.lineSpacing ?? TEXT_LINE_SPACING_RATIO) / (DXF_MTEXT_LINE_RATIO * DXF_TEXT_CAP_RATIO))));
     return true;
+  }
+
+  // Altura do texto no arquivo: a das maiúsculas, na unidade de saída.
+  private capHeight(height: number): number {
+    return (height * DXF_TEXT_CAP_RATIO) / this.p.scale;
   }
 
   // Campos de texto comuns a ATTDEF e ATTRIB, no mesmo alinhamento dos TEXT (vertical no grupo 74).
@@ -1663,7 +1669,7 @@ class DxfExporter {
     this.begin(type, owner, layer, look);
     this.g(100, "AcDbText");
     this.point(10, text.position);
-    this.gn(40, text.height / this.p.scale);
+    this.gn(40, this.capHeight(text.height));
     this.g(1, this.encode(encodeCaret(value.replace(/[\r\n\t]+/g, " ")).replace(/%/g, "%%%")));
     this.gn(50, worldRadiansToVisualDegrees(text.rotation ?? 0));
     this.textShape(text);
@@ -1809,7 +1815,7 @@ class DxfExporter {
     this.begin("TEXT", owner, layer, textLook);
     this.g(100, "AcDbText");
     this.point(10, text.position);
-    this.gn(40, text.height / this.p.scale);
+    this.gn(40, this.capHeight(text.height));
     this.g(1, this.encode(encodeCaret(text.content.replace(/[\r\n\t]+/g, " ")).replace(/%/g, "%%%")));
     this.gn(50, degrees);
     this.g(7, "Standard");

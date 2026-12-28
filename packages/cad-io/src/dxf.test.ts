@@ -230,7 +230,8 @@ describe("DXF text", () => {
       type: "text",
       content: "45° ±0,5 Ø20 é",
       position: { x: 10, y: -10 },
-      height: 2.5,
+      // A altura do arquivo (2,5) é a das maiúsculas; o documento guarda o corpo da fonte.
+      height: expect.closeTo(2.5 / 0.716),
       horizontalAlign: "center",
       verticalAlign: "middle"
     });
@@ -436,5 +437,28 @@ describe("circunflexo na exportação", () => {
 
     // No R12 o texto de várias linhas sai como um TEXT por linha.
     expect(back.join("\n")).toBe("a^Jb\nm^2\nfim");
+  });
+});
+
+describe("tamanho do texto de outros programas", () => {
+  const height = (pairs: ReadonlyArray<Pair>) => (importEntities(...pairs).document.entities[0] as { height: number }).height;
+
+  it("TEXT, MTEXT e ATTDEF tratam o grupo 40 como altura das maiúsculas, em qualquer estilo", () => {
+    for (const styleName of ["Standard", "ROMANS", "CADWEB_ARIAL"]) {
+      expect(height([[0, "TEXT"], [8, "0"], [10, 0], [20, 0], [40, 7.16], [7, styleName], [1, "A"]])).toBeCloseTo(10);
+    }
+    expect(height([[0, "MTEXT"], [8, "0"], [10, 0], [20, 0], [40, 7.16], [1, "A"]])).toBeCloseTo(10);
+    expect(height([[0, "ATTDEF"], [8, "0"], [10, 0], [20, 0], [40, 7.16], [1, "x"], [2, "TAG"], [3, "?"]])).toBeCloseTo(10);
+  });
+
+  it("MTEXT de várias linhas leva o espaçamento do AutoCAD (5/3 da altura vezes o fator)", () => {
+    const mtext = (extra: ReadonlyArray<Pair>, content = "a\\Pb") =>
+      importEntities([0, "MTEXT"], [8, "0"], [10, 0], [20, 0], [40, 3], [71, 1], ...extra, [1, content]).document.entities[0] as { height: number; lineSpacing?: number };
+
+    const single = mtext([]);
+    expect(single.lineSpacing! * single.height).toBeCloseTo((5 / 3) * 3);
+    const double = mtext([[73, 1], [44, 2]]);
+    expect(double.lineSpacing! * double.height).toBeCloseTo((5 / 3) * 3 * 2);
+    expect(mtext([], "uma linha")).not.toHaveProperty("lineSpacing");
   });
 });

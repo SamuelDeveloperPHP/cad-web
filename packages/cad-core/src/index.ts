@@ -131,6 +131,8 @@ export type TextEntity = BaseEntity & Readonly<{
   // Fator de largura dos caracteres (1 = normal) e inclinação em graus (positivo = para a direita, como no AutoCAD).
   widthFactor?: number;
   oblique?: number;
+  // Distância entre as linhas de um texto de várias linhas, em múltiplos da altura; ausente = 1,4.
+  lineSpacing?: number;
   // Presente quando o texto é uma definição de atributo (ATTDEF); content é sempre igual ao identificador.
   attribute?: AttributeDefinition;
 }>;

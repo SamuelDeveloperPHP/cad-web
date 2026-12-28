@@ -251,6 +251,32 @@ describe("ida e volta das entidades", () => {
     expect(imported.verticalAlign).toBe("top");
   });
 
+  it("o arquivo leva a altura das maiúsculas e o espaçamento entre linhas volta igual", () => {
+    const { document, text } = roundTrip([
+      { id: "a", layerId: "layer_0", type: "text", position: { x: 0, y: 0 }, content: "uma", height: 10 },
+      { id: "b", layerId: "layer_0", type: "text", position: { x: 0, y: 40 }, content: "um\ndois", height: 10, lineSpacing: 1.2 },
+      { id: "c", layerId: "layer_0", type: "text", position: { x: 0, y: 80 }, content: "um\ndois", height: 10 }
+    ]);
+    const pairs = pairsOf(text);
+    const heights = pairs.flatMap(([code, value], index) => code === 0 && (value === "TEXT" || value === "MTEXT") ? [Number(pairs.slice(index + 1).find(([next]) => next === 40)![1])] : []);
+    const imported = document.entities as ReadonlyArray<Extract<CadEntity, { type: "text" }>>;
+
+    expect(heights).toHaveLength(3);
+    heights.forEach((value) => expect(value).toBeCloseTo(7.16));
+    imported.forEach((entity) => near(entity.height, 10));
+    near(imported[1]!.lineSpacing!, 1.2);
+    near(imported[2]!.lineSpacing!, 1.4);
+  });
+
+  it("a altura do texto do estilo de cota não cresce na ida e volta", () => {
+    const { document } = roundTrip([{ id: "t", layerId: "layer_0", type: "text", position: { x: 0, y: 0 }, content: "A", height: 2 }]);
+    const again = parseDxfDocument(serializeCadDocumentToDxfModern(document));
+
+    for (const style of again.dimensionStyles) {
+      near(style.textHeight, document.dimensionStyles.find((candidate) => candidate.name === style.name)!.textHeight);
+    }
+  });
+
   it("texto longo é dividido em pedaços de até 250 caracteres", () => {
     const content = `${"abcdefghij".repeat(60)}\nfim`;
     const { document, text } = roundTrip([{ id: "t", layerId: "layer_0", type: "text", position: { x: 0, y: 0 }, content, height: 2 }]);

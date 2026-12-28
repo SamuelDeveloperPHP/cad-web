@@ -25,6 +25,8 @@ export type TextGeometry = Readonly<{
   // Fator de largura dos caracteres (1 = normal) e inclinação das letras em graus (positivo = para a direita, como no AutoCAD).
   widthFactor?: number | undefined;
   oblique?: number | undefined;
+  // Distância entre linhas de base em múltiplos da altura; ausente = TEXT_LINE_SPACING_RATIO.
+  lineSpacing?: number | undefined;
 }>;
 
 export type TextLineLayout = Readonly<{
@@ -88,7 +90,7 @@ export function textLayout(text: TextGeometry): TextLayout {
   const height = text.height;
   const lines = splitTextLines(text.content);
   const lineCount = lines.length;
-  const spacing = TEXT_LINE_SPACING_RATIO * height;
+  const spacing = (text.lineSpacing !== undefined && text.lineSpacing > 0 ? text.lineSpacing : TEXT_LINE_SPACING_RATIO) * height;
   const blockHeight = (lineCount - 1) * spacing + (TEXT_ASCENT_RATIO + TEXT_DESCENT_RATIO) * height;
   // Uma linha vazia ainda ocupa a largura de um caractere, para o texto continuar selecionável.
   const widthFactor = text.widthFactor !== undefined && text.widthFactor > 0 ? text.widthFactor : 1;

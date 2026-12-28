@@ -131,3 +131,14 @@ describe("largura e inclinação no layout do texto", () => {
     expect(slanted.corners[0].x).toBeCloseTo(-2, 9);
   });
 });
+
+describe("espaçamento entre linhas", () => {
+  const text = { position: { x: 0, y: 0 }, content: "um\ndois\ntres", height: 10 };
+
+  it("usa 1,4 da altura por padrão e o valor do texto quando houver", () => {
+    expect(textLayout(text).lines.map((line) => line.origin.y)).toEqual([0, 14, 28]);
+    expect(textLayout({ ...text, lineSpacing: 1.2 }).lines.map((line) => line.origin.y)).toEqual([0, 12, 24]);
+    expect(textLayout({ ...text, lineSpacing: 1.2 }).blockHeight).toBeCloseTo(34);
+    expect(textLayout({ ...text, lineSpacing: 0 }).lines[1]!.origin.y).toBe(14);
+  });
+});
