@@ -368,7 +368,8 @@ export function CadEditor() {
 
       <div className="cad-editor">
         <div className="cad-workspace">
-          {(import.meta.env.DEV || import.meta.env.VITE_ENABLE_CAD_DIAGNOSTICS === "true") && <CadDiagnosticPanel cad={cad} />}
+          {/* Laboratório de desempenho: fica fora da tela, salvo quando ligado pela variável de ambiente. */}
+          {import.meta.env.VITE_ENABLE_CAD_DIAGNOSTICS === "true" && <CadDiagnosticPanel cad={cad} />}
           <div className="cad-viewport-labels" aria-label="Controles de viewport">
             <button className="cad-viewport-chip" type="button" title="Menu de vista">{"−"}</button>
             <button className="cad-viewport-chip" type="button" title="Vista atual">Topo</button>
