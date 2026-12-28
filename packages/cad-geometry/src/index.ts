@@ -46,6 +46,7 @@ export * from "./alignmentCurves";
 export * from "./profile";
 export * from "./gradeLine";
 export * from "./crossSection";
+export * from "./superelevation";
 export * from "./earthwork";
 export * from "./massHaul";
 export * from "./surfaceVolume";

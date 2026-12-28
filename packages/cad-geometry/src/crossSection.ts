@@ -148,10 +148,18 @@ function walkSlope(
   return { points, kind: "open" };
 }
 
-export function designCrossSection(terrain: ReadonlyArray<SectionPoint>, centerElevation: number, template: SectionTemplate): DesignSection {
+/**
+ * Forma da plataforma numa estaca quando difere da seção-tipo (superlargura e superelevação): larguras e inclinações de
+ * cada lado, em decimal (positiva = desce do eixo para a borda).
+ */
+export type PlatformShape = Readonly<{ leftWidth: number; rightWidth: number; leftFall: number; rightFall: number }>;
+
+export function designCrossSection(terrain: ReadonlyArray<SectionPoint>, centerElevation: number, template: SectionTemplate, shape?: PlatformShape): DesignSection {
   const fall = template.crossSlope / 100;
-  const leftEdge = { offset: -template.leftWidth, z: centerElevation - fall * template.leftWidth };
-  const rightEdge = { offset: template.rightWidth, z: centerElevation - fall * template.rightWidth };
+  const leftWidth = shape?.leftWidth ?? template.leftWidth;
+  const rightWidth = shape?.rightWidth ?? template.rightWidth;
+  const leftEdge = { offset: -leftWidth, z: centerElevation - (shape?.leftFall ?? fall) * leftWidth };
+  const rightEdge = { offset: rightWidth, z: centerElevation - (shape?.rightFall ?? fall) * rightWidth };
   const left = walkSlope(terrain, leftEdge, -1, template);
   const right = walkSlope(terrain, rightEdge, 1, template);
   const points = [...left.points].reverse();
