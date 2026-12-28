@@ -171,6 +171,17 @@ describe("plataforma de terraplanagem no desenho", () => {
     expect(plan.report!.minElevation).toBeCloseTo(100, 9);
     expect(plan.report!.maxElevation).toBeCloseTo(102, 9);
   });
+
+  it("relata o andamento por etapas sem mudar o resultado", () => {
+    const document = terrainDocument(() => 100);
+    const steps: Array<number | null> = [];
+    const plain = planPlatform(document, platformAt(103));
+    const watched = planPlatform(document, platformAt(103), { progress: (_stage, fraction) => steps.push(fraction) });
+
+    expect(watched).toEqual(plain);
+    expect(steps.length).toBeGreaterThanOrEqual(5);
+    expect(steps).toEqual([...steps].sort((a, b) => (a as number) - (b as number)));
+  });
 });
 
 describe("plataforma pelo contorno selecionado", () => {

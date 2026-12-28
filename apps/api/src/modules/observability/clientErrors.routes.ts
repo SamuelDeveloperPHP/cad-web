@@ -2,7 +2,7 @@
 // limitada por endereço e não devolve nada.
 import express from 'express';
 import type { Request, Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { rateLimit, type Store } from 'express-rate-limit';
 import { z } from 'zod';
 import type { ErrorTracker } from './errorTracker.js';
 
@@ -17,11 +17,19 @@ const clientError = z
   })
   .strict();
 
-export function clientErrorRoutes(deps: Readonly<{ errors: ErrorTracker; rateLimit: boolean }>): Router {
+export function clientErrorRoutes(deps: Readonly<{ errors: ErrorTracker; rateLimit: boolean; rateLimitStore?: Store }>): Router {
   const router = express.Router();
 
   if (deps.rateLimit) {
-    router.use(rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false }));
+    router.use(
+      rateLimit({
+        windowMs: 60_000,
+        limit: 30,
+        standardHeaders: 'draft-7',
+        legacyHeaders: false,
+        ...(deps.rateLimitStore ? { store: deps.rateLimitStore } : {}),
+      }),
+    );
   }
 
   router.post('/', express.json({ limit: '16kb' }), async (req: Request, res) => {

@@ -24,6 +24,13 @@ export interface LiveRoomsOptions {
   flushDebounceMs: number;
   /** Maximo que uma alteracao fica sem ser gravada, mesmo com operacoes continuas. */
   flushMaxWaitMs: number;
+  /**
+   * Confere, antes de cada gravacao, se esta instancia ainda manda no desenho (varias instancias da API: um dono
+   * antigo, atrasado, nao pode sobrescrever o que o novo dono ja gravou). Ausente = sempre pode.
+   */
+  canWrite?: (room: LiveRoom) => Promise<boolean>;
+  /** A gravacao foi negada por `canWrite`: a sala nao e' mais desta instancia. */
+  onWriteDenied?: (room: LiveRoom) => void;
 }
 
 /**
@@ -42,6 +49,11 @@ export class LiveRooms {
 
   get size(): number {
     return this.rooms.size;
+  }
+
+  /** As salas carregadas nesta instancia. */
+  all(): LiveRoom[] {
+    return [...this.rooms.values()];
   }
 
   /** A sala do desenho, carregando-o do banco se preciso; null se o desenho nao existe. */
@@ -107,6 +119,21 @@ export class LiveRooms {
     room.writing = room.writing.then(async () => {
       if (!room.doc.dirty || this.rooms.get(room.key) !== room) {
         return;
+      }
+      if (this.options.canWrite) {
+        let allowed = false;
+        try {
+          allowed = await this.options.canWrite(room);
+        } catch (error) {
+          // Sem como confirmar a posse nao se grava; tenta de novo adiante.
+          this.options.logger?.warn({ err: error, drawingId: room.drawingId }, 'nao foi possivel confirmar a posse do desenho');
+          this.schedule(room);
+          return;
+        }
+        if (!allowed) {
+          this.options.onWriteDenied?.(room);
+          return;
+        }
       }
       room.doc.dirty = false;
       try {

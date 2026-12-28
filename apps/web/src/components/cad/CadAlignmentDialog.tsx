@@ -6,11 +6,9 @@ import {
   alignmentDrawnGroups,
   alignmentLengthMeters,
   alignmentPathFromEntities,
-  analyzeAlignment,
   collectTerrainSource,
   createAlignment,
   formatStation,
-  planAlignmentDrawing,
   suggestGradeLine,
   type AlignmentAnalysis,
   type AlignmentDrawingGroup,
@@ -37,7 +35,10 @@ import { useEffect, useMemo, useState } from "react";
 import { downloadBlob } from "../../services/dxfExportService";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { CadComputeProgress } from "./CadComputeProgress";
 import { CurvesPanel, SuperelevationPanel } from "./CadAlignmentCurves";
+import { useAlignmentAnalysis } from "./useAlignmentAnalysis";
+import { useComputeJob } from "./useComputeJob";
 import { EarthworkDetails, HaulPanel, MaterialsPanel } from "./CadEarthworkPanels";
 import { NumberField, parseText, toText } from "./CadNumberField";
 import { BreaklineLayerPicker, TerrainLayerPicker } from "./CadTerrainLayerPicker";
@@ -164,7 +165,9 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
   });
   const [tab, setTab] = useState<AlignmentTab>(initialTab);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Salvar e desenhar, sugerir o greide e a análise rodam no Worker (com andamento e Cancelar).
+  const saveJob = useComputeJob();
+  const busy = saveJob.busy;
   const [outputs, setOutputs] = useState<ReadonlyArray<AlignmentDrawingGroup> | null>(null);
   const [suggestSpacing, setSuggestSpacing] = useState<number | undefined>(100);
   const [suggestCurve, setSuggestCurve] = useState<number | undefined>(40);
@@ -175,10 +178,8 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
   const selectedOutputs = outputs ?? (drawn.length > 0 ? drawn : ALIGNMENT_DRAWING_GROUPS);
   const terrainSettings = draft?.surface;
   const source = useMemo(() => collectTerrainSource(document, undefined, terrainSettings), [document, terrainSettings]);
-  const analysis = useMemo(
-    () => (draft !== null && (tab === "result" || tab === "volumes") ? analyzeAlignment(document, draft) : null),
-    [document, draft, tab]
-  );
+  const analysisState = useAlignmentAnalysis(document, draft, tab === "result" || tab === "volumes");
+  const analysis = analysisState.analysis;
 
   const patch = (changes: Partial<CadAlignment>): void => {
     setError(null);
@@ -208,7 +209,7 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
   };
 
   /** Salva o alinhamento e refaz os desenhos marcados (os desmarcados são apagados); depois roda `after`. */
-  const save = (groups: ReadonlyArray<AlignmentDrawingGroup>, after: (alignment: CadAlignment) => void): void => {
+  const save = async (groups: ReadonlyArray<AlignmentDrawingGroup>, after: (alignment: CadAlignment) => void): Promise<void> => {
     if (draft === null) return;
 
     const invalid = problem(draft);
@@ -218,25 +219,23 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
       return;
     }
 
-    setBusy(true);
     setError(null);
 
-    // Cede o quadro ao navegador para mostrar "Gerando…" antes do cálculo.
-    window.setTimeout(() => {
-      try {
-        const drawing = planAlignmentDrawing(document, { ...draft, name: draft.name.trim() }, groups);
-        cad.executeCommand(new SaveAlignmentCommand(drawing.alignment, drawing, drawn.filter((group) => !groups.includes(group))));
-        after(drawing.alignment);
-      } catch (planError) {
-        setError(planError instanceof Error ? planError.message : "Não foi possível salvar o alinhamento.");
-      } finally {
-        setBusy(false);
-      }
-    }, 30);
+    try {
+      const drawing = await saveJob.run({ kind: "alignmentDrawing", document, alignment: { ...draft, name: draft.name.trim() }, groups });
+
+      // Cancelado: nada é gravado e a janela continua aberta.
+      if (drawing === null) return;
+
+      cad.executeCommand(new SaveAlignmentCommand(drawing.alignment, drawing, drawn.filter((group) => !groups.includes(group))));
+      after(drawing.alignment);
+    } catch (planError) {
+      setError(planError instanceof Error ? planError.message : "Não foi possível salvar o alinhamento.");
+    }
   };
 
   const submit = (): void => {
-    save(selectedOutputs, () => {
+    void save(selectedOutputs, () => {
       // O enquadramento só vale quando há desenho novo.
       if (selectedOutputs.some((group) => !drawn.includes(group))) onDrawn();
       onClose();
@@ -246,7 +245,7 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
   const pickOnProfile = (): void => {
     const groups = selectedOutputs.includes("profile") ? selectedOutputs : [...selectedOutputs, "profile" as const];
 
-    save(groups, (alignment) => {
+    void save(groups, (alignment) => {
       cad.startGradeLine(alignment.id);
       onClose();
     });
@@ -254,6 +253,11 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
 
   const download = (kind: "profile" | "areas" | "points" | "volumes"): void => {
     if (draft === null || analysis === null) return;
+
+    if (analysisState.stale) {
+      setError("A análise está sendo recalculada com as últimas mudanças: aguarde o fim do cálculo para baixar o CSV.");
+      return;
+    }
 
     const serializers = { profile: serializeProfileToCsv, areas: serializeSectionAreasToCsv, points: serializeSectionPointsToCsv, volumes: serializeEarthworkToCsv };
     const names = { profile: "perfil", areas: "secoes-areas", points: "secoes-pontos", volumes: "volumes" };
@@ -330,7 +334,7 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
               Excluir
             </button>
           )}
-          <button type="button" className="cad-cloud-btn" onClick={onClose} disabled={busy}>Cancelar</button>
+          <button type="button" className="cad-cloud-btn" onClick={onClose}>Cancelar</button>
           <button type="submit" className="cad-cloud-btn primary" disabled={busy}>{busy ? "Gerando…" : "Salvar e desenhar"}</button>
         </>
       )}
@@ -479,10 +483,20 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
               <button
                 type="button"
                 className="cad-cloud-btn"
+                disabled={busy}
                 onClick={() => {
-                  const grade = suggestGradeLine(analyzeAlignment(document, draft, { sections: false }), suggestSpacing ?? 0, suggestCurve ?? 0);
-                  if (grade.length < 2) setError("O eixo não passa sobre a superfície: não há o que sugerir.");
-                  else patch({ grade });
+                  setError(null);
+                  // Só o perfil do eixo entra no cálculo (sem seções): a triangulação do terreno é o que pesa.
+                  void saveJob.run({ kind: "alignment", document, alignment: draft, options: { sections: false } })
+                    .then((profileOnly) => {
+                      if (profileOnly === null) return;
+
+                      const grade = suggestGradeLine(profileOnly, suggestSpacing ?? 0, suggestCurve ?? 0);
+
+                      if (grade.length < 2) setError("O eixo não passa sobre a superfície: não há o que sugerir.");
+                      else patch({ grade });
+                    })
+                    .catch((suggestError: unknown) => setError(suggestError instanceof Error ? suggestError.message : "Não foi possível sugerir o greide."));
                 }}
               >
                 Sugerir greide
@@ -690,6 +704,11 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
           </div>
         )}
 
+        {busy && <CadComputeProgress progress={saveJob.progress} label="Calculando o alinhamento…" onCancel={saveJob.cancel} />}
+        {!busy && analysisState.busy && (tab === "result" || tab === "volumes") && (
+          <CadComputeProgress progress={analysisState.progress} label="Analisando o alinhamento…" onCancel={analysisState.cancel} />
+        )}
+        {analysisState.error !== null && <div className="cad-cloud-error" role="alert">{analysisState.error}</div>}
         {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
       </div>
     </Modal>

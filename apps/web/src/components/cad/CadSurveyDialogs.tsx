@@ -7,8 +7,6 @@ import {
   georeferenceFromLatLon,
   isValidGeoReference,
   modelToUtm,
-  planContours,
-  planSurveyImport,
   resolveSurveyLayer,
   suggestContourInterval,
   surveyPointsOfDocument,
@@ -18,17 +16,19 @@ import {
   type PointEntity
 } from "@cad-web/cad-core";
 import { GEODETIC_DATUMS, convertUnit, type GeodeticDatum, type Point2D } from "@cad-web/cad-geometry";
-import { SURVEY_FORMAT_PRESETS, parseSurveyPoints, type SurveyColumn, type SurveyDelimiter } from "@cad-web/cad-io";
-import { useMemo, useState } from "react";
+import { SURVEY_FORMAT_PRESETS, type SurveyColumn, type SurveyDelimiter, type SurveyParseResult } from "@cad-web/cad-io";
+import { useEffect, useMemo, useState } from "react";
 import { downloadSurveyPointsCsv, readSurveyTextFile } from "../../services/surveyFiles";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { CadComputeProgress } from "./CadComputeProgress";
 import { CadAlignmentDialog } from "./CadAlignmentDialog";
 import { CadCoordinateTableDialog } from "./CadCoordinateTableDialog";
 import { CadPlatformDialog } from "./CadPlatformDialog";
 import { CadSurfaceVolumeDialog } from "./CadSurfaceVolumeDialog";
 import { BreaklineLayerPicker, TerrainLayerPicker } from "./CadTerrainLayerPicker";
 import { ScaleSelect } from "./CadTemplateDialog";
+import { useComputeJob } from "./useComputeJob";
 
 /**
  * Janelas da topografia: georreferência (datum, fuso e origem UTM), importar pontos (CSV/TXT com colunas
@@ -222,13 +222,29 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
   const targetLayer = document.layers.find((layer) => layer.id === target.id);
   const targetPoints = pointLayers.find((layer) => layer.id === target.id)?.points ?? 0;
 
-  const parsed = useMemo(() => {
+  // A leitura do arquivo (dezenas de milhares de linhas) e a conversão dos pontos rodam no Worker; a prévia
+  // aparece quando a leitura termina e mantém a anterior enquanto a nova é lida.
+  const parseJob = useComputeJob();
+  const importJob = useComputeJob();
+  const [parsed, setParsed] = useState<SurveyParseResult | null>(null);
+
+  useEffect(() => {
     if (text.trim() === "") {
-      return null;
+      setParsed(null);
+      return undefined;
     }
 
     const columns = SURVEY_FORMAT_PRESETS.find((candidate) => candidate.id === preset)?.columns;
-    return parseSurveyPoints(text, { delimiter, decimal, ...(columns !== undefined ? { columns } : {}) });
+    // Espera a digitação assentar antes de reler o texto todo.
+    const timer = window.setTimeout(() => {
+      void parseJob.run({ kind: "surveyParse", text, options: { delimiter, decimal, ...(columns !== undefined ? { columns } : {}) } })
+        .then((result) => { if (result !== null) setParsed(result); })
+        .catch((parseError: unknown) => setError(parseError instanceof Error ? parseError.message : "Não foi possível ler os pontos."));
+    }, 150);
+
+    return () => window.clearTimeout(timer);
+    // `parseJob.run` é estável; só o texto e as opções de leitura disparam uma nova leitura.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [decimal, delimiter, preset, text]);
 
   const bounds = useMemo(() => {
@@ -265,7 +281,7 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
     }
   };
 
-  const submit = () => {
+  const submit = async (): Promise<void> => {
     if (parsed === null || parsed.points.length === 0) {
       setError("Escolha um arquivo (ou cole o texto) com pelo menos um ponto válido.");
       return;
@@ -285,19 +301,35 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
       return;
     }
 
-    const plan = planSurveyImport(document, parsed.points, {
-      idPrefix: `pt_${crypto.randomUUID().slice(0, 8)}_`,
-      layerName,
-      georeference: fallback,
-      label,
-      marker,
-      ...(height !== null && height > 0 ? { labelHeight: convertUnit(height, "m", document.units) } : {})
-    });
+    setError(null);
 
-    cad.executeCommand(new ImportSurveyPointsCommand(plan));
-    // O enquadramento espera o documento novo chegar (o editor reage à mudança do desenho).
-    onImported();
-    onClose();
+    try {
+      const plan = await importJob.run({
+        kind: "surveyImport",
+        document,
+        points: parsed.points,
+        options: {
+          idPrefix: `pt_${crypto.randomUUID().slice(0, 8)}_`,
+          layerName,
+          georeference: fallback,
+          label,
+          marker,
+          ...(height !== null && height > 0 ? { labelHeight: convertUnit(height, "m", document.units) } : {})
+        }
+      });
+
+      // Cancelado: a janela continua aberta para a pessoa ajustar e tentar de novo.
+      if (plan === null) {
+        return;
+      }
+
+      cad.executeCommand(new ImportSurveyPointsCommand(plan));
+      // O enquadramento espera o documento novo chegar (o editor reage à mudança do desenho).
+      onImported();
+      onClose();
+    } catch (importError) {
+      setError(importError instanceof Error ? importError.message : "Não foi possível importar os pontos.");
+    }
   };
 
   const georeferenced = document.georeference !== undefined;
@@ -307,12 +339,12 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
       title="Importar pontos topográficos"
       className="cad-template-modal"
       onCancel={onClose}
-      onSubmit={submit}
+      onSubmit={() => void submit()}
       actions={(
         <>
           <button type="button" className="cad-cloud-btn" onClick={onClose}>Cancelar</button>
-          <button type="submit" className="cad-cloud-btn primary" disabled={parsed === null || parsed.points.length === 0 || targetLayer?.locked === true}>
-            {parsed === null ? "Importar" : `Importar ${parsed.points.length} pontos`}
+          <button type="submit" className="cad-cloud-btn primary" disabled={parsed === null || parsed.points.length === 0 || targetLayer?.locked === true || importJob.busy || parseJob.busy}>
+            {importJob.busy ? "Importando…" : parsed === null ? "Importar" : `Importar ${parsed.points.length} pontos`}
           </button>
         </>
       )}
@@ -436,6 +468,9 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
             </label>
           </div>
         </fieldset>
+        {(parseJob.busy || importJob.busy) && (
+          <CadComputeProgress progress={importJob.busy ? importJob.progress : parseJob.progress} label={importJob.busy ? "Convertendo os pontos…" : "Lendo os pontos…"} onCancel={importJob.busy ? importJob.cancel : parseJob.cancel} />
+        )}
         {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
       </div>
     </Modal>
@@ -504,14 +539,16 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
   const [plotScale, setPlotScale] = useState(1000);
   const [drawTin, setDrawTin] = useState(false);
   const [replace, setReplace] = useState(true);
-  const [busy, setBusy] = useState(false);
+  // A TIN e as curvas de dezenas de milhares de pontos rodam no Worker (com andamento e Cancelar).
+  const job = useComputeJob();
+  const busy = job.busy;
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ContourPlan | null>(null);
 
   const sourceCount = scope === "selected" ? selectedPoints : allSource.vertices.length;
   const toDrawing = (meters: number): number => convertUnit(meters, "m", document.units);
 
-  const submit = () => {
+  const submit = async (): Promise<void> => {
     const step = parseNumber(interval);
     const every = parseNumber(majorEvery);
 
@@ -525,20 +562,21 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
       return;
     }
 
-    setBusy(true);
     setError(null);
 
-    // Cede o quadro ao navegador para mostrar "Gerando…" antes do cálculo (a TIN de dezenas de milhares de pontos leva segundos).
-    window.setTimeout(() => {
-      try {
-        const source = scope === "selected" ? collectTerrainSource(document, cad.selectedEntityIds) : collectTerrainSource(document, undefined, terrainLayers);
-        const tolerance = parseNumber(simplify);
-        const edge = parseNumber(maxEdge);
-        const angle = parseNumber(minAngle);
-        // Texto de 2,5 mm de papel e um rótulo a cada 100 mm de papel, na escala de plotagem escolhida.
-        const textHeight = convertUnit(2.5 * plotScale, "mm", document.units);
-        const spacing = convertUnit(100 * plotScale, "mm", document.units);
-        const plan = planContours(document, source, {
+    const tolerance = parseNumber(simplify);
+    const edge = parseNumber(maxEdge);
+    const angle = parseNumber(minAngle);
+    // Texto de 2,5 mm de papel e um rótulo a cada 100 mm de papel, na escala de plotagem escolhida.
+    const textHeight = convertUnit(2.5 * plotScale, "mm", document.units);
+    const spacing = convertUnit(100 * plotScale, "mm", document.units);
+
+    try {
+      const plan = await job.run({
+        kind: "contours",
+        document,
+        terrain: scope === "selected" ? { entityIds: cad.selectedEntityIds } : { layers: terrainLayers },
+        options: {
           interval: step,
           majorEvery: every !== null && every >= 0 ? Math.round(every) : 0,
           smoothing,
@@ -550,20 +588,23 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
           drawTin,
           idPrefix: `ct_${crypto.randomUUID().slice(0, 8)}_`,
           ...(outputName.trim() !== "" ? { outputName } : {})
-        });
-
-        if (plan.entities.length === 0) {
-          setError(plan.warnings[0] ?? "Nenhuma curva de nível gerada com estas opções.");
-        } else {
-          cad.executeCommand(new GenerateContoursCommand(plan, replace));
-          setResult(plan);
         }
-      } catch (planError) {
-        setError(planError instanceof Error ? planError.message : "Não foi possível gerar as curvas.");
-      } finally {
-        setBusy(false);
+      });
+
+      // Cancelado: a janela continua aberta com as opções como estavam.
+      if (plan === null) {
+        return;
       }
-    }, 30);
+
+      if (plan.entities.length === 0) {
+        setError(plan.warnings[0] ?? "Nenhuma curva de nível gerada com estas opções.");
+      } else {
+        cad.executeCommand(new GenerateContoursCommand(plan, replace));
+        setResult(plan);
+      }
+    } catch (planError) {
+      setError(planError instanceof Error ? planError.message : "Não foi possível gerar as curvas.");
+    }
   };
 
   if (result !== null) {
@@ -594,10 +635,10 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
       title="Superfície e curvas de nível"
       className="cad-template-modal"
       onCancel={onClose}
-      onSubmit={submit}
+      onSubmit={() => void submit()}
       actions={(
         <>
-          <button type="button" className="cad-cloud-btn" onClick={onClose} disabled={busy}>Cancelar</button>
+          <button type="button" className="cad-cloud-btn" onClick={onClose}>Cancelar</button>
           <button type="submit" className="cad-cloud-btn primary" disabled={busy || sourceCount < 3}>{busy ? "Gerando…" : "Gerar curvas"}</button>
         </>
       )}
@@ -695,6 +736,7 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
           <span>Conjunto de camadas de saída (vazio = CURVAS_MESTRAS, CURVAS_INTERMEDIARIAS, CURVAS_COTAS, TIN)</span>
           <input className="cad-cloud-input" aria-label="Conjunto de camadas de saída" maxLength={64} placeholder="ex.: LEV_ANTES" value={outputName} onChange={(event) => setOutputNameText(event.target.value)} />
         </label>
+        {busy && <CadComputeProgress progress={job.progress} label="Gerando as curvas…" onCancel={job.cancel} />}
         {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
       </div>
     </Modal>

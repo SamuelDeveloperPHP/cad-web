@@ -23,6 +23,15 @@ export interface AppEnv {
   readonly backupMonitor: boolean;
   /** Proxies na frente da API (Nginx = 1). */
   readonly trustProxy: number | undefined;
+  /**
+   * Redis compartilhado por varias instancias da API (tempo real entre instancias e limite de tentativas).
+   * Ausente = uma instancia so, tudo em memoria.
+   */
+  readonly redisUrl: string | undefined;
+  /** Nome desta instancia no Redis (padrao: maquina-processo-sufixo; precisa ser unico entre as instancias vivas). */
+  readonly instanceId: string | undefined;
+  /** Prefixo das chaves no Redis (varios ambientes no mesmo Redis). */
+  readonly redisKeyPrefix: string | undefined;
   /** Versao implantada, anotada nos erros registrados. */
   readonly release: string | undefined;
   /** Endereco publico do editor (base dos links dos e-mails). */
@@ -74,6 +83,14 @@ export function loadEnv(): AppEnv {
   if (trustProxy !== undefined && (Number.isNaN(trustProxy) || trustProxy < 0)) {
     throw new Error(`TRUST_PROXY invalido: "${trustRaw}" (numero de proxies)`);
   }
+  const redisUrl = process.env.REDIS_URL || undefined;
+  if (redisUrl !== undefined && !/^rediss?:\/\//.test(redisUrl)) {
+    throw new Error('REDIS_URL invalida (use redis://host:porta ou rediss://host:porta)');
+  }
+  const instanceId = process.env.INSTANCE_ID || undefined;
+  if (instanceId !== undefined && !/^[A-Za-z0-9._-]{1,64}$/.test(instanceId)) {
+    throw new Error('INSTANCE_ID invalido (ate 64 caracteres: letras, numeros, ponto, hifen e sublinhado)');
+  }
   const opsToken = process.env.OPS_TOKEN || undefined;
   if (opsToken !== undefined && opsToken.length < 16) {
     throw new Error('OPS_TOKEN muito curto (use ao menos 16 caracteres)');
@@ -81,6 +98,9 @@ export function loadEnv(): AppEnv {
 
   return {
     opsToken,
+    redisUrl,
+    instanceId,
+    redisKeyPrefix: process.env.REDIS_KEY_PREFIX || undefined,
     opsEmail: process.env.OPS_EMAIL || undefined,
     backupMonitor: process.env.BACKUP_MONITOR === '1',
     trustProxy,

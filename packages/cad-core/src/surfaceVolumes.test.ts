@@ -120,4 +120,16 @@ describe("volume entre superfícies no desenho", () => {
     expect(plan.report!.result.fill).toBeCloseTo(149 * 149, 3);
     expect(plan.entities.some((entity) => entity.type === "text")).toBe(true);
   }, 60_000);
+
+  it("relata o andamento por etapas sem mudar o resultado", () => {
+    const document = twoSurveys((x) => 100 + 0.2 * (x - 5));
+    const steps: string[] = [];
+    const plain = planSurfaceVolume(document, { ...request, isopachInterval: 0.1 });
+    const watched = planSurfaceVolume(document, { ...request, isopachInterval: 0.1, progress: (stage) => steps.push(stage) });
+
+    expect(watched).toEqual(plain);
+    expect(steps).toEqual(
+      expect.arrayContaining(["Triangulando a superfície de referência", "Triangulando a superfície comparada", "Sobrepondo as superfícies e somando os volumes", "Traçando as curvas de espessura"])
+    );
+  });
 });

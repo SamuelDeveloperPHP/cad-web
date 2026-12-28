@@ -15,3 +15,4 @@ export const forbidden = (message: string): HttpError => new HttpError(403, 'For
 export const conflict = (message: string): HttpError => new HttpError(409, 'Conflict', message);
 export const unprocessable = (message: string): HttpError =>
   new HttpError(422, 'ValidationError', message);
+export const unavailable = (message: string): HttpError => new HttpError(503, 'ServiceUnavailable', message);

@@ -21,7 +21,10 @@ import {
   type LayerViolation,
 } from '../rbac/layerRules.js';
 import { loadRestrictions } from '../disciplines/disciplines.service.js';
+import { unavailable } from '../../errors.js';
 import { LiveRooms, type LiveRoom } from './liveRooms.js';
+import type { ClusterHandlers, ClusterMethod, ClusterOutItem, RealtimeCluster } from './cluster.js';
+import { RemoteSocket } from './remoteSocket.js';
 import {
   MAX_MESSAGE_BYTES,
   REALTIME_PATH,
@@ -84,6 +87,11 @@ export interface RealtimeOptions {
   flushDebounceMs?: number;
   /** Maximo que uma alteracao do documento ao vivo fica sem ser gravada. */
   flushMaxWaitMs?: number;
+  /**
+   * Barramento entre instancias da API (Redis). Ausente = uma instancia so, como antes. Com ele, cada desenho aberto
+   * tem uma instancia dona; as outras repassam a ela as mensagens dos sockets que mantem (ver `cluster.ts`).
+   */
+  cluster?: RealtimeCluster;
 }
 
 export interface RealtimeHub extends RealtimeNotifier {
@@ -91,14 +99,21 @@ export interface RealtimeHub extends RealtimeNotifier {
   attach(server: Server): void;
   /** Encerra todas as conexoes e para os temporizadores. */
   close(): Promise<void>;
+  /** Pronto para atender (com varias instancias, o barramento ja conectou). */
+  ready(): Promise<void>;
   /** Contagens para diagnostico e testes. */
   stats(): { sessions: number; rooms: number; liveDocuments: number };
 }
 
 /** Estado de uma conexao WebSocket. */
 interface Connection {
-  ws: WebSocket;
+  /** O socket da pessoa, ou (na instancia dona) o representante do socket de outra instancia. */
+  ws: WebSocket | RemoteSocket;
   sessionId: string;
+  /** Instancia dona da sala, quando o socket e' daqui mas a sala e' de outra: as mensagens vao para la. */
+  forwardTo?: string;
+  /** Ja foi desfeita (a saida de uma sessao acontece uma vez, mesmo que o aviso chegue duas). */
+  dropped: boolean;
   joined: boolean;
   alive: boolean;
   user?: AuthUser;
@@ -133,6 +148,9 @@ const CLOSE_FORBIDDEN = 4403;
 const CLOSE_NOT_FOUND = 4404;
 const CLOSE_PROTOCOL = 4400;
 const CLOSE_LIMIT = 4429;
+// Codigos padrao: o cliente reconecta e entra de novo (com outra instancia dona, se for o caso).
+const CLOSE_MOVED = 1013;
+const CLOSE_RESTART = 1012;
 
 // Acima disso o socket esta atrasado demais para acompanhar as operacoes: reconecta e recebe um retrato novo.
 const MAX_BUFFERED_FOR_OPS = 64 * 1024 * 1024;
@@ -153,13 +171,21 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
   const heartbeatMs = options.heartbeatMs ?? 30_000;
   const maxSessionsPerUser = options.maxSessionsPerUser ?? 20;
 
+  const cluster = options.cluster;
   const registry = new RoomRegistry();
   const liveRooms = new LiveRooms({
     db,
     ...(logger ? { logger } : {}),
     flushDebounceMs: options.flushDebounceMs ?? 2_000,
     flushMaxWaitMs: options.flushMaxWaitMs ?? 10_000,
+    ...(cluster
+      ? {
+          canWrite: (room: LiveRoom) => cluster.isOwner(room.drawingId),
+          onWriteDenied: (room: LiveRoom) => loseRoom(room.drawingId),
+        }
+      : {}),
   });
+  let closing = false;
   const connections = new Map<string, Connection>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
   let heartbeat: NodeJS.Timeout | undefined;
@@ -173,21 +199,28 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     }
   }
 
-  function broadcast(roomKey: string, message: ServerMessage, exceptSessionId?: string): void {
-    const payload = JSON.stringify(message);
-    for (const sessionId of registry.sessionIdsOf(roomKey)) {
-      if (sessionId === exceptSessionId) {
-        continue;
+  /**
+   * Escreve num socket local aplicando a regra de atraso: operacao vai ate' o limite alto (acima disso o socket
+   * e' derrubado, volta e recebe um retrato novo); cursor e' descartavel e nao enfileira mais quando o socket atrasa.
+   */
+  function writeLocal(ws: WebSocket, payload: string, kind: 'op' | 'cursor'): void {
+    if (kind === 'op') {
+      if (ws.bufferedAmount > MAX_BUFFERED_FOR_OPS) {
+        ws.terminate();
+        return;
       }
-      const target = connections.get(sessionId);
-      if (target && target.ws.readyState === WebSocket.OPEN) {
-        target.ws.send(payload);
-      }
+    } else if (ws.bufferedAmount >= MAX_BUFFERED_FOR_CURSOR) {
+      return;
     }
+    ws.send(payload);
   }
 
-  /** Difunde uma operacao; quem esta atrasado demais e desconectado (volta e recebe um retrato novo). */
-  function broadcastOp(roomKey: string, payload: string, exceptSessionId: string): void {
+  /**
+   * Envia a mesma mensagem a todos da sala (menos `exceptSessionId`): sockets locais direto e, para as sessoes
+   * de outras instancias, uma publicacao por instancia de origem (a origem entrega a cada socket).
+   */
+  function fanout(roomKey: string, payload: string, kind: 'control' | 'op' | 'cursor', exceptSessionId?: string): void {
+    let remote: Map<string, string[]> | undefined;
     for (const sessionId of registry.sessionIdsOf(roomKey)) {
       if (sessionId === exceptSessionId) {
         continue;
@@ -196,12 +229,33 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       if (!target || target.ws.readyState !== WebSocket.OPEN) {
         continue;
       }
-      if (target.ws.bufferedAmount > MAX_BUFFERED_FOR_OPS) {
-        target.ws.terminate();
-        continue;
+      if (target.ws instanceof RemoteSocket) {
+        const ids = (remote ??= new Map()).get(target.ws.home);
+        if (ids) {
+          ids.push(sessionId);
+        } else {
+          remote.set(target.ws.home, [sessionId]);
+        }
+      } else if (kind === 'control') {
+        target.ws.send(payload);
+      } else {
+        writeLocal(target.ws, payload, kind);
       }
-      target.ws.send(payload);
     }
+    if (remote && cluster) {
+      for (const [home, ids] of remote) {
+        cluster.sendOut(home, ids, payload, kind === 'cursor');
+      }
+    }
+  }
+
+  function broadcast(roomKey: string, message: ServerMessage, exceptSessionId?: string): void {
+    fanout(roomKey, JSON.stringify(message), 'control', exceptSessionId);
+  }
+
+  /** Difunde uma operacao; quem esta atrasado demais e desconectado (volta e recebe um retrato novo). */
+  function broadcastOp(roomKey: string, payload: string, exceptSessionId: string): void {
+    fanout(roomKey, payload, 'op', exceptSessionId);
   }
 
   /** Envia o documento ao vivo, em pedacos, para um participante (entrada ou troca inteira). */
@@ -239,6 +293,41 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     connection.ws.close(closeCode, code);
   }
 
+  /** Ninguem mais usa o desenho nesta instancia: abre mao da posse (e retoma se alguem entrou no meio da troca). */
+  async function giveUpOwnershipIfIdle(drawingId: string, roomKey: string): Promise<void> {
+    if (!cluster || closing) {
+      return;
+    }
+    const idle = (): boolean => liveRooms.get(roomKey) === undefined && registry.sessionIdsOf(roomKey).length === 0;
+    if (!idle()) {
+      return;
+    }
+    await cluster.release(drawingId);
+    if (!idle()) {
+      // Alguem entrou enquanto a posse era devolvida: a sala continua aqui, entao a posse tambem.
+      if ((await cluster.claim(drawingId)) !== cluster.instanceId) {
+        loseRoom(drawingId);
+      }
+    }
+  }
+
+  /** A sala deixou de ser desta instancia: descarta sem gravar e manda as pessoas reconectarem (ao novo dono). */
+  function loseRoom(drawingId: string): void {
+    for (const room of liveRooms.all()) {
+      if (room.drawingId !== drawingId) {
+        continue;
+      }
+      liveRooms.drop(room.key);
+      for (const sessionId of registry.sessionIdsOf(room.key)) {
+        const connection = connections.get(sessionId);
+        if (connection) {
+          send(connection, { t: 'error', code: 'moved', message: 'O desenho mudou de servidor: reconectando' });
+          connection.ws.close(CLOSE_MOVED, 'moved');
+        }
+      }
+    }
+  }
+
   function announceReleased(roomKey: string, released: string[]): void {
     if (released.length > 0) {
       broadcast(roomKey, { t: 'locks', locked: [], unlocked: released });
@@ -246,10 +335,19 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
   }
 
   function dropConnection(connection: Connection): void {
+    if (connection.dropped) {
+      return;
+    }
+    connection.dropped = true;
     if (connection.joinTimer) {
       clearTimeout(connection.joinTimer);
     }
     connections.delete(connection.sessionId);
+    if (connection.forwardTo !== undefined) {
+      // O socket e' daqui, a sala e' de outra instancia: o dono desfaz a sessao.
+      cluster?.sendGone(connection.forwardTo, connection.sessionId);
+      return;
+    }
     const left = registry.leave(connection.sessionId);
     if (left) {
       broadcast(left.roomKey, { t: 'peer-left', sessionId: connection.sessionId });
@@ -281,14 +379,26 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
         // Ultima pessoa saiu: grava o que faltava e libera a memoria do documento.
         void liveRooms
           .release(room, () => registry.sessionIdsOf(room.key).length === 0)
+          .then(() => giveUpOwnershipIfIdle(room.drawingId, room.key))
           .catch((error: unknown) => logger?.error({ err: error }, 'falha ao liberar o desenho ao vivo'));
       }
     }
   }
 
+  /** A sala e' de outra instancia: este socket passa a ser so um tubo ate' ela. */
+  function forwardToOwner(connection: Connection, owner: string, rawText: string): void {
+    if (connection.joinTimer) {
+      clearTimeout(connection.joinTimer);
+      delete connection.joinTimer;
+    }
+    connection.forwardTo = owner;
+    cluster!.sendFrame(owner, connection.sessionId, rawText, { ip: connection.ip, userAgent: connection.userAgent });
+  }
+
   async function handleJoin(
     connection: Connection,
     message: Extract<ClientMessage, { t: 'join' }>,
+    rawText: string,
   ): Promise<void> {
     const session = await resolveSession(jwtSecret, db, message.token);
     if (!session.ok) {
@@ -320,15 +430,40 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       return;
     }
     const roomKey = roomKeyFor(user.tenantId, message.drawingId);
+    if (cluster) {
+      // So depois de autenticar: quem nao tem acesso ao desenho nao move a posse de nada.
+      let owner: string;
+      try {
+        owner = await cluster.claim(message.drawingId);
+      } catch (error) {
+        // Sem o Redis nao ha como saber quem manda no desenho: recusa (nunca edita sem dono) e a pessoa tenta de novo.
+        logger?.warn({ err: error, drawingId: message.drawingId }, 'tempo real indisponivel: Redis nao respondeu');
+        fail(connection, CLOSE_MOVED, 'unavailable', 'Tempo real temporariamente indisponivel; reconectando');
+        return;
+      }
+      if (owner !== cluster.instanceId) {
+        if (connection.ws instanceof RemoteSocket) {
+          // Pedido repassado a uma instancia que deixou de ser a dona no meio do caminho: a pessoa reconecta.
+          connection.ws.close(CLOSE_MOVED, 'moved');
+        } else {
+          forwardToOwner(connection, owner, rawText);
+        }
+        return;
+      }
+    }
     const liveRoom = await liveRooms.ensure(roomKey, user.tenantId, message.drawingId);
     if (!liveRoom) {
       fail(connection, CLOSE_NOT_FOUND, 'not-found', 'Desenho nao encontrado');
+      void giveUpOwnershipIfIdle(message.drawingId, roomKey);
       return;
     }
     // O socket pode ter caido enquanto o banco respondia.
     if (connection.ws.readyState !== WebSocket.OPEN) {
       if (registry.sessionIdsOf(roomKey).length === 0) {
-        void liveRooms.release(liveRoom, () => registry.sessionIdsOf(roomKey).length === 0);
+        void liveRooms
+          .release(liveRoom, () => registry.sessionIdsOf(roomKey).length === 0)
+          .then(() => giveUpOwnershipIfIdle(message.drawingId, roomKey))
+          .catch((error: unknown) => logger?.error({ err: error }, 'falha ao liberar o desenho ao vivo'));
       }
       return;
     }
@@ -477,24 +612,12 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
         connection.lastCursorAt = now;
         registry.setCursor(sessionId, { x: message.x, y: message.y, space: message.space });
         // Cursor e' descartavel: se o destino esta atrasado, nao enfileira mais.
-        const payload = JSON.stringify({
-          t: 'cursor',
+        fanout(
+          roomKey,
+          JSON.stringify({ t: 'cursor', sessionId, x: message.x, y: message.y, space: message.space } satisfies ServerMessage),
+          'cursor',
           sessionId,
-          x: message.x,
-          y: message.y,
-          space: message.space,
-        } satisfies ServerMessage);
-        for (const otherId of registry.sessionIdsOf(roomKey)) {
-          const other = connections.get(otherId);
-          if (
-            other &&
-            otherId !== sessionId &&
-            other.ws.readyState === WebSocket.OPEN &&
-            other.ws.bufferedAmount < MAX_BUFFERED_FOR_CURSOR
-          ) {
-            other.ws.send(payload);
-          }
-        }
+        );
         return;
       }
       case 'cursor-leave':
@@ -533,10 +656,19 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     }
   }
 
-  async function process(connection: Connection, raw: RawData): Promise<void> {
+  async function process(connection: Connection, raw: RawData | string): Promise<void> {
+    if (closing) {
+      return;
+    }
+    const text = typeof raw === 'string' ? raw : raw.toString();
+    // A sala e' de outra instancia: o que chega daqui segue para o dono, que trata e responde.
+    if (connection.forwardTo !== undefined) {
+      cluster!.sendFrame(connection.forwardTo, connection.sessionId, text);
+      return;
+    }
     let json: unknown;
     try {
-      json = JSON.parse(raw.toString());
+      json = JSON.parse(text);
     } catch {
       fail(connection, CLOSE_PROTOCOL, 'invalid-message', 'Mensagem invalida');
       return;
@@ -553,10 +685,12 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     const message = parsed.data;
     if (!connection.joined) {
       if (message.t !== 'join') {
-        fail(connection, CLOSE_PROTOCOL, 'join-required', 'A primeira mensagem deve ser join');
+        // Mensagem de uma sessao que o dono ja desfez (ele perdeu a sala no meio do caminho): a pessoa reconecta.
+        const stale = connection.ws instanceof RemoteSocket;
+        fail(connection, stale ? CLOSE_MOVED : CLOSE_PROTOCOL, 'join-required', 'A primeira mensagem deve ser join');
         return;
       }
-      await handleJoin(connection, message);
+      await handleJoin(connection, message, text);
       return;
     }
     await handleMessage(connection, message);
@@ -605,10 +739,11 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     }
   }
 
-  wss.on('connection', (ws: WebSocket, request: IncomingMessage) => {
+  function createConnection(ws: WebSocket | RemoteSocket, sessionId: string, ip: string | undefined, userAgent: string | undefined): Connection {
     const connection: Connection = {
       ws,
-      sessionId: randomUUID(),
+      sessionId,
+      dropped: false,
       joined: false,
       alive: true,
       tokenIat: 0,
@@ -617,8 +752,8 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       projectName: '',
       projectId: '',
       restrictions: NO_LAYER_RESTRICTIONS,
-      ip: clientIp(request, options.trustProxy),
-      userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : undefined,
+      ip,
+      userAgent,
       joinedAt: Date.now(),
       opCount: 0,
       lastCursorAt: 0,
@@ -626,9 +761,31 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       windowCount: 0,
       queue: Promise.resolve(),
     };
-    connections.set(connection.sessionId, connection);
+    connections.set(sessionId, connection);
+    return connection;
+  }
+
+  /** Trata as mensagens de uma conexao na ordem em que chegam, mesmo as assincronas. */
+  function enqueue(connection: Connection, raw: RawData | string): void {
+    connection.queue = connection.queue
+      .then(() => process(connection, raw))
+      .catch((error: unknown) => {
+        logger?.error({ err: error }, 'erro no canal de tempo real');
+        if (connection.ws.readyState === WebSocket.OPEN) {
+          fail(connection, 1011, 'internal', 'Erro interno');
+        }
+      });
+  }
+
+  wss.on('connection', (ws: WebSocket, request: IncomingMessage) => {
+    const connection = createConnection(
+      ws,
+      randomUUID(),
+      clientIp(request, options.trustProxy),
+      typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : undefined,
+    );
     connection.joinTimer = setTimeout(() => {
-      if (!connection.joined) {
+      if (!connection.joined && connection.forwardTo === undefined) {
         fail(connection, CLOSE_UNAUTHORIZED, 'join-timeout', 'Tempo esgotado para entrar na sala');
       }
     }, joinTimeoutMs);
@@ -647,14 +804,7 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
         fail(connection, CLOSE_LIMIT, 'rate-limit', 'Mensagens demais');
         return;
       }
-      connection.queue = connection.queue
-        .then(() => process(connection, raw))
-        .catch((error: unknown) => {
-          logger?.error({ err: error }, 'erro no canal de tempo real');
-          if (ws.readyState === WebSocket.OPEN) {
-            fail(connection, 1011, 'internal', 'Erro interno');
-          }
-        });
+      enqueue(connection, raw);
     });
     ws.on('close', () => dropConnection(connection));
     ws.on('error', (error) => {
@@ -687,18 +837,245 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     });
   }
 
+  // ------------------------------------------------- notificacoes das rotas REST
+
+  const localNotify = (input: { tenantId: string; drawingId: string; kind: DrawingUpdateKind; by: { userId: string; email: string } }): void => {
+    broadcast(roomKeyFor(input.tenantId, input.drawingId), {
+      t: 'drawing-updated',
+      kind: input.kind,
+      at: new Date().toISOString(),
+      by: input.by,
+    });
+  };
+
+  const localFlush = async (tenantId: string, drawingId: string): Promise<void> => {
+    const room = liveRooms.get(roomKeyFor(tenantId, drawingId));
+    if (room) {
+      await liveRooms.flush(room);
+    }
+  };
+
+  const localReset = async ({
+    tenantId,
+    drawingId,
+    document,
+    cause,
+    by,
+  }: {
+    tenantId: string;
+    drawingId: string;
+    document: Record<string, unknown>;
+    cause: ResetCause;
+    by: WireActor;
+  }): Promise<void> => {
+    const key = roomKeyFor(tenantId, drawingId);
+    const room = liveRooms.get(key);
+    if (!room) {
+      return;
+    }
+    room.doc.replace(document);
+    for (const sessionId of registry.sessionIdsOf(key)) {
+      const connection = connections.get(sessionId);
+      if (connection && connection.ws.readyState === WebSocket.OPEN) {
+        sendSnapshot(connection, room, { reason: 'reset', cause, by });
+      }
+    }
+    // O banco ja pode ter recebido o documento por fora; regravar garante que o fim da fila seja o documento ao vivo.
+    await liveRooms.flush(room);
+  };
+
+  const localDrop = (tenantId: string, drawingId: string): void => {
+    const key = roomKeyFor(tenantId, drawingId);
+    liveRooms.drop(key);
+    for (const sessionId of registry.sessionIdsOf(key)) {
+      const connection = connections.get(sessionId);
+      if (connection) {
+        fail(connection, CLOSE_NOT_FOUND, 'not-found', 'Desenho removido');
+      }
+    }
+    if (cluster) {
+      void giveUpOwnershipIfIdle(drawingId, key).catch((error: unknown) => logger?.warn({ err: error }, 'falha ao liberar a posse do desenho removido'));
+    }
+  };
+
+  const localRefresh = async (tenantId: string, projectId: string): Promise<void> => {
+    const affected = [...connections.values()].filter(
+      (connection) => connection.joined && connection.projectId === projectId && connection.user?.tenantId === tenantId,
+    );
+    // Na fila de cada conexao, para nao atropelar uma operacao em andamento.
+    await Promise.all(
+      affected.map((connection) => {
+        connection.queue = connection.queue
+          .then(() => revalidate(connection))
+          .catch((error: unknown) => logger?.warn({ err: error }, 'falha ao reler o acesso do projeto'));
+        return connection.queue;
+      }),
+    );
+  };
+
+  /**
+   * Executa `local` onde o desenho esta aberto: aqui, se a sala e' desta instancia; senao na dona (pelo Redis);
+   * se ninguem o tem aberto, nao ha nada a fazer.
+   */
+  async function atOwner(
+    tenantId: string,
+    drawingId: string,
+    method: ClusterMethod,
+    args: Record<string, unknown>,
+    local: () => void | Promise<void>,
+  ): Promise<void> {
+    const key = roomKeyFor(tenantId, drawingId);
+    if (!cluster || liveRooms.get(key) !== undefined || registry.sessionIdsOf(key).length > 0) {
+      await local();
+      return;
+    }
+    let owner: string | null;
+    try {
+      owner = await cluster.ownerOf(drawingId);
+    } catch (error) {
+      // Sem o Redis nao ha como saber, mas tambem nao ha sala viva em lugar nenhum por muito tempo (cada instancia
+      // abre mao das suas posses ao perder o Redis): o REST segue pelo banco em vez de falhar.
+      logger?.warn({ err: error, drawingId }, 'Redis nao respondeu ao consultar a dona do desenho; seguindo pelo banco');
+      return;
+    }
+    if (owner === null) {
+      return;
+    }
+    if (owner === cluster.instanceId) {
+      await local();
+      return;
+    }
+    try {
+      await cluster.call(owner, method, args);
+    } catch (error) {
+      // A dona existe mas nao respondeu: seguir poderia ler ou gravar por cima de edicoes ao vivo ainda nao gravadas.
+      logger?.error({ err: error, drawingId, owner, method }, 'a instancia dona do desenho nao respondeu');
+      throw unavailable('O desenho esta em uso em outro servidor que nao respondeu; tente de novo em instantes.');
+    }
+  }
+
+  // ------------------------------------------------- mensagens entre instancias
+
+  const clusterHandlers: ClusterHandlers = {
+    frame({ home, sessionId, raw, ip, userAgent }): void {
+      if (closing) {
+        return;
+      }
+      let connection = connections.get(sessionId);
+      if (!connection) {
+        const socket = new RemoteSocket(cluster!, home, sessionId, () => {
+          const gone = connections.get(sessionId);
+          if (gone) {
+            dropConnection(gone);
+          }
+        });
+        connection = createConnection(socket, sessionId, ip, userAgent);
+      } else if (!(connection.ws instanceof RemoteSocket)) {
+        return;
+      }
+      enqueue(connection, raw);
+    },
+    gone(home, sessionId): void {
+      const connection = connections.get(sessionId);
+      if (connection && connection.ws instanceof RemoteSocket && connection.ws.home === home) {
+        connection.ws.markClosed();
+        dropConnection(connection);
+      }
+    },
+    deliver(items: ReadonlyArray<ClusterOutItem>): void {
+      for (const item of items) {
+        for (const sessionId of item.s) {
+          const connection = connections.get(sessionId);
+          if (!connection || connection.ws instanceof RemoteSocket || connection.ws.readyState !== WebSocket.OPEN) {
+            continue;
+          }
+          writeLocal(connection.ws, item.p, item.d === 1 ? 'cursor' : 'op');
+        }
+      }
+    },
+    close(sessionId, code, reason): void {
+      const connection = connections.get(sessionId);
+      if (connection && !(connection.ws instanceof RemoteSocket)) {
+        connection.ws.close(code, reason);
+      }
+    },
+    busReset(): void {
+      for (const connection of [...connections.values()]) {
+        if (connection.forwardTo !== undefined) {
+          connection.ws.close(CLOSE_RESTART, 'bus-reset');
+        } else if (connection.ws instanceof RemoteSocket) {
+          connection.ws.markClosed();
+          dropConnection(connection);
+        }
+      }
+    },
+    instanceGone(instanceId): void {
+      for (const connection of [...connections.values()]) {
+        if (connection.forwardTo === instanceId) {
+          // O dono desta sala saiu do ar: a pessoa reconecta e uma instancia saudavel assume (lendo o banco).
+          connection.ws.close(CLOSE_RESTART, 'owner-gone');
+        } else if (connection.ws instanceof RemoteSocket && connection.ws.home === instanceId) {
+          connection.ws.markClosed();
+          dropConnection(connection);
+        }
+      }
+    },
+    async call(method, args): Promise<void> {
+      const input = args as { tenantId: string; drawingId: string };
+      switch (method) {
+        case 'notify':
+          localNotify(args as unknown as Parameters<typeof localNotify>[0]);
+          return;
+        case 'flush':
+          await localFlush(input.tenantId, input.drawingId);
+          return;
+        case 'reset':
+          await localReset(args as unknown as Parameters<typeof localReset>[0]);
+          return;
+        case 'drop':
+          localDrop(input.tenantId, input.drawingId);
+          return;
+      }
+    },
+    refreshProject(tenantId, projectId): void {
+      void localRefresh(tenantId, projectId);
+    },
+    ownedDrawings(): string[] {
+      return [...new Set(liveRooms.all().map((room) => room.drawingId))];
+    },
+    lostOwnership(drawingId): void {
+      logger?.warn({ drawingId }, 'posse do desenho perdida: as sessoes vao reconectar');
+      loseRoom(drawingId);
+    },
+    peerInstances(): string[] {
+      const peers = new Set<string>();
+      for (const connection of connections.values()) {
+        if (connection.forwardTo !== undefined) {
+          peers.add(connection.forwardTo);
+        } else if (connection.ws instanceof RemoteSocket) {
+          peers.add(connection.ws.home);
+        }
+      }
+      return [...peers];
+    },
+  };
+  cluster?.bind(clusterHandlers);
+
   return {
     attach(server: Server): void {
       attachedServer = server;
       server.on('upgrade', onUpgrade);
       heartbeat = setInterval(() => {
         for (const connection of connections.values()) {
-          if (!connection.alive) {
-            connection.ws.terminate();
-            continue;
+          // O socket de outra instancia e' vigiado por ela; aqui so se relê o acesso.
+          if (!(connection.ws instanceof RemoteSocket)) {
+            if (!connection.alive) {
+              connection.ws.terminate();
+              continue;
+            }
+            connection.alive = false;
+            connection.ws.ping();
           }
-          connection.alive = false;
-          connection.ws.ping();
           if (connection.joined) {
             connection.queue = connection.queue.then(() => revalidate(connection)).catch((error: unknown) => {
               logger?.warn({ err: error }, 'falha ao reler permissoes do tempo real');
@@ -707,75 +1084,64 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
         }
       }, heartbeatMs);
       heartbeat.unref();
-    },
-
-    notifyDrawingUpdated({ tenantId, drawingId, kind, by }): void {
-      broadcast(roomKeyFor(tenantId, drawingId), {
-        t: 'drawing-updated',
-        kind,
-        at: new Date().toISOString(),
-        by,
-      });
-    },
-
-    async flushDrawing(tenantId: string, drawingId: string): Promise<void> {
-      const room = liveRooms.get(roomKeyFor(tenantId, drawingId));
-      if (room) {
-        await liveRooms.flush(room);
+      if (cluster) {
+        void cluster.start().catch((error: unknown) => logger?.error({ err: error }, 'falha ao conectar o tempo real ao Redis'));
       }
     },
 
-    async resetDrawing({ tenantId, drawingId, document, cause, by }): Promise<void> {
-      const key = roomKeyFor(tenantId, drawingId);
-      const room = liveRooms.get(key);
-      if (!room) {
+    ready(): Promise<void> {
+      return cluster ? cluster.start() : Promise.resolve();
+    },
+
+    notifyDrawingUpdated(input): void {
+      if (!cluster) {
+        localNotify(input);
         return;
       }
-      room.doc.replace(document);
-      for (const sessionId of registry.sessionIdsOf(key)) {
-        const connection = connections.get(sessionId);
-        if (connection && connection.ws.readyState === WebSocket.OPEN) {
-          sendSnapshot(connection, room, { reason: 'reset', cause, by });
-        }
-      }
-      // O banco ja pode ter recebido o documento por fora; regravar garante que o fim da fila seja o documento ao vivo.
-      await liveRooms.flush(room);
+      atOwner(input.tenantId, input.drawingId, 'notify', input, () => localNotify(input)).catch((error: unknown) =>
+        logger?.warn({ err: error }, 'falha ao avisar a instancia dona do desenho'),
+      );
+    },
+
+    flushDrawing(tenantId: string, drawingId: string): Promise<void> {
+      return atOwner(tenantId, drawingId, 'flush', { tenantId, drawingId }, () => localFlush(tenantId, drawingId));
+    },
+
+    resetDrawing(input): Promise<void> {
+      return atOwner(input.tenantId, input.drawingId, 'reset', input, () => localReset(input));
     },
 
     async refreshProject(tenantId: string, projectId: string): Promise<void> {
-      const affected = [...connections.values()].filter(
-        (connection) => connection.joined && connection.projectId === projectId && connection.user?.tenantId === tenantId,
-      );
-      // Na fila de cada conexao, para nao atropelar uma operacao em andamento.
-      await Promise.all(
-        affected.map((connection) => {
-          connection.queue = connection.queue
-            .then(() => revalidate(connection))
-            .catch((error: unknown) => logger?.warn({ err: error }, 'falha ao reler o acesso do projeto'));
-          return connection.queue;
-        }),
-      );
+      // Quem tem o desenho aberto pode estar em qualquer instancia: todas releem as sessoes que mantem.
+      cluster?.broadcastRefresh(tenantId, projectId);
+      await localRefresh(tenantId, projectId);
     },
 
     dropDrawing(tenantId: string, drawingId: string): void {
-      const key = roomKeyFor(tenantId, drawingId);
-      liveRooms.drop(key);
-      for (const sessionId of registry.sessionIdsOf(key)) {
-        const connection = connections.get(sessionId);
-        if (connection) {
-          fail(connection, CLOSE_NOT_FOUND, 'not-found', 'Desenho removido');
-        }
+      if (!cluster) {
+        localDrop(tenantId, drawingId);
+        return;
       }
+      atOwner(tenantId, drawingId, 'drop', { tenantId, drawingId }, () => localDrop(tenantId, drawingId)).catch((error: unknown) =>
+        logger?.warn({ err: error }, 'falha ao descartar o desenho removido na instancia dona'),
+      );
     },
 
     async close(): Promise<void> {
+      closing = true;
       if (heartbeat) {
         clearInterval(heartbeat);
       }
       attachedServer?.off('upgrade', onUpgrade);
       // Grava o que ainda nao foi para o banco antes de derrubar as conexoes.
       await liveRooms.flushAll().catch((error: unknown) => logger?.error({ err: error }, 'falha ao gravar ao encerrar'));
+      const owned = clusterHandlers.ownedDrawings();
       liveRooms.clear();
+      if (cluster) {
+        // As posses voltam ao Redis para outra instancia assumir ja, e as demais sabem que esta saiu.
+        await Promise.all(owned.map((drawingId) => cluster.release(drawingId).catch(() => undefined)));
+        await cluster.stop();
+      }
       for (const connection of connections.values()) {
         connection.ws.terminate();
       }

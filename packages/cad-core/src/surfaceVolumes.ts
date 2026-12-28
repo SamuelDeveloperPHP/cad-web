@@ -15,6 +15,7 @@ import {
   type TinSurface
 } from "@cad-web/cad-geometry";
 import type { CadCommand, CadDocument, CadEntity, CadLayer, TextEntity } from "./index";
+import { NO_PROGRESS, type ProgressReporter } from "./progress";
 import { analyzeTerrain, collectTerrainSource, type TerrainFilters, type TerrainLayers } from "./survey";
 
 /**
@@ -58,6 +59,8 @@ export type SurfaceVolumeRequest = Readonly<{
   // Altura do texto (unidade do desenho); por padrão 25 cm de texto (2,5 mm de papel a 1:100).
   textHeight?: number;
   idPrefix: string;
+  // Acompanha o andamento (etapa e fração); opcional e sem efeito sobre o resultado.
+  progress?: ProgressReporter;
 }>;
 
 export type SurfaceVolumeReport = Readonly<{
@@ -138,7 +141,10 @@ const rounded = (value: number, decimals = 2): string => {
 /** Calcula o volume entre as superfícies e monta as entidades (sem alterar o desenho). */
 export function planSurfaceVolume(document: CadDocument, request: SurfaceVolumeRequest): SurfaceVolumePlan {
   const warnings: string[] = [];
+  const progress = request.progress ?? NO_PROGRESS;
   const filters = request.filters ?? {};
+
+  progress("Lendo os pontos das superfícies", 0.02);
   const baseSource = collectTerrainSource(document, undefined, surfaceTerrainLayers(request.base));
   const compareSource = collectTerrainSource(document, undefined, surfaceTerrainLayers(request.compare));
   const empty: SurfaceVolumePlan = { report: null, entities: [], usedLayers: [], warnings };
@@ -146,7 +152,9 @@ export function planSurfaceVolume(document: CadDocument, request: SurfaceVolumeR
   if (baseSource.vertices.length < 3) return { ...empty, warnings: ["A superfície de referência precisa de pelo menos 3 pontos com cota."] };
   if (compareSource.vertices.length < 3) return { ...empty, warnings: ["A superfície comparada precisa de pelo menos 3 pontos com cota."] };
 
+  progress("Triangulando a superfície de referência", 0.1);
   const base = analyzeTerrain(baseSource, filters);
+  progress("Triangulando a superfície comparada", 0.4);
   const compare = analyzeTerrain(compareSource, filters);
 
   warnings.push(...base.report.warnings.map((text) => `Referência: ${text}`), ...compare.report.warnings.map((text) => `Comparada: ${text}`));
@@ -167,6 +175,7 @@ export function planSurfaceVolume(document: CadDocument, request: SurfaceVolumeR
   }
 
   const perMeter = convertUnit(1, "m", document.units);
+  progress("Sobrepondo as superfícies e somando os volumes", 0.65);
   const result = surfaceVolume(base.surface, compare.surface, { ...(region !== null ? { region } : {}), areaScale: 1 / (perMeter * perMeter) });
 
   if (result.area <= 0) warnings.push("As duas superfícies não se sobrepõem na área escolhida.");
@@ -184,6 +193,7 @@ export function planSurfaceVolume(document: CadDocument, request: SurfaceVolumeR
   }
 
   if (request.isopachInterval > 0) {
+    progress("Traçando as curvas de espessura", 0.85);
     const isopachs = isopachLines(base.surface, compare.surface, region, request.isopachInterval);
     const tolerance = convertUnit(2, "cm", document.units);
 

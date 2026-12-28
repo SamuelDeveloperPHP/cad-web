@@ -50,6 +50,7 @@ import {
   type SectionTemplate
 } from "@cad-web/cad-geometry";
 import type { CadDocument, CadEntity } from "./index";
+import { NO_PROGRESS, type ProgressReporter } from "./progress";
 import { analyzeTerrain, collectTerrainSource, type TerrainLayers, type TerrainReport } from "./survey";
 
 /**
@@ -332,7 +333,7 @@ export type AlignmentAnalysis = Readonly<{
   warnings: ReadonlyArray<string>;
 }>;
 
-export type AnalysisOptions = Readonly<{ sections?: boolean }>;
+export type AnalysisOptions = Readonly<{ sections?: boolean; progress?: ProgressReporter }>;
 
 export function analyzeAlignment(document: CadDocument, alignment: CadAlignment, options: AnalysisOptions = {}): AlignmentAnalysis {
   const perMeter = unitsPerMeter(document);
@@ -340,9 +341,14 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
   const start = alignment.startStation;
   const end = start + length;
   const warnings: string[] = [];
+  const progress = options.progress ?? NO_PROGRESS;
+
+  progress("Lendo os pontos do terreno", 0.02);
   const source = collectTerrainSource(document, undefined, alignment.surface);
+  progress("Triangulando o terreno", 0.08);
   const { surface, report } = analyzeTerrain(source, alignment.surface);
   const sampler = createProfileSampler(surface);
+  progress("Levantando o perfil do eixo", 0.3);
 
   if (surface.triangleIds.length === 0) warnings.push("Não há superfície: importe pontos com cota (ou revise os filtros).");
   warnings.push(...report.warnings);
@@ -501,7 +507,14 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
   if (options.sections !== false) {
     if (settingsError !== null) warnings.push(settingsError);
 
-    for (const row of rows) sections.push(sectionAt(row.station, row.ground, row.design));
+    for (const [rowIndex, row] of rows.entries()) {
+      // O andamento sai de poucas em poucas seções, para o relato não pesar mais que o trabalho.
+      if (rowIndex % 8 === 0) progress(`Seções transversais (${rowIndex + 1} de ${rows.length})`, 0.35 + (0.55 * rowIndex) / Math.max(1, rows.length));
+
+      sections.push(sectionAt(row.station, row.ground, row.design));
+    }
+
+    progress("Calculando os volumes", 0.92);
 
     const count = (predicate: (section: CrossSectionResult) => boolean): number => sections.filter(predicate).length;
     const byReason = (reason: OpenReason) => (section: CrossSectionResult): boolean => section.open?.left === reason || section.open?.right === reason;

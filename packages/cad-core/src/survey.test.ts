@@ -260,6 +260,21 @@ describe("curvas de nível", () => {
     expect(history.currentDocument.entities.length).toBe(441);
     expect(history.currentDocument.layers.map((layer) => layer.name)).not.toContain("CURVAS_MESTRAS");
   });
+
+  it("relata o andamento por etapas, em ordem crescente, sem mudar o resultado", () => {
+    const document = withPoints();
+    const source = collectTerrainSource(document);
+    const steps: Array<{ stage: string; fraction: number | null }> = [];
+    const plain = planContours(document, source, contourOptions);
+    const watched = planContours(document, source, { ...contourOptions, drawTin: false, progress: (stage, fraction) => steps.push({ stage, fraction }) });
+
+    expect(watched).toEqual(plain);
+    expect(steps.map((step) => step.stage)).toEqual(expect.arrayContaining(["Triangulando o terreno", "Traçando as curvas de nível", "Montando as curvas e os rótulos"]));
+    const fractions = steps.map((step) => step.fraction as number);
+
+    expect(fractions.every((value) => value >= 0 && value <= 1)).toBe(true);
+    expect([...fractions].sort((a, b) => a - b)).toEqual(fractions);
+  });
 });
 
 describe("equidistância sugerida", () => {

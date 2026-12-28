@@ -1,6 +1,5 @@
 import {
   GenerateSurfaceVolumeCommand,
-  planSurfaceVolume,
   surveyPointLayers,
   type SurfaceVolumePlan,
   type SurfaceSource
@@ -12,9 +11,11 @@ import { downloadBlob } from "../../services/dxfExportService";
 import { loadSurfaceVolumeSettings, saveSurfaceVolumeSettings } from "../../services/surfaceVolumeSettings";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { CadComputeProgress } from "./CadComputeProgress";
 import { NumberField } from "./CadNumberField";
 import { BreaklineLayerPicker } from "./CadTerrainLayerPicker";
 import { ScaleSelect } from "./CadTemplateDialog";
+import { useComputeJob } from "./useComputeJob";
 
 /**
  * Volume entre duas superfícies (terreno × terreno, terreno × plataforma): a pessoa escolhe as duas
@@ -52,7 +53,9 @@ export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClos
   const [plotScale, setPlotScale] = useState(saved.plotScale);
   const [drawTable, setDrawTable] = useState(saved.drawTable);
   const [replace, setReplace] = useState(saved.replace);
-  const [busy, setBusy] = useState(false);
+  // As duas malhas e a sobreposição rodam no Worker (com andamento e Cancelar), sem congelar o editor.
+  const job = useComputeJob();
+  const busy = job.busy;
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<SurfaceVolumePlan | null>(null);
   const [drawn, setDrawn] = useState(false);
@@ -64,7 +67,7 @@ export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClos
     setError(null);
   };
 
-  const calculate = (): void => {
+  const calculate = async (): Promise<void> => {
     if (interval === undefined || interval < 0) {
       setError("A equidistância das curvas de espessura deve ser zero (sem curvas) ou maior.");
       return;
@@ -77,14 +80,14 @@ export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClos
       return;
     }
 
-    setBusy(true);
     setError(null);
     setDrawn(false);
 
-    // Cede o quadro ao navegador para mostrar "Calculando…" antes das duas malhas e da sobreposição.
-    window.setTimeout(() => {
-      try {
-        const result = planSurfaceVolume(document, {
+    try {
+      const result = await job.run({
+        kind: "surfaceVolume",
+        document,
+        request: {
           base: sourceFor(baseLayer, baseBreaklines, baseBreaklineLayers),
           compare: sourceFor(compareLayer, compareBreaklines, compareBreaklineLayers),
           baseName: nameOf(baseLayer),
@@ -94,18 +97,21 @@ export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClos
           drawTable,
           textHeight: convertUnit(2.5 * plotScale, "mm", document.units),
           idPrefix: `sv_${crypto.randomUUID().slice(0, 8)}`
-        });
+        }
+      });
 
-        setPlan(result);
-        saveSurfaceVolumeSettings({ isopachInterval: interval, plotScale, drawTable, replace, baseBreaklines, compareBreaklines });
-
-        if (result.report === null) setError(result.warnings[0] ?? "Não foi possível calcular o volume.");
-      } catch (planError) {
-        setError(planError instanceof Error ? planError.message : "Não foi possível calcular o volume.");
-      } finally {
-        setBusy(false);
+      // Cancelado (ou trocado por outro cálculo): nada a mostrar.
+      if (result === null) {
+        return;
       }
-    }, 30);
+
+      setPlan(result);
+      saveSurfaceVolumeSettings({ isopachInterval: interval, plotScale, drawTable, replace, baseBreaklines, compareBreaklines });
+
+      if (result.report === null) setError(result.warnings[0] ?? "Não foi possível calcular o volume.");
+    } catch (planError) {
+      setError(planError instanceof Error ? planError.message : "Não foi possível calcular o volume.");
+    }
   };
 
   const draw = (): void => {
@@ -128,10 +134,10 @@ export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClos
       title="Volume entre superfícies"
       className="cad-template-modal"
       onCancel={onClose}
-      onSubmit={calculate}
+      onSubmit={() => void calculate()}
       actions={(
         <>
-          <button type="button" className="cad-cloud-btn" onClick={onClose} disabled={busy}>Fechar</button>
+          <button type="button" className="cad-cloud-btn" onClick={onClose}>Fechar</button>
           <button type="submit" className="cad-cloud-btn primary" disabled={busy || layers.length === 0}>{busy ? "Calculando…" : "Calcular"}</button>
         </>
       )}
@@ -217,6 +223,7 @@ export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClos
           </div>
         )}
 
+        {busy && <CadComputeProgress progress={job.progress} label="Calculando as superfícies…" onCancel={job.cancel} />}
         {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
       </div>
     </Modal>

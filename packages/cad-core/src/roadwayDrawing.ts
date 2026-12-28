@@ -19,6 +19,7 @@ import {
   type TextVerticalAlign
 } from "@cad-web/cad-geometry";
 import type { CadCommand, CadDocument, CadEntity, CadLayer } from "./index";
+import { NO_PROGRESS, type ProgressReporter } from "./progress";
 import { entityBoundingBox } from "./spatial";
 import { alignmentLengthMeters, analyzeAlignment, formatStation, type AlignmentAnalysis, type CadAlignment, type CrossSectionResult } from "./roadway";
 import { collectTerrainSource } from "./survey";
@@ -641,8 +642,20 @@ function defaultOrigin(document: CadDocument, alignment: CadAlignment, analysis:
 }
 
 /** Calcula os desenhos pedidos sem alterar o documento. */
-export function planAlignmentDrawing(document: CadDocument, alignment: CadAlignment, groups: ReadonlyArray<AlignmentDrawingGroup>): AlignmentDrawing {
-  const analysis = analyzeAlignment(document, alignment, { sections: groups.includes("sections") || groups.includes("volumes") });
+export function planAlignmentDrawing(
+  document: CadDocument,
+  alignment: CadAlignment,
+  groups: ReadonlyArray<AlignmentDrawingGroup>,
+  options: Readonly<{ progress?: ProgressReporter }> = {}
+): AlignmentDrawing {
+  const progress = options.progress ?? NO_PROGRESS;
+  // A análise (perfil, seções e volumes) é o grosso do trabalho; o desenho dela vem depois e é rápido.
+  const analysis = analyzeAlignment(document, alignment, {
+    sections: groups.includes("sections") || groups.includes("volumes"),
+    progress: (stage, fraction) => progress(stage, fraction === null ? null : fraction * 0.9)
+  });
+
+  progress("Montando os desenhos do alinhamento", 0.92);
   const layers = [...document.layers];
   const layerIds = {} as Record<RoadLayer, string>;
 

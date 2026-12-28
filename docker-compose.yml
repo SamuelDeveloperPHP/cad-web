@@ -18,10 +18,18 @@ services:
       timeout: 5s
       retries: 10
 
+  # Reune as instancias da API: posse dos desenhos abertos (tempo real) e limite de tentativas. Sem persistencia: o que
+  # fica aqui e' de vida curta e se refaz sozinho.
   redis:
     image: redis:7-alpine
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
     ports:
       - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   api:
     build:
@@ -31,6 +39,8 @@ services:
       NODE_ENV: production
       PORT: '3333'
       DATABASE_URL: postgres://cad:cad@db:5432/cad_web
+      # Com varias instancias da API (docker compose up --scale api=N, atras de um balanceador), o Redis une o tempo real
+      # e o limite de tentativas. Sem REDIS_URL cada instancia trabalha sozinha. INSTANCE_ID e' opcional (padrao: o contêiner).
       REDIS_URL: redis://redis:6379
       LOG_LEVEL: info
       # Troque por um segredo forte e secreto em producao real.
@@ -59,6 +69,8 @@ services:
       - '127.0.0.1:3333:3333'
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   # SPA servido por Nginx, que faz proxy de /api para a API (mesma origem).
