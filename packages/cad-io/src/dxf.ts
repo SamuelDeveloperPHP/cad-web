@@ -29,7 +29,7 @@ import { importHatchPattern, parseDxfHatch, type DxfHatchLoop } from "./dxfHatch
 import { aciToHex, trueColorToHex } from "./dxfColors";
 import { decodeProxyGraphic, readProxyGraphicData, type ProxyPrimitive } from "./dxfProxy";
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
-import { decodeDxfName, decodeDxfText, parseMtext, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } from "./dxfText";
+import { decodeDxfName, decodeDxfText, parseMtext, DXF_TEXT_CAP_RATIO, DXF_MTEXT_LINE_RATIO } from "./dxfText";
 import { buildMline, parseMline, readMlineStyle, type MlineElementStyle, type MlineStyle } from "./dxfMline";
 import { wrapText } from "./textWrap";
 import { pdfFontName } from "./plot/pdfFonts";
@@ -1130,7 +1130,8 @@ class DxfConverter {
 
     return {
       position: this.point(anchor.x, anchor.y, flip),
-      height: this.length((record.str(7) ?? "").trim().toUpperCase().startsWith(DXF_TEXT_STYLE_PREFIX) ? height / DXF_TEXT_CAP_RATIO : height),
+      // A altura do arquivo é a das maiúsculas: o corpo da fonte é maior.
+      height: this.length(height / DXF_TEXT_CAP_RATIO),
       ...(rotation !== 0 ? { rotation } : {}),
       horizontalAlign: horizontal === 1 || horizontal === 4 ? "center" : horizontal === 2 ? "right" : "left",
       verticalAlign: horizontal === 4 ? "middle" : vertical === 1 ? "bottom" : vertical === 2 ? "middle" : vertical === 3 ? "top" : "baseline"
@@ -1216,13 +1217,18 @@ class DxfConverter {
     const rotation = visualDegreesToWorldRadians(flip ? 180 - degrees : degrees);
 
     const look = this.textLook(record, parsed.format);
+    const wrapped = wrapMtext(content, record.num(41, 0), height, look).replace(/\u00a0/g, " ");
+    // Espaçamento entre linhas do AutoCAD (fator do grupo 44), convertido para múltiplos do corpo da fonte.
+    const factor = record.num(44, 1);
+    const lineSpacing = (factor > 0 ? factor : 1) * DXF_MTEXT_LINE_RATIO * DXF_TEXT_CAP_RATIO;
 
     return [{
       ...this.base(record, "mtext"),
       type: "text",
       position: this.point(record.num(10, 0), record.num(20, 0), flip),
-      content: wrapMtext(content, record.num(41, 0), height, look).replace(/\u00a0/g, " "),
-      height: this.length(height),
+      content: wrapped,
+      height: this.length(height / DXF_TEXT_CAP_RATIO),
+      ...(wrapped.includes("\n") ? { lineSpacing } : {}),
       ...(rotation !== 0 ? { rotation } : {}),
       horizontalAlign: column === 1 ? "center" : column === 2 ? "right" : "left",
       verticalAlign: row === 0 ? "top" : row === 1 ? "middle" : "bottom",

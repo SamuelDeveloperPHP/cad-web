@@ -4,12 +4,16 @@
  * do MTEXT (\P, \f, \C, \H, \S, chaves...), reduzidos a texto simples (várias linhas separadas por \n).
  */
 
-// Estilos de texto gravados pelo CAD-WEB. No DXF a altura é a das maiúsculas; na tela a altura é o corpo da
-// fonte (Arial, cujas maiúsculas medem 0,716 do corpo). O exportador multiplica pela razão e o importador divide
-// ao reconhecer o prefixo, para a ida e volta manter o tamanho.
+// No DXF a altura do texto é a das maiúsculas; na tela a altura é o corpo da fonte (Arial, cujas maiúsculas
+// medem 0,716 do corpo). Os exportadores multiplicam pela razão e o importador divide, em todo texto, para
+// o tamanho ser o mesmo do AutoCAD e a ida e volta não mudar nada.
+export const DXF_TEXT_CAP_RATIO = 0.716;
+// No MTEXT, o fator 1 de espaçamento (grupo 44) vale 5/3 da altura das maiúsculas entre as linhas de base.
+export const DXF_MTEXT_LINE_RATIO = 5 / 3;
+
+// Estilos de texto gravados pelo exportador R12.
 export const DXF_TEXT_STYLE_PREFIX = "CADWEB_";
 export const DXF_DEFAULT_TEXT_STYLE = "CADWEB_ARIAL";
-export const DXF_TEXT_CAP_RATIO = 0.716;
 
 const SPECIAL_CODES: Readonly<Record<string, string>> = { d: "°", p: "±", c: "Ø", "%": "%" };
 

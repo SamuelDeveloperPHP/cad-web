@@ -232,6 +232,10 @@ export function cssFontFamily(fontFamily: string | undefined): string {
   return `"${name.replace(/["\\]/g, "")}", sans-serif`;
 }
 
+// A largura estimada pelo kernel é folgada (serve ao envoltório); os traços usam a média real da Arial, para
+// não passarem das caixas em que o texto cabe quando lido.
+const GREEK_WIDTH_SCALE = 0.8;
+
 /**
  * Acrescenta ao caminho atual os traços do texto pequeno demais para ser legível ("greeking"): uma linha na altura
  * média de cada linha de texto. O chamador define cor e espessura e traça o caminho (em lote com outros textos).
@@ -241,7 +245,7 @@ export function appendTextGreekingPath(context: CanvasRenderingContext2D, entity
   const align = entity.horizontalAlign ?? "left";
 
   for (const line of layout.lines) {
-    const width = estimateTextLineWidth(line.content, entity.height) * (entity.widthFactor !== undefined && entity.widthFactor > 0 ? entity.widthFactor : 1);
+    const width = estimateTextLineWidth(line.content, entity.height) * GREEK_WIDTH_SCALE * (entity.widthFactor !== undefined && entity.widthFactor > 0 ? entity.widthFactor : 1);
     if (width <= 0) continue;
     const startOffset = align === "center" ? -width / 2 : align === "right" ? -width : 0;
     // A linha média fica a ~0,35 da altura acima da linha de base.

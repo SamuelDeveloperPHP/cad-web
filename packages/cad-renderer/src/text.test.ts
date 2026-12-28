@@ -84,6 +84,10 @@ describe("text rendering", () => {
 
     expect(calls.some((call) => call.method === "fillText")).toBe(false);
     expect(calls.some((call) => call.method === "lineTo")).toBe(true);
+    // O traço tem a largura média do texto (0,48 da altura por caractere), não a estimativa folgada do envoltório.
+    const stroke = calls.findIndex((call, index) => call.method === "lineTo" && calls[index - 1]?.method === "moveTo");
+    const length = Number(calls[stroke]!.args[0]) - Number(calls[stroke - 1]!.args[0]);
+    expect(length).toBeCloseTo(7 * 0.48 * 1 * viewport.scale);
   });
 
   it("quotes named font families and keeps generic ones", () => {

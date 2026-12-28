@@ -851,6 +851,10 @@ function EntityProperties({ cad }: { cad: CadStore }) {
                 <label><input type="checkbox" checked={text.underline === true} disabled={isLocked} onChange={e => handleUpdateSingle(text.id, { underline: e.target.checked ? true : undefined } as any)} /> Underline</label>
               </div>
             </PropertyRow>
+            {/* Distância entre as linhas em múltiplos da altura (1,4 é o padrão do editor). */}
+            {text.content.includes("\n") && (
+              <PropertyRow label="Line Spacing"><PropertyInput value={String(Math.round((text.lineSpacing ?? 1.4) * 1000) / 1000)} readOnly={isLocked} type="number" onChange={val => { const spacing = parseNumber(val, text.lineSpacing ?? 1.4); if (spacing > 0) handleUpdateSingle(text.id, { lineSpacing: spacing === 1.4 ? undefined : spacing } as any); }} /></PropertyRow>
+            )}
             <PropertyRow label="Width Factor"><PropertyInput value={String(text.widthFactor ?? 1)} readOnly={isLocked} type="number" onChange={val => { const factor = parseNumber(val, text.widthFactor ?? 1); if (factor > 0) handleUpdateSingle(text.id, { widthFactor: factor === 1 ? undefined : factor } as any); }} /></PropertyRow>
             {/* Inclinação das letras como no AutoCAD: positivo para a direita, entre -85° e 85°. */}
             <PropertyRow label="Oblique (°)"><PropertyInput value={String(text.oblique ?? 0)} readOnly={isLocked} type="number" onChange={val => { const angle = parseNumber(val, text.oblique ?? 0); if (Math.abs(angle) <= 85) handleUpdateSingle(text.id, { oblique: angle === 0 ? undefined : angle } as any); }} /></PropertyRow>

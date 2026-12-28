@@ -51,6 +51,16 @@ Ajustes feitos depois de abrir dois projetos residenciais públicos (cinco DWG 2
 - **Largura da caixa do MTEXT** (grupo 41): o texto é quebrado em linhas na importação, medindo com as larguras da Helvetica (`cad-io/src/textWrap.ts`) no tamanho com que o AutoCAD mede (altura ÷ 0,716). No aviso das duas pranchas, as quebras coincidem com as do PDF original.
 - **MLINE** (`cad-io/src/dxfMline.ts`): cada elemento vira linha ou polilinha, como no `EXPLODE` do AutoCAD, usando os parâmetros de cada vértice (justificação, escala, esquadrias e vãos) e o `MLINESTYLE` (cores, tipos de linha, terminações retas, redondas e arcos internos, juntas e preenchimento).
 
+## Tamanho do texto
+
+No DXF e no DWG a altura do texto é a das letras maiúsculas; no CAD-WEB é o corpo da fonte (as maiúsculas da Arial medem 0,716 dele).
+
+- **Importação:** TEXT, MTEXT, ATTDEF, ATTRIB e textos de objetos proxy têm a altura dividida por 0,716, como as cotas já tinham. Antes saíam com 72% do tamanho.
+- **Espaçamento entre linhas:** o MTEXT de várias linhas leva o do AutoCAD (5/3 da altura das maiúsculas × fator 44) no campo novo `lineSpacing` do texto, respeitado na tela, no SVG, no PDF e no DXF, e editável no painel (*Line Spacing*).
+- **Exportação DXF R2000/R2018:** textos, atributos e `DIMTXT` passam a gravar a altura das maiúsculas. Antes o AutoCAD os mostrava 40% maiores, e o texto do estilo de cota crescia a cada ida e volta. O R12 já gravava certo.
+- No zoom afastado, os traços que substituem o texto usam a largura média da Arial, para não passarem das caixas.
+- Comparado com o PDF que acompanha um dos projetos: "PLANTA BAIXA" mede 1,99 m (1,98 m no PDF) e "Quarto", 0,51 m nos dois.
+
 ## App (`apps/web`)
 
 - **Importar DWG/DXF** (menu Importar e ribbon): o formato é reconhecido pelo conteúdo; a conversão roda em um Web Worker e o WebAssembly só é baixado na primeira vez que um DWG é aberto.
@@ -76,7 +86,9 @@ Ajustes feitos depois de abrir dois projetos residenciais públicos (cinco DWG 2
 - Imagens raster, sólidos 3D (`3DFACE`) e outros objetos que o importador DXF não lê continuam de fora; o relatório da importação lista o que foi ignorado.
 - O documento não tem multilinha nem texto em caixa: a MLINE deixa de ser editável como um objeto só, e o texto quebrado não se reajusta ao ser editado.
 - A quebra usa uma medida aproximada: com fontes SHX ou diferentes de Arial, uma linha pode quebrar em lugar um pouco diferente do AutoCAD.
-- O texto de arquivos externos (TEXT e MTEXT) é desenhado com a altura do arquivo como corpo da fonte, cerca de 72% do tamanho no AutoCAD; as cotas não têm essa diferença.
+- O tamanho do texto é calculado pelas proporções da Arial: com fontes SHX a altura das maiúsculas confere, mas a largura das palavras pode diferir.
+- Um DXF R2000/R2018 exportado pelo CAD-WEB antes desta correção volta com o texto 40% maior (o mesmo tamanho que o AutoCAD mostrava para ele).
+- Desenhos importados antes desta correção continuam com o texto menor: é preciso importar o arquivo de novo.
 - A MLINE foi conferida com desenhos de exemplo (traço simples) e com casos montados em teste, não no AutoCAD.
 - Objetos proxy viram geometria solta: não dá para editar a parede ou a porta como um objeto só, e um proxy salvo sem os gráficos não aparece.
 - Contornos de hachura degenerados (sem área) ou com brechas grandes continuam descartados.
