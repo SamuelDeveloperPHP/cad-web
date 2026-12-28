@@ -645,6 +645,8 @@ export function CadSurveyDialogs({ cad, onImported }: { cad: CadStore; onImporte
       return <CadSurfaceDialog cad={cad} onClose={close} />;
     case "alignment":
       return <CadAlignmentDialog cad={cad} onClose={close} onDrawn={onImported} />;
+    case "volumes":
+      return <CadAlignmentDialog cad={cad} onClose={close} onDrawn={onImported} initialTab="volumes" />;
   }
 }
 

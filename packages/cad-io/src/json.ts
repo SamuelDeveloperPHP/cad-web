@@ -284,7 +284,15 @@ function validateAlignments(alignments: unknown): void {
     }
     if (drawing.profileOrigin !== undefined) point(drawing.profileOrigin, "drawing.profileOrigin");
     if (drawing.sectionsOrigin !== undefined) point(drawing.sectionsOrigin, "drawing.sectionsOrigin");
+    if (drawing.volumesOrigin !== undefined) point(drawing.volumesOrigin, "drawing.volumesOrigin");
     if (drawing.profileDatum !== undefined) finite(drawing.profileDatum, "drawing.profileDatum");
+
+    if (alignment.earthwork !== undefined) {
+      const earthwork = record(alignment.earthwork, "earthwork");
+      if (earthwork.method !== "average" && earthwork.method !== "prismoidal") fail("earthwork.method");
+      if (finite(earthwork.homogenization, "earthwork.homogenization") <= 0) fail("earthwork.homogenization");
+      if (finite(earthwork.swell, "earthwork.swell") < 0) fail("earthwork.swell");
+    }
   });
 }
 

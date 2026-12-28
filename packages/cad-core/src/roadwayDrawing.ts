@@ -2,6 +2,7 @@ import {
   alignmentJointDistances,
   alignmentLength,
   alignmentPointAt,
+  DEFAULT_EARTHWORK,
   convertUnit,
   gradeElevationAt,
   gradeSlopes,
@@ -19,14 +20,15 @@ import { alignmentLengthMeters, analyzeAlignment, formatStation, type AlignmentA
 import { collectTerrainSource } from "./survey";
 
 /**
- * Desenhos de um alinhamento: eixo estaqueado em planta, perfil longitudinal com quadro e seções transversais.
+ * Desenhos de um alinhamento: eixo estaqueado em planta, perfil longitudinal com quadro, seções transversais e
+ * quadro de volumes com o diagrama de massas.
  * São entidades comuns (editáveis, exportáveis), com ids `<alinhamento>:<grupo>:<n>` para serem refeitas.
  */
 
-export type AlignmentDrawingGroup = "plan" | "profile" | "sections";
-export const ALIGNMENT_DRAWING_GROUPS: ReadonlyArray<AlignmentDrawingGroup> = ["plan", "profile", "sections"];
+export type AlignmentDrawingGroup = "plan" | "profile" | "sections" | "volumes";
+export const ALIGNMENT_DRAWING_GROUPS: ReadonlyArray<AlignmentDrawingGroup> = ["plan", "profile", "sections", "volumes"];
 
-type RoadLayer = "axis" | "stations" | "ground" | "grade" | "frame" | "text" | "sectionGround" | "sectionDesign" | "sectionText";
+type RoadLayer = "axis" | "stations" | "ground" | "grade" | "frame" | "text" | "sectionGround" | "sectionDesign" | "sectionText" | "volumeFrame" | "volumeText" | "volumeMass";
 
 const LAYERS: Readonly<Record<RoadLayer, Readonly<{ id: string; name: string; color: string; lineThickness?: number }>>> = {
   axis: { id: "layer_road_axis", name: "ALINHAMENTO", color: "#f87171", lineThickness: 2 },
@@ -37,7 +39,10 @@ const LAYERS: Readonly<Record<RoadLayer, Readonly<{ id: string; name: string; co
   text: { id: "layer_profile_text", name: "PERFIL_TEXTOS", color: "#e2e8f0" },
   sectionGround: { id: "layer_section_ground", name: "SECAO_TERRENO", color: "#c08457", lineThickness: 2 },
   sectionDesign: { id: "layer_section_design", name: "SECAO_PROJETO", color: "#ef4444", lineThickness: 2 },
-  sectionText: { id: "layer_section_text", name: "SECAO_TEXTOS", color: "#e2e8f0" }
+  sectionText: { id: "layer_section_text", name: "SECAO_TEXTOS", color: "#e2e8f0" },
+  volumeFrame: { id: "layer_volume_frame", name: "VOLUME_QUADRO", color: "#64748b" },
+  volumeText: { id: "layer_volume_text", name: "VOLUME_TEXTOS", color: "#e2e8f0" },
+  volumeMass: { id: "layer_volume_mass", name: "VOLUME_MASSA", color: "#22d3ee", lineThickness: 2 }
 };
 
 type TextOptions = Readonly<{ align?: TextHorizontalAlign; valign?: TextVerticalAlign; rotation?: number; size?: number }>;
@@ -409,6 +414,129 @@ function drawSections(sheet: Sheet, document: CadDocument, alignment: CadAlignme
 }
 
 // ------------------------------------------------------------------------------------------------
+// Volumes: quadro e diagrama de massas
+// ------------------------------------------------------------------------------------------------
+
+// Larguras das colunas do quadro, em alturas de texto.
+const VOLUME_COLUMNS: ReadonlyArray<readonly [string, number]> = [
+  ["ESTACA", 14],
+  ["ÁREA CORTE\n(m²)", 12],
+  ["ÁREA ATERRO\n(m²)", 12],
+  ["DIST.\n(m)", 10],
+  ["VOL. CORTE\n(m³)", 13],
+  ["VOL. ATERRO\n(m³)", 13],
+  ["CORTE ACUM.\n(m³)", 14],
+  ["ATERRO ACUM.\n(m³)", 14],
+  ["ORD. MASSA\n(m³)", 14]
+];
+const VOLUME_TABLE_WIDTH = VOLUME_COLUMNS.reduce((total, [, width]) => total + width, 0);
+
+/** O quadro e o diagrama crescem para baixo a partir de `origin` (canto superior esquerdo). */
+function drawVolumes(sheet: Sheet, alignment: CadAlignment, analysis: AlignmentAnalysis, origin: Point2D): void {
+  const h = sheet.textHeight;
+  const settings = alignment.earthwork ?? DEFAULT_EARTHWORK;
+  const earthwork = analysis.earthwork!;
+  const right = origin.x + VOLUME_TABLE_WIDTH * h;
+  const station = (value: number): string => formatStation(value, alignment.stationFormat, alignment.stationInterval);
+
+  sheet.line("volumeFrame", origin, { x: right, y: origin.y }, true);
+  sheet.text(
+    "volumeText",
+    { x: origin.x, y: origin.y - 3.5 * h },
+    `VOLUMES DE CORTE E ATERRO — ${alignment.name}`,
+    { size: 1.4, valign: "bottom" }
+  );
+  sheet.text(
+    "volumeText",
+    { x: origin.x, y: origin.y - h },
+    `Método ${settings.method === "prismoidal" ? "prismoidal" : "da média das áreas"}   Homogeneização ${number(settings.homogenization)}   Empolamento ${number(settings.swell, 1)} %`,
+    { valign: "bottom" }
+  );
+
+  const headerHeight = 4 * h;
+  const rowHeight = 2 * h;
+  let x = origin.x;
+
+  for (const [name, width] of VOLUME_COLUMNS) {
+    sheet.text("volumeText", { x: x + (width * h) / 2, y: origin.y + headerHeight / 2 }, name, { align: "center" });
+    x += width * h;
+  }
+
+  let y = origin.y + headerHeight;
+  sheet.line("volumeFrame", { x: origin.x, y }, { x: right, y });
+
+  for (const row of earthwork.rows) {
+    const values = [
+      station(row.station),
+      row.areas === null ? "—" : number(row.areas.cut),
+      row.areas === null ? "—" : number(row.areas.fill),
+      row.interval === null ? "—" : number(row.interval.length),
+      row.interval === null ? "—" : number(row.interval.cut),
+      row.interval === null ? "—" : number(row.interval.fill),
+      number(row.cutTotal),
+      number(row.fillTotal),
+      number(row.mass)
+    ];
+    let left = origin.x;
+
+    values.forEach((value, index) => {
+      const width = VOLUME_COLUMNS[index]![1] * h;
+      sheet.text("volumeText", { x: left + width - h, y: y + rowHeight / 2 }, value, { align: "right" });
+      left += width;
+    });
+    y += rowHeight;
+  }
+
+  sheet.line("volumeFrame", { x: origin.x, y }, { x: right, y });
+  let column = origin.x;
+
+  for (const width of [0, ...VOLUME_COLUMNS.map(([, columnWidth]) => columnWidth)]) {
+    column += width * h;
+    sheet.line("volumeFrame", { x: column, y: origin.y }, { x: column, y });
+  }
+
+  const { totals } = earthwork;
+  const summary = [
+    `Corte ${number(totals.cut)} m³   Aterro ${number(totals.fill)} m³   Aterro homogeneizado ${number(totals.adjustedFill)} m³`,
+    totals.balance >= 0 ? `Bota-fora ${number(totals.waste)} m³ (solto ${number(totals.looseWaste)} m³)` : `Empréstimo ${number(totals.borrow)} m³ (solto ${number(totals.looseBorrow)} m³)`,
+    `Corte solto (transporte) ${number(totals.looseCut)} m³`,
+    ...(earthwork.missingLength > 0.01 ? [`ATENÇÃO: ${number(earthwork.missingLength)} m do eixo sem volume.`] : [])
+  ];
+  sheet.text("volumeText", { x: origin.x, y: y + h }, summary.join("\n"), { valign: "top" });
+
+  // Diagrama de massas: estaca na horizontal, ordenada (positiva = sobra de corte) na vertical.
+  const top = y + 12 * h;
+  const height = 30 * h;
+  const masses = earthwork.rows.map((row) => row.mass);
+  const max = Math.max(0, ...masses);
+  const min = Math.min(0, ...masses);
+  const scale = height / Math.max(max - min, 1e-9);
+  const left = origin.x + 14 * h;
+  const span = Math.max(analysis.endStation - analysis.startStation, 1e-9);
+  const px = (value: number): number => left + ((value - analysis.startStation) / span) * (right - left);
+  const py = (mass: number): number => top + (max - mass) * scale;
+
+  sheet.text("volumeText", { x: origin.x, y: top - 2 * h }, "DIAGRAMA DE MASSAS (BRÜCKNER)", { size: 1.2, valign: "bottom" });
+  sheet.line("volumeFrame", { x: left, y: top }, { x: left, y: top + height });
+  sheet.line("volumeFrame", { x: left, y: py(0) }, { x: right, y: py(0) });
+  sheet.polyline("volumeMass", earthwork.rows.map((row) => ({ x: px(row.station), y: py(row.mass) })));
+
+  for (const value of new Set([max, 0, min])) {
+    sheet.text("volumeText", { x: left - h, y: py(value) }, number(value, 0), { align: "right" });
+  }
+
+  let previous = -Infinity;
+
+  for (const row of earthwork.rows) {
+    const at = px(row.station);
+    sheet.line("volumeFrame", { x: at, y: py(0) - 0.4 * h }, { x: at, y: py(0) + 0.4 * h });
+    if (at - previous < 1.3 * h) continue;
+    previous = at;
+    sheet.text("volumeText", { x: at, y: top + height + h }, station(row.station), { align: "right", rotation: -Math.PI / 2, size: 0.8 });
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
 // Planejamento e comandos
 // ------------------------------------------------------------------------------------------------
 
@@ -456,7 +584,7 @@ function defaultOrigin(document: CadDocument, alignment: CadAlignment, analysis:
 
 /** Calcula os desenhos pedidos sem alterar o documento. */
 export function planAlignmentDrawing(document: CadDocument, alignment: CadAlignment, groups: ReadonlyArray<AlignmentDrawingGroup>): AlignmentDrawing {
-  const analysis = analyzeAlignment(document, alignment, { sections: groups.includes("sections") });
+  const analysis = analyzeAlignment(document, alignment, { sections: groups.includes("sections") || groups.includes("volumes") });
   const layers = [...document.layers];
   const layerIds = {} as Record<RoadLayer, string>;
 
@@ -503,6 +631,16 @@ export function planAlignmentDrawing(document: CadDocument, alignment: CadAlignm
     drawSections(sheet, document, alignment, analysis, origin);
     drawing = { ...drawing, sectionsOrigin: origin };
     collect("sections", sheet);
+  }
+
+  if (groups.includes("volumes")) {
+    // À esquerda do perfil e das seções, que só crescem para a direita da origem do perfil.
+    const beside = { x: profileOrigin.x - (VOLUME_TABLE_WIDTH + 40) * profileText, y: profileOrigin.y };
+    const origin = anchorOrigin(document, alignment.id, "volumes", drawing.volumesOrigin) ?? beside;
+    const sheet = new Sheet(groupPrefix(alignment.id, "volumes"), layerIds, profileText);
+    drawVolumes(sheet, alignment, analysis, origin);
+    drawing = { ...drawing, volumesOrigin: origin };
+    collect("volumes", sheet);
   }
 
   return {

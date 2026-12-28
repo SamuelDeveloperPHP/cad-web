@@ -1,8 +1,9 @@
 import { formatStation, type AlignmentAnalysis, type CadAlignment } from "@cad-web/cad-core";
+import { DEFAULT_EARTHWORK } from "@cad-web/cad-geometry";
 
 /**
  * Relatórios do alinhamento em CSV para planilhas em português: separador ";", vírgula decimal e marca de
- * ordem de bytes para os acentos. Estacas, cotas e afastamentos em metros; áreas em m².
+ * ordem de bytes para os acentos. Estacas, cotas e afastamentos em metros; áreas em m² e volumes em m³.
  */
 
 const BOM = "\uFEFF";
@@ -66,6 +67,62 @@ export function serializeSectionAreasToCsv(alignment: CadAlignment, analysis: Al
       value(right?.z ?? null)
     ]);
   }
+
+  return csv(rows);
+}
+
+/** Planilha de volumes: uma linha por estaca (o trecho que termina nela) e o resumo do movimento de terra. */
+export function serializeEarthworkToCsv(alignment: CadAlignment, analysis: AlignmentAnalysis): string {
+  const settings = alignment.earthwork ?? DEFAULT_EARTHWORK;
+  const earthwork = analysis.earthwork;
+  const rows = [
+    ["Alinhamento", "Estaca", "Distância (m)", "Área de corte (m²)", "Área de aterro (m²)", "Comprimento do trecho (m)", "Método", "Volume de corte (m³)", "Volume de aterro (m³)", "Corte acumulado (m³)", "Aterro acumulado (m³)", "Ordenada de massa (m³)", "Observação"]
+  ];
+
+  if (earthwork === null) return csv(rows);
+
+  earthwork.rows.forEach((row, index) => {
+    const section = analysis.sections[index];
+    const notes = [
+      ...(row.areas === null ? ["sem projeto"] : []),
+      ...(section?.design != null && (section.design.leftKind === "open" || section.design.rightKind === "open") ? ["talude não alcança o terreno"] : [])
+    ];
+
+    rows.push([
+      cell(alignment.name),
+      formatStation(row.station, alignment.stationFormat, alignment.stationInterval),
+      value(row.station),
+      value(row.areas?.cut ?? null, 2),
+      value(row.areas?.fill ?? null, 2),
+      value(row.interval?.length ?? null),
+      row.interval === null ? "" : row.interval.method === "prismoidal" ? "prismoidal" : "média das áreas",
+      value(row.interval?.cut ?? null, 2),
+      value(row.interval?.fill ?? null, 2),
+      value(row.cutTotal, 2),
+      value(row.fillTotal, 2),
+      value(row.mass, 2),
+      notes.join(", ")
+    ]);
+  });
+
+  const { totals } = earthwork;
+  const summary: ReadonlyArray<readonly [string, number]> = [
+    ["Fator de homogeneização", settings.homogenization],
+    ["Empolamento (%)", settings.swell],
+    ["Volume de corte (m³)", totals.cut],
+    ["Volume de aterro (m³)", totals.fill],
+    ["Aterro homogeneizado (m³)", totals.adjustedFill],
+    ["Saldo corte - aterro (m³)", totals.balance],
+    ["Bota-fora (m³)", totals.waste],
+    ["Bota-fora solto (m³)", totals.looseWaste],
+    ["Empréstimo (m³)", totals.borrow],
+    ["Empréstimo solto (m³)", totals.looseBorrow],
+    ["Corte solto (m³)", totals.looseCut],
+    ["Comprimento sem volume (m)", earthwork.missingLength]
+  ];
+
+  rows.push([], ["Resumo"]);
+  for (const [name, number] of summary) rows.push([name, value(number, 2)]);
 
   return csv(rows);
 }

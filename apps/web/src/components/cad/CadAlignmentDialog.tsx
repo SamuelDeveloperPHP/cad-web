@@ -15,8 +15,21 @@ import {
   type AlignmentDrawingGroup,
   type CadAlignment
 } from "@cad-web/cad-core";
-import { convertUnit, gradeElevationAt, reverseAlignment, validateGradeLine, validateSectionTemplate, type GradePoint, type Point2D } from "@cad-web/cad-geometry";
-import { serializeProfileToCsv, serializeSectionAreasToCsv, serializeSectionPointsToCsv } from "@cad-web/cad-io";
+import {
+  DEFAULT_EARTHWORK,
+  convertUnit,
+  gradeElevationAt,
+  reverseAlignment,
+  validateEarthworkSettings,
+  validateGradeLine,
+  validateSectionTemplate,
+  type EarthworkResult,
+  type EarthworkSettings,
+  type GradePoint,
+  type Point2D,
+  type VolumeMethod
+} from "@cad-web/cad-geometry";
+import { serializeEarthworkToCsv, serializeProfileToCsv, serializeSectionAreasToCsv, serializeSectionPointsToCsv } from "@cad-web/cad-io";
 import { useEffect, useMemo, useState } from "react";
 import { downloadBlob } from "../../services/dxfExportService";
 import type { CadStore } from "../../state/useCadStore";
@@ -24,25 +37,27 @@ import { Modal } from "./CadBlockPanel";
 import { ScaleSelect } from "./CadTemplateDialog";
 
 /**
- * Janela do alinhamento: traçado, superfície, greide, seção-tipo e desenhos, com o perfil e as áreas
- * calculados. A janela só reúne as escolhas; estacas, perfil, seções, áreas e desenhos são do kernel.
+ * Janela do alinhamento: traçado, superfície, greide, seção-tipo e desenhos, com o perfil, as áreas e os
+ * volumes calculados. A janela só reúne as escolhas; estacas, perfil, seções, volumes e desenhos são do kernel.
  */
 
-type Tab = "path" | "surface" | "grade" | "template" | "drawing" | "result";
+export type AlignmentTab = "path" | "surface" | "grade" | "template" | "drawing" | "result" | "volumes";
 
-const TABS: ReadonlyArray<readonly [Tab, string]> = [
+const TABS: ReadonlyArray<readonly [AlignmentTab, string]> = [
   ["path", "Traçado"],
   ["surface", "Superfície"],
   ["grade", "Greide"],
   ["template", "Seção-tipo"],
   ["drawing", "Desenho"],
-  ["result", "Resultado"]
+  ["result", "Resultado"],
+  ["volumes", "Volumes"]
 ];
 
 const GROUP_LABELS: Readonly<Record<AlignmentDrawingGroup, string>> = {
   plan: "Eixo estaqueado em planta",
   profile: "Perfil longitudinal",
-  sections: "Seções transversais"
+  sections: "Seções transversais",
+  volumes: "Quadro de volumes e diagrama de massas"
 };
 
 const toText = (value: number | undefined): string => (value === undefined ? "" : String(Number(value.toFixed(4))).replace(".", ","));
@@ -138,7 +153,31 @@ function ProfilePreview({ analysis, grade }: { analysis: AlignmentAnalysis; grad
   );
 }
 
-export function CadAlignmentDialog({ cad, onClose, onDrawn }: { cad: CadStore; onClose(): void; onDrawn(): void }) {
+/** Diagrama de massas em miniatura (só exibição): acima do zero sobra corte, abaixo falta. */
+function MassPreview({ earthwork }: { earthwork: EarthworkResult }) {
+  const width = 900;
+  const height = 160;
+  const { rows } = earthwork;
+
+  if (rows.length < 2) return null;
+
+  const first = rows[0]!.station;
+  const span = Math.max(rows[rows.length - 1]!.station - first, 1e-9);
+  const max = Math.max(0, ...rows.map((row) => row.mass));
+  const min = Math.min(0, ...rows.map((row) => row.mass));
+  const range = Math.max(max - min, 1e-9);
+  const x = (station: number): number => ((station - first) / span) * width;
+  const y = (mass: number): number => 4 + ((max - mass) / range) * (height - 8);
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="Diagrama de massas" style={{ width: "100%", height: 140, background: "#0b1220", borderRadius: 4 }}>
+      <line x1={0} x2={width} y1={y(0)} y2={y(0)} stroke="#64748b" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+      <polyline points={rows.map((row) => `${x(row.station)},${y(row.mass)}`).join(" ")} fill="none" stroke="#22d3ee" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" }: { cad: CadStore; onClose(): void; onDrawn(): void; initialTab?: AlignmentTab }) {
   const document = cad.modelDocument;
   const alignments = document.alignments ?? [];
   const selection = useMemo(() => alignmentFromSelection(cad), [cad.selectedEntityIds, document]);
@@ -151,7 +190,7 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn }: { cad: CadStore; o
 
     return owner ?? selection.alignment ?? alignments[0] ?? null;
   });
-  const [tab, setTab] = useState<Tab>("path");
+  const [tab, setTab] = useState<AlignmentTab>(initialTab);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [outputs, setOutputs] = useState<ReadonlyArray<AlignmentDrawingGroup> | null>(null);
@@ -164,7 +203,7 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn }: { cad: CadStore; o
   const selectedOutputs = outputs ?? (drawn.length > 0 ? drawn : ALIGNMENT_DRAWING_GROUPS);
   const source = useMemo(() => collectTerrainSource(document), [document]);
   const analysis = useMemo(
-    () => (draft !== null && tab === "result" ? analyzeAlignment(document, draft) : null),
+    () => (draft !== null && (tab === "result" || tab === "volumes") ? analyzeAlignment(document, draft) : null),
     [document, draft, tab]
   );
 
@@ -186,7 +225,7 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn }: { cad: CadStore; o
     const d = alignment.drawing;
     if (!(d.profileScale > 0 && d.sectionScale > 0 && d.verticalExaggeration > 0 && d.sectionColumns >= 1)) return "Escalas, exagero e colunas devem ser maiores que zero.";
 
-    return validateGradeLine(alignment.grade) ?? validateSectionTemplate(alignment.template);
+    return validateGradeLine(alignment.grade) ?? validateSectionTemplate(alignment.template) ?? validateEarthworkSettings(alignment.earthwork ?? DEFAULT_EARTHWORK);
   };
 
   /** Salva o alinhamento e refaz os desenhos marcados (os desmarcados são apagados); depois roda `after`. */
@@ -234,11 +273,11 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn }: { cad: CadStore; o
     });
   };
 
-  const download = (kind: "profile" | "areas" | "points"): void => {
+  const download = (kind: "profile" | "areas" | "points" | "volumes"): void => {
     if (draft === null || analysis === null) return;
 
-    const serializers = { profile: serializeProfileToCsv, areas: serializeSectionAreasToCsv, points: serializeSectionPointsToCsv };
-    const names = { profile: "perfil", areas: "secoes-areas", points: "secoes-pontos" };
+    const serializers = { profile: serializeProfileToCsv, areas: serializeSectionAreasToCsv, points: serializeSectionPointsToCsv, volumes: serializeEarthworkToCsv };
+    const names = { profile: "perfil", areas: "secoes-areas", points: "secoes-pontos", volumes: "volumes" };
     const safe = draft.name.replace(/[^\p{L}\p{N}_-]+/gu, "-");
     downloadBlob(new Blob([serializers[kind](draft, analysis)], { type: "text/csv;charset=utf-8" }), `${safe}-${names[kind]}.csv`);
   };
@@ -277,6 +316,11 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn }: { cad: CadStore; o
     patch({ surface });
   };
   const gradeError = validateGradeLine(draft.grade);
+  const earthworkSettings = draft.earthwork ?? DEFAULT_EARTHWORK;
+  const setEarthwork = (changes: Partial<EarthworkSettings>): void => patch({ earthwork: { ...earthworkSettings, ...changes } });
+  const toggleOutput = (group: AlignmentDrawingGroup, checked: boolean): void =>
+    setOutputs(checked ? ALIGNMENT_DRAWING_GROUPS.filter((item) => item === group || selectedOutputs.includes(item)) : selectedOutputs.filter((item) => item !== group));
+  const volumes = analysis?.earthwork ?? null;
 
   return (
     <Modal
@@ -500,7 +544,7 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn }: { cad: CadStore; o
                     type="checkbox"
                     aria-label={GROUP_LABELS[group]}
                     checked={selectedOutputs.includes(group)}
-                    onChange={(event) => setOutputs(event.target.checked ? ALIGNMENT_DRAWING_GROUPS.filter((item) => item === group || selectedOutputs.includes(item)) : selectedOutputs.filter((item) => item !== group))}
+                    onChange={(event) => toggleOutput(group, event.target.checked)}
                   />{" "}
                   {GROUP_LABELS[group]}
                 </label>
@@ -518,7 +562,7 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn }: { cad: CadStore; o
               </label>
               <NumberField label="Seções por linha" value={draft.drawing.sectionColumns} onChange={(value) => patch({ drawing: { ...draft.drawing, sectionColumns: Math.round(value!) } })} />
             </div>
-            <p className="cad-template-hint">Perfil e seções entram abaixo do levantamento. Mova pela linha de base (ou pelo sublinhado do título das seções) junto com o desenho: a posição é mantida ao refazer.</p>
+            <p className="cad-template-hint">Perfil e seções entram abaixo do levantamento, e o quadro de volumes à esquerda do perfil. Mova pela linha de base (ou pelo sublinhado do título das seções) junto com o desenho: a posição é mantida ao refazer.</p>
           </div>
         )}
 
@@ -549,6 +593,68 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn }: { cad: CadStore; o
               <button type="button" className="cad-cloud-btn" onClick={() => download("profile")}>CSV do perfil</button>
               <button type="button" className="cad-cloud-btn" onClick={() => download("areas")}>CSV das áreas</button>
               <button type="button" className="cad-cloud-btn" onClick={() => download("points")}>CSV dos pontos das seções</button>
+            </div>
+          </div>
+        )}
+
+        {tab === "volumes" && analysis !== null && volumes !== null && (
+          <div key={draft.id}>
+            <div className="cad-modal-grid">
+              <label className="cad-modal-field">
+                <span>Método</span>
+                <select className="cad-cloud-input" aria-label="Método de volume" value={earthworkSettings.method} onChange={(event) => setEarthwork({ method: event.target.value as VolumeMethod })}>
+                  <option value="average">Média das áreas</option>
+                  <option value="prismoidal">Prismoidal (com a seção do meio)</option>
+                </select>
+              </label>
+              <NumberField label="Fator de homogeneização" value={earthworkSettings.homogenization} onChange={(value) => setEarthwork({ homogenization: value! })} />
+              <NumberField label="Empolamento (%)" value={earthworkSettings.swell} onChange={(value) => setEarthwork({ swell: value! })} />
+            </div>
+            <p className="cad-template-hint">
+              Homogeneização: m³ de corte no terreno para 1 m³ de aterro compactado (1 = sem ajuste). Empolamento: aumento de volume do material solto, para o transporte.
+            </p>
+            <table className="cad-alignment-table" data-testid="volume-totals">
+              <tbody>
+                <tr><td>Corte</td><td>{meters(volumes.totals.cut)} m³</td><td>Corte solto</td><td>{meters(volumes.totals.looseCut)} m³</td></tr>
+                <tr><td>Aterro</td><td>{meters(volumes.totals.fill)} m³</td><td>Aterro homogeneizado</td><td>{meters(volumes.totals.adjustedFill)} m³</td></tr>
+                <tr>
+                  <td>{volumes.totals.balance >= 0 ? "Bota-fora" : "Empréstimo"}</td>
+                  <td>{meters(volumes.totals.balance >= 0 ? volumes.totals.waste : volumes.totals.borrow)} m³</td>
+                  <td>{volumes.totals.balance >= 0 ? "Bota-fora solto" : "Empréstimo solto"}</td>
+                  <td>{meters(volumes.totals.balance >= 0 ? volumes.totals.looseWaste : volumes.totals.looseBorrow)} m³</td>
+                </tr>
+              </tbody>
+            </table>
+            <MassPreview earthwork={volumes} />
+            {analysis.warnings.map((warning) => <p key={warning} className="cad-template-hint">{warning}</p>)}
+            <div className="cad-alignment-scroll">
+              <table className="cad-alignment-table">
+                <thead>
+                  <tr><th>Estaca</th><th>Área corte (m²)</th><th>Área aterro (m²)</th><th>Dist. (m)</th><th>Vol. corte (m³)</th><th>Vol. aterro (m³)</th><th>Corte acum. (m³)</th><th>Aterro acum. (m³)</th><th>Ord. massa (m³)</th></tr>
+                </thead>
+                <tbody>
+                  {volumes.rows.map((row) => (
+                    <tr key={row.station}>
+                      <td>{station(row.station)}</td>
+                      <td>{meters(row.areas?.cut ?? null)}</td>
+                      <td>{meters(row.areas?.fill ?? null)}</td>
+                      <td>{meters(row.interval?.length ?? null)}</td>
+                      <td>{meters(row.interval?.cut ?? null)}</td>
+                      <td>{meters(row.interval?.fill ?? null)}</td>
+                      <td>{meters(row.cutTotal)}</td>
+                      <td>{meters(row.fillTotal)}</td>
+                      <td>{meters(row.mass)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <label className="cad-template-check">
+              <input type="checkbox" aria-label="Desenhar o quadro e o diagrama" checked={selectedOutputs.includes("volumes")} onChange={(event) => toggleOutput("volumes", event.target.checked)} />{" "}
+              Desenhar o quadro e o diagrama no projeto ao salvar
+            </label>
+            <div className="cad-template-modes">
+              <button type="button" className="cad-cloud-btn" onClick={() => download("volumes")}>CSV dos volumes</button>
             </div>
           </div>
         )}

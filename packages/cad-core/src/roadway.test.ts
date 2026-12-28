@@ -164,3 +164,56 @@ describe("roadway", () => {
     expect(mergeDocuments(withAlignment, renamed, regraded).conflicts[0]!.kind).toBe("modified-both");
   });
 });
+
+describe("volumes pelas seções", () => {
+  // Terreno plano na transversal, com 1% ao longo do eixo: a altura de aterro é h = 0,9 − estaca/100 e a área
+  // da seção (plataforma de 10 m, talude 1:1) é 10h + h². A fórmula prismoidal é exata nessa função.
+  const prismoidal = (extraStations: number[], method: "average" | "prismoidal") => {
+    const document = terrain();
+    const base = alignmentFor(document);
+
+    return analyzeAlignment(document, { ...base, sections: { ...base.sections, extraStations }, earthwork: { method, homogenization: 1.25, swell: 30 } });
+  };
+
+  it("dá o volume exato pelo prismoidal quando há seção na passagem de aterro para corte", () => {
+    const { earthwork, warnings } = prismoidal([90], "prismoidal");
+
+    expect(earthwork!.totals.fill).toBeCloseTo(429.3, 6);
+    expect(earthwork!.totals.cut).toBeCloseTo(100 * (0.05 + 0.001 / 3), 6);
+    expect(earthwork!.totals.adjustedFill).toBeCloseTo(429.3 * 1.25, 6);
+    expect(earthwork!.totals.borrow).toBeCloseTo(429.3 * 1.25 - earthwork!.totals.cut, 6);
+    expect(earthwork!.totals.looseBorrow).toBeCloseTo(earthwork!.totals.borrow * 1.3, 6);
+    expect(earthwork!.rows.map((row) => row.station)).toEqual([0, 20, 40, 60, 80, 90, 100]);
+    expect(earthwork!.missingLength).toBe(0);
+    expect(warnings).toEqual([]);
+  });
+
+  it("pela média das áreas fica acima numa curva convexa", () => {
+    expect(prismoidal([90], "average").earthwork!.totals.fill).toBeGreaterThan(429.3);
+  });
+
+  it("avisa o trecho sem greide e não calcula sem as seções", () => {
+    const document = terrain();
+    const short = { ...alignmentFor(document), grade: [{ station: 0, elevation: 101, curveLength: 0 }, { station: 50, elevation: 101, curveLength: 0 }] };
+    const analysis = analyzeAlignment(document, short);
+
+    expect(analysis.earthwork!.missingLength).toBeCloseTo(60, 6);
+    expect(analysis.warnings.some((warning) => warning.includes("sem volume"))).toBe(true);
+    expect(analyzeAlignment(document, short, { sections: false }).earthwork).toBeNull();
+  });
+
+  it("desenha o quadro e o diagrama de massas e desfaz num passo", () => {
+    const document = terrain();
+    const drawing = planAlignmentDrawing(document, alignmentFor(document), ["volumes"]);
+    const command = new SaveAlignmentCommand(drawing.alignment, drawing);
+    const after = command.execute(document);
+    const texts = after.entities.flatMap((entity) => (entity.type === "text" ? [entity.content] : []));
+
+    expect(texts.some((text) => text.includes("VOLUMES DE CORTE E ATERRO"))).toBe(true);
+    expect(texts.some((text) => text.includes("Empréstimo"))).toBe(true);
+    expect(after.layers.some((layer) => layer.name === "VOLUME_MASSA")).toBe(true);
+    expect(after.layers.some((layer) => layer.name === "PERFIL_TERRENO")).toBe(false);
+    expect(after.alignments![0]!.drawing.volumesOrigin).toBeDefined();
+    expect(command.undo(after)).toEqual(document);
+  });
+});
