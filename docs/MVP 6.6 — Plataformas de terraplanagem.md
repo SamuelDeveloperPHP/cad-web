@@ -41,6 +41,6 @@ Plataforma é o polígono nivelado de um galpão, pátio, loteamento ou edifíci
 - **Não conferido** com Civil 3D nem com dados de campo; o método (talude por distância ao contorno, em malha) difere das *feature lines* do Civil 3D, que seguem o traçado de cada aresta, e pode dar diferenças pequenas nos cantos. Compare com a norma e o projeto antes de usar em obra.
 - Uma plataforma tem **um único contorno e uma única cota ou plano**: sem plataformas em degraus, sem taludes diferentes por aresta e sem ilhas (furos) no contorno.
 - Os taludes só vão até onde há terreno levantado; o prolongamento do terreno não é estimado (o aviso diz quando o volume fica subestimado).
-- Obras muito grandes (resolução fina com alcance longo) rodam no fio principal; o teto de 3 milhões de nós aumenta a resolução e avisa. O envio para Web Worker é do MVP 8.9.
+- Obras muito grandes (resolução fina com alcance longo) rodam no fio principal; o teto de 3 milhões de nós aumenta a resolução e avisa. O cálculo roda em Web Worker desde o MVP 8.9 (com andamento e cancelamento); o teto continua e a copia do documento para o Worker custa memória em desenhos enormes.
 - O desenho gerado é estático: mudar o terreno ou a cota exige abrir a janela e recalcular (não há atualização automática).
 - Testado no Chromium (headless); outros navegadores e impressora não.

@@ -46,5 +46,5 @@ O traçado em planta do alinhamento (MVP 6.3) só tinha retas e arcos circulares
 - A correção de curvatura de Pappus usa o raio local no ponto médio do trecho; numa espiral, é uma aproximação.
 - "Atualizar pelo desenho original" (aba Traçado) relê as entidades de origem e **descarta** as curvas e espirais refeitas; as tabelas de superelevação e de superlargura ficam (estacas podem passar a apontar para outro ponto do traçado).
 - Superelevação fora da faixa da tabela volta ao abaulamento da seção-tipo sem rampa de ligação (as pontas da tabela devem ficar no abaulamento).
-- O cálculo roda no fio principal; a mudança para Web Worker é do MVP 8.9.
+- O cálculo roda em Web Worker desde o MVP 8.9 (andamento por etapas e cancelamento).
 - Testado no Chromium (headless); outros navegadores e impressora não.
