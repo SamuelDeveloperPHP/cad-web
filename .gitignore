@@ -9,3 +9,8 @@ dist-types/
 
 storage/
 vendor/
+
+# Testes ponta a ponta (Playwright)
+dist-e2e/
+test-results/
+playwright-report/
