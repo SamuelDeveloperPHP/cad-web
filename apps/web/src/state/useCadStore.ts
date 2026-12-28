@@ -1,6 +1,7 @@
 import {
   AddBlockDefinitionsCommand,
   AddLayoutCommand,
+  UpsertImageDefinitionsCommand,
   ClearDocumentCommand,
   CommandRejectedError,
   LayoutScopedCommand,
@@ -69,6 +70,7 @@ import {
 } from "@cad-web/cad-renderer";
 import {
   InsertTool,
+  InsertImageTool,
   type GradeLineTool,
   type CoordinateTableTool,
   type CoordinateTableSpec,
@@ -104,8 +106,9 @@ import {
 } from "../services/guideSettingsStorage";
 import { createWebToolRegistry } from "../tools/toolRegistry";
 import { downloadAttributesCsv } from "../services/cadJsonExport";
+import { prepareImageFile } from "../services/imageAttach";
 
-export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "levelMark" | "slopeMark" | "coordTable";
+export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "levelMark" | "slopeMark" | "coordTable" | "insertImage" | "imageClip";
 
 // Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
 // definição ou dos atributos de uma inserção.
@@ -169,7 +172,9 @@ const ACTIVE_CAD_TOOLS: ReadonlySet<string> = new Set<ActiveCadTool>([
   "dimAngular",
   "levelMark",
   "slopeMark",
-  "coordTable"
+  "coordTable",
+  "insertImage",
+  "imageClip"
 ]);
 
 // Um nível do editor de blocos: o documento de trabalho tem o seu próprio histórico.
@@ -270,6 +275,9 @@ export type CadStore = Readonly<{
   // ativa a ferramenta Insert; se a inserção terminar sem nenhum bloco colocado, a importação é desfeita.
   addLibraryBlock(block: LibraryBlock, strategy?: ImportConflictStrategy): LibraryImportPlan;
   insertLibraryBlock(block: LibraryBlock, strategy?: ImportConflictStrategy): LibraryImportPlan;
+  // Imagens raster: guarda o arquivo no navegador, traz a definição ao desenho e ativa Inserir imagem. Se a inserção
+  // terminar sem a imagem colocada, a definição trazida só para ela sai do desenho. Devolve a mensagem de erro, se houver.
+  attachImageFile(file: File): Promise<string | null>;
   setViewport(viewport: Viewport): void;
   setScreenSize(size: ScreenSize): void;
   setZoomScale(scale: number): void;
@@ -822,8 +830,8 @@ export function useCadStore(): CadStore {
       setPreview(null);
     }
 
-    // A tabela de coordenadas é posicionada uma vez e devolve o controle à seleção.
-    if (result.type === "complete" && activeTool === "coordTable") {
+    // A tabela de coordenadas, a imagem inserida e o recorte são feitos uma vez e devolvem o controle à seleção.
+    if (result.type === "complete" && (activeTool === "coordTable" || activeTool === "insertImage" || activeTool === "imageClip")) {
       setActiveToolState("select");
       setSnapResult(null);
     }
@@ -947,6 +955,57 @@ export function useCadStore(): CadStore {
 
     setActiveTool("insert");
   }, [pendingLibraryInsert, toolRegistry, setActiveTool, activeHistory, publishDocument]);
+
+  // Inserir imagem: o arquivo é guardado e a definição entra no desenho (um comando) antes de a ferramenta ativar, para o
+  // fantasma já mostrar a imagem de verdade. O pedido espera aqui até o desenho com a definição ser publicado.
+  const [pendingImageInsert, setPendingImageInsert] = useState<Readonly<{ imageId: string; imported: CadCommand | null }> | null>(null);
+
+  const attachImageFile = useCallback(
+    async (file: File): Promise<string | null> => {
+      const prepared = await prepareImageFile(file, activeHistory().currentDocument.images ?? [], () => `img_${crypto.randomUUID()}`);
+
+      if (!prepared.ok) {
+        showMessage(prepared.message);
+        return prepared.message;
+      }
+
+      let imported: CadCommand | null = null;
+
+      if (prepared.isNew) {
+        imported = new UpsertImageDefinitionsCommand([prepared.definition]);
+
+        if (!executeModelCommand(imported)) {
+          return "O desenho não aceitou a imagem (alteração bloqueada por outra pessoa).";
+        }
+      }
+
+      setPendingImageInsert({ imageId: prepared.definition.id, imported });
+      return null;
+    },
+    [activeHistory, executeModelCommand, showMessage]
+  );
+
+  useEffect(() => {
+    if (pendingImageInsert === null) {
+      return;
+    }
+
+    const { imageId, imported } = pendingImageInsert;
+    const insertImageTool = toolRegistry.resolve("insertImage");
+
+    setPendingImageInsert(null);
+
+    if (insertImageTool !== null && "presetImage" in insertImageTool) {
+      (insertImageTool as InsertImageTool).presetImage(imageId, (placed) => {
+        // Nada foi inserido: a definição trazida só para essa inserção sai do desenho (se ainda for a última operação).
+        if (placed === 0 && imported !== null && activeHistory().lastCommand === imported) {
+          publishDocument(activeHistory().undo());
+        }
+      });
+    }
+
+    setActiveTool("insertImage");
+  }, [pendingImageInsert, toolRegistry, setActiveTool, activeHistory, publishDocument]);
 
   const dispatchToActiveTool = useCallback(
     (dispatch: (toolId: ActiveCadTool, context: ToolContext) => ToolResult) => {
@@ -2224,6 +2283,7 @@ export function useCadStore(): CadStore {
       startBlockInsert,
       addLibraryBlock,
       insertLibraryBlock,
+      attachImageFile,
       setViewport,
       setScreenSize,
       setZoomScale,
@@ -2349,6 +2409,7 @@ export function useCadStore(): CadStore {
       startBlockInsert,
       addLibraryBlock,
       insertLibraryBlock,
+      attachImageFile,
       snapSettings,
       snapResult,
       guideSettings,

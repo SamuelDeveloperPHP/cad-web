@@ -82,7 +82,9 @@ const toolLabels: Record<ActiveCadTool, string> = {
   dimAngular: "Dim Angular",
   levelMark: "Cota de nível",
   slopeMark: "Declividade",
-  coordTable: "Tabela de coordenadas"
+  coordTable: "Tabela de coordenadas",
+  insertImage: "Inserir imagem",
+  imageClip: "Recortar imagem"
 };
 
 export function CadStatusBar({

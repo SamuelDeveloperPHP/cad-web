@@ -56,7 +56,9 @@ const toolPrompts: Record<ActiveCadTool, string> = {
   dimAngular: "[DimAngular] Select first line",
   levelMark: "[Cota] Clique o ponto a cotar",
   slopeMark: "[Declividade] Clique o 1º ponto",
-  coordTable: "[Tabela] Clique o canto superior esquerdo"
+  coordTable: "[Tabela] Clique o canto superior esquerdo",
+  insertImage: "[Imagem] Clique o ponto de inserção (canto inferior esquerdo)",
+  imageClip: "[Recortar imagem] Selecione a imagem (clique nela)"
 };
 
 export function CadCommandLine({ activeTool, onSubmit, onEscape, focusRequested, message, workingUnit }: CadCommandLineProps) {
