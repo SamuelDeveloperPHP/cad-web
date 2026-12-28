@@ -151,6 +151,15 @@ describe("extração de um DXF", () => {
     expect((declared.blocks[0]!.extracted.definition.entities[0] as { end: { x: number } }).end.x).toBeCloseTo(2, 6);
   });
 
+  it("impõe a unidade pedida mesmo quando o arquivo declara outra", () => {
+    const dxf = single([line("a", "layer_0", 2)], { units: "mm" });
+    const forced = extractLibraryBlocks(dxf, "s.dxf", { forceUnit: "m", assumeUnit: "cm" });
+    const [entity] = forced.blocks[0]!.extracted.definition.entities as [{ end: { x: number } }];
+
+    expect(entity.end.x).toBeCloseTo(2000, 6);
+    expect(forced.warnings).toContain("The file declares millimeters; meters chosen.");
+  });
+
   it("lê o ponto de inserção ($INSBASE) como ponto base de um símbolo de arquivo", () => {
     const dxf = single([line("a")]).replace("$INSUNITS", "$INSBASE\n 10\n5.0\n 20\n3.0\n 30\n0.0\n  9\n$INSUNITS");
     const base = extractLibraryBlocks(dxf, "s.dxf").blocks[0]!.extracted.definition.basePoint;

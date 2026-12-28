@@ -22,6 +22,7 @@ Opções:
   --name <nome>        nome da biblioteca única (--group single) ou dos arquivos soltos na raiz
   --discipline <id>    ${LIBRARY_DISCIPLINES.map((item) => item.id).join(" | ")} (padrão: deduzida das pastas)
   --unit <un>          mm | cm | m | in — unidade dos arquivos sem unidade declarada (padrão: mm)
+  --force-unit <un>    mm | cm | m | in — unidade imposta a todos os arquivos, mesmo aos que declaram outra
   --version <texto>    versão das bibliotecas (padrão 1.0.0)
   --oda <caminho>      opcional: converte os DWG com o ODA File Converter em vez do leitor embutido
                        (ou defina ODA_FILE_CONVERTER)
@@ -33,7 +34,7 @@ Opções:
   --help               esta ajuda
 `;
 
-const FLAGS_WITH_VALUE = new Set(["out", "mode", "group", "name", "discipline", "unit", "version", "oda", "publish", "visibility"]);
+const FLAGS_WITH_VALUE = new Set(["out", "mode", "group", "name", "discipline", "unit", "force-unit", "version", "oda", "publish", "visibility"]);
 const BOOLEAN_FLAGS = new Set(["update", "dry-run", "help"]);
 
 export function parseArgs(argv) {
@@ -75,6 +76,7 @@ export function parseArgs(argv) {
   oneOf("mode", ["auto", "blocks", "file"]);
   oneOf("group", ["folder", "single"]);
   oneOf("unit", ["mm", "cm", "m", "in"]);
+  oneOf("force-unit", ["mm", "cm", "m", "in"]);
   oneOf("visibility", ["tenant", "private"]);
   oneOf("discipline", LIBRARY_DISCIPLINES.map((item) => item.id));
 
@@ -313,6 +315,7 @@ export async function run(argv, { env = process.env, log = console.log, error = 
         ...(options.name !== undefined ? { libraryName: options.name } : {}),
         ...(options.discipline !== undefined ? { discipline: options.discipline } : {}),
         ...(options.unit !== undefined ? { assumeUnit: options.unit } : {}),
+        ...(options["force-unit"] !== undefined ? { forceUnit: options["force-unit"] } : {}),
         ...(options.version !== undefined ? { version: options.version } : {})
       }
     );

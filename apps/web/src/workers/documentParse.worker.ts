@@ -12,7 +12,7 @@ import { readDrawing, type DwgSummary } from "../services/readDrawing";
  * principal; em lotes, cada desserialização é curta e a interface respira entre elas.
  */
 export type DocumentParseRequest = Readonly<
-  | { kind: "drawing"; buffer: ArrayBuffer; documentId: string; unitlessUnit?: DxfUnitlessUnit | undefined }
+  | { kind: "drawing"; buffer: ArrayBuffer; documentId: string; forcedUnit?: DxfUnitlessUnit | undefined }
   | { kind: "json"; source: string }
 >;
 export type DocumentParseResponse = Readonly<
@@ -38,7 +38,7 @@ scope.onmessage = async (event) => {
     let dwg: DwgSummary | null = null;
 
     if (request.kind === "drawing") {
-      const result = await readDrawing(new Uint8Array(request.buffer), { documentId: request.documentId, unitlessUnit: request.unitlessUnit });
+      const result = await readDrawing(new Uint8Array(request.buffer), { documentId: request.documentId, forcedUnit: request.forcedUnit });
       document = result.document;
       report = result.report;
       dwg = result.dwg;
