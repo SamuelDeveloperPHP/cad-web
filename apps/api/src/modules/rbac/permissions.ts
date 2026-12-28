@@ -34,6 +34,8 @@ const PROJECT_PERMISSION_MIN_ROLE = {
   'mr:merge': 'maintainer',
   'drawing:delete': 'maintainer',
   'drawing:unlock-others': 'maintainer',
+  // Define as disciplinas do projeto; quem tem esta permissao altera todas as camadas.
+  'discipline:manage': 'maintainer',
   'project:update': 'owner',
   'project:delete': 'owner',
   'member:manage': 'owner',

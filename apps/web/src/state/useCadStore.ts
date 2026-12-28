@@ -25,6 +25,10 @@ import {
   MarkBreaklinesCommand,
   type CommandGuard,
   RedefineBlockCommand,
+  SetActiveLayerCommand,
+  NO_LAYER_RESTRICTIONS,
+  restrictedBlockUsage,
+  type LayerRestrictions,
   SetAttributeDisplayCommand,
   SyncBlockAttributesCommand,
   attributeDefinitions,
@@ -274,6 +278,11 @@ export type CadStore = Readonly<{
   // Desenho da nuvem aberto no editor (base da colaboração em tempo real); null para arquivo local.
   cloudDrawing: CloudDrawingInfo | null;
   setCloudDrawing(info: CloudDrawingInfo | null): void;
+  // Camadas de outras disciplinas no desenho da nuvem aberto: a pessoa vê, mas não altera.
+  layerRestrictions: LayerRestrictions;
+  setLayerRestrictions(restrictions: LayerRestrictions): void;
+  // Troca a camada ativa sem entrar no desfazer.
+  setActiveLayerSilently(layerId: string): void;
   // Guarda do histórico principal (bloqueio de entidades de outras pessoas); null remove.
   setCommandGuard(guard: CommandGuard | null): void;
   // Ponte da sincronização ao vivo: o histórico do desenho e a entrega de mudanças que vieram de outras pessoas.
@@ -389,6 +398,7 @@ export function useCadStore(): CadStore {
   const [attributeDialog, setAttributeDialog] = useState<AttributeDialog | null>(null);
   const [surveyDialog, setSurveyDialog] = useState<SurveyDialogKind | null>(null);
   const [cloudDrawing, setCloudDrawing] = useState<CloudDrawingInfo | null>(null);
+  const [layerRestrictions, setLayerRestrictions] = useState<LayerRestrictions>(NO_LAYER_RESTRICTIONS);
   const [mouseWorld, setMouseWorld] = useState<Point2D>({ x: 0, y: 0 });
   const [selectedEntityIds, setSelectedEntityIds] = useState<ReadonlyArray<string>>([]);
   const [preview, setPreview] = useState<CadPreview | null>(null);
@@ -1216,6 +1226,13 @@ export function useCadStore(): CadStore {
       return;
     }
 
+    // Um bloco usado por outra disciplina abre para consulta, mas não poderá ser salvo.
+    const usage = restrictedBlockUsage(history.currentDocument, layerRestrictions, name);
+
+    if (usage !== null) {
+      showMessage(`O bloco "${name}" é usado na camada "${usage.layer}" (disciplina ${usage.discipline}): você não poderá salvar alterações nele.`);
+    }
+
     resetInteraction();
     changeEditStack([...editStackRef.current, { name, history: new CommandHistory(editDocument), returnViewport: viewport, recoveredChanges: false }]);
     publishDocument(editDocument);
@@ -1233,7 +1250,7 @@ export function useCadStore(): CadStore {
     if (bounds.maxX - bounds.minX > 1e-6 || bounds.maxY - bounds.minY > 1e-6) {
       setViewport(zoomExtents({ bounds, screenSize, paddingPixels: 80 }));
     }
-  }, [activeHistory, changeEditStack, publishDocument, resetInteraction, screenSize, showMessage, viewport]);
+  }, [activeHistory, changeEditStack, history, layerRestrictions, publishDocument, resetInteraction, screenSize, showMessage, viewport]);
 
   // Fecha o nível do topo e volta ao documento de baixo, no enquadramento em que estava.
   const closeBlockEditorLevel = useCallback((level: BlockEditLevel) => {
@@ -1416,6 +1433,14 @@ export function useCadStore(): CadStore {
   const closeAttributeDialog = useCallback(() => setAttributeDialog(null), []);
 
   const closeSurveyDialog = useCallback(() => setSurveyDialog(null), []);
+
+  const setActiveLayerSilently = useCallback((layerId: string) => {
+    const command = new SetActiveLayerCommand(layerId);
+
+    if (executeModelCommand(command)) {
+      activeHistory().forget(command);
+    }
+  }, [activeHistory, executeModelCommand]);
 
   // A topografia trabalha no modelo: a janela abre no espaço do modelo e espera o fim da edição de bloco.
   const setCommandGuard = useCallback(
@@ -1916,6 +1941,9 @@ export function useCadStore(): CadStore {
       closeAttributeDialog,
       cloudDrawing,
       setCloudDrawing,
+      layerRestrictions,
+      setLayerRestrictions,
+      setActiveLayerSilently,
       setCommandGuard,
       live: liveBridge,
       notify: showMessage,
@@ -1968,6 +1996,9 @@ export function useCadStore(): CadStore {
       openBlockEditor,
       cloudDrawing,
       setCloudDrawing,
+      layerRestrictions,
+      setLayerRestrictions,
+      setActiveLayerSilently,
       setCommandGuard,
       liveBridge,
       showMessage,

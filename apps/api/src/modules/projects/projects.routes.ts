@@ -36,6 +36,7 @@ import {
 } from '../audit/audit.routes.js';
 import { projectPermissionsOf } from '../rbac/permissions.js';
 import { notFound } from '../../errors.js';
+import { disciplineRoutes } from '../disciplines/disciplines.routes.js';
 
 /**
  * Monta as rotas de projetos, de seus membros e dos desenhos de um projeto. Deve
@@ -46,6 +47,7 @@ export function projectRoutes(deps: AppDeps): Router {
   const { db } = deps;
   const router = express.Router();
   router.use(express.json({ limit: '256kb' }));
+  router.use('/:projectId/disciplines', disciplineRoutes(deps));
 
   // Cria um projeto na empresa; quem cria vira dono.
   router.post('/', async (req: Request, res: Response) => {
@@ -218,6 +220,7 @@ export function projectRoutes(deps: AppDeps): Router {
         projectId: project.id,
         details: { project: project.name, from: previousRole ?? null, to: member.role },
       });
+      await deps.realtime?.refreshProject(auth.tenantId, project.id);
       res.json({
         member: {
           userId: target.id,
@@ -241,6 +244,7 @@ export function projectRoutes(deps: AppDeps): Router {
         throw notFound('Membro nao encontrado');
       }
       const removedUser = await findUserInTenant(db, auth.tenantId, req.params.userId);
+      await deps.realtime?.refreshProject(auth.tenantId, project.id);
       await recordAudit(db, req, {
         tenantId: auth.tenantId,
         actor: { id: auth.id, email: auth.email },

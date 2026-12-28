@@ -9,7 +9,17 @@ import { findUserById } from '../../repositories/users.repo.js';
 import { isSessionStillValid, resolveSession } from '../auth/session.js';
 import { authorizeDrawing, type AuthUser } from '../rbac/access.js';
 import { recordAudit } from '../audit/audit.service.js';
-import { DeltaError, validateDeltaItems } from './jsonDelta.js';
+import { applyJsonDocumentDelta, DeltaError, validateDeltaItems } from './jsonDelta.js';
+import {
+  describeLayerViolations,
+  findDisciplineViolations,
+  hasLayerRestrictions,
+  NO_LAYER_RESTRICTIONS,
+  restrictedEntityIds,
+  type LayerRestrictions,
+  type LayerViolation,
+} from '../rbac/layerRules.js';
+import { loadRestrictions } from '../disciplines/disciplines.service.js';
 import { LiveRooms, type LiveRoom } from './liveRooms.js';
 import {
   MAX_MESSAGE_BYTES,
@@ -51,6 +61,8 @@ export interface RealtimeNotifier {
   }): Promise<void>;
   /** O desenho foi apagado: fecha as sessoes e descarta o documento ao vivo sem gravar. */
   dropDrawing(tenantId: string, drawingId: string): void;
+  /** Disciplinas ou membros do projeto mudaram: rele o acesso de quem esta com um desenho dele aberto. */
+  refreshProject(tenantId: string, projectId: string): Promise<void>;
 }
 
 export interface RealtimeOptions {
@@ -96,6 +108,9 @@ interface Connection {
   clientKey: string;
   liveRoom?: LiveRoom;
   projectName: string;
+  projectId: string;
+  /** Camadas que esta pessoa nao pode alterar (disciplinas do projeto). */
+  restrictions: LayerRestrictions;
   ip: string | undefined;
   userAgent: string | undefined;
   joinedAt: number;
@@ -335,6 +350,8 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     connection.clientKey = `${user.id}:${message.clientId}`;
     connection.liveRoom = liveRoom;
     connection.projectName = grant.project.name;
+    connection.projectId = grant.project.id;
+    connection.restrictions = await loadRestrictions(db, user.tenantId, grant.project.id, user.id, grant.role);
     connection.joinedAt = Date.now();
 
     send(connection, {
@@ -344,6 +361,7 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       peers: joined.peers.map(toWirePeer),
       locks: joined.locks.map(toWireLock),
       live: { rev: liveRoom.doc.rev, lastRef: liveRoom.doc.lastRefOf(connection.clientKey) },
+      restrictions: connection.restrictions,
     });
     sendSnapshot(connection, liveRoom, { reason: 'join' });
     broadcast(roomKey, { t: 'peer-joined', peer: toWirePeer(joined.peer) }, connection.sessionId);
@@ -381,6 +399,24 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
         if (blocked.length > 0) {
           nack(connection, message.ref, 'locked', 'Entidades bloqueadas por outra pessoa', blocked);
           return;
+        }
+        if (hasLayerRestrictions(connection.restrictions)) {
+          let violations: LayerViolation[];
+          try {
+            violations = findDisciplineViolations(
+              room.doc.document,
+              applyJsonDocumentDelta(room.doc.document, message.delta),
+              connection.restrictions,
+            );
+          } catch (error) {
+            logger?.warn({ err: error }, 'delta recusado ao conferir disciplinas');
+            nack(connection, message.ref, 'invalid', 'Operacao invalida');
+            return;
+          }
+          if (violations.length > 0) {
+            nack(connection, message.ref, 'discipline', describeLayerViolations(violations));
+            return;
+          }
         }
         let rev: number;
         try {
@@ -463,7 +499,12 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
         broadcast(roomKey, { t: 'cursor-leave', sessionId }, sessionId);
         return;
       case 'lock': {
-        const outcome = registry.lock(sessionId, message.ids, message.kind);
+        // Ninguem trava o que nao pode alterar: selecionar um objeto de outra disciplina nao o prende.
+        const excluded = connection.liveRoom
+          ? restrictedEntityIds(connection.liveRoom.doc.document, connection.restrictions, message.ids)
+          : new Set<string>();
+        const wanted = excluded.size === 0 ? message.ids : message.ids.filter((id) => !excluded.has(id));
+        const outcome = registry.lock(sessionId, wanted, message.kind);
         send(connection, {
           t: 'lock-result',
           ...(message.ref !== undefined ? { ref: message.ref } : {}),
@@ -534,6 +575,18 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       const grant = await authorizeDrawing(db, fresh, connection.drawingId, 'drawing:read');
       const canEdit = grant.permissions.includes('drawing:write');
       connection.canUnlockOthers = grant.permissions.includes('drawing:unlock-others');
+      const restrictions = await loadRestrictions(db, fresh.tenantId, grant.project.id, fresh.id, grant.role);
+      if (JSON.stringify(restrictions) !== JSON.stringify(connection.restrictions)) {
+        connection.restrictions = restrictions;
+        send(connection, { t: 'restrictions', restrictions });
+        // O que passou a ser de outra disciplina deixa de ficar travado por esta sessao.
+        const held = connection.liveRoom
+          ? [...restrictedEntityIds(connection.liveRoom.doc.document, restrictions, registry.lockedBy(connection.sessionId))]
+          : [];
+        if (held.length > 0) {
+          announceReleased(connection.roomKey, registry.unlock(connection.sessionId, held, false));
+        }
+      }
       const peer = registry.peerOf(connection.sessionId);
       if (peer && peer.canEdit !== canEdit) {
         const released = registry.setCanEdit(connection.sessionId, canEdit);
@@ -559,6 +612,8 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       canUnlockOthers: false,
       clientKey: '',
       projectName: '',
+      projectId: '',
+      restrictions: NO_LAYER_RESTRICTIONS,
       ip: request.socket.remoteAddress,
       userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : undefined,
       joinedAt: Date.now(),
@@ -682,6 +737,21 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       }
       // O banco ja pode ter recebido o documento por fora; regravar garante que o fim da fila seja o documento ao vivo.
       await liveRooms.flush(room);
+    },
+
+    async refreshProject(tenantId: string, projectId: string): Promise<void> {
+      const affected = [...connections.values()].filter(
+        (connection) => connection.joined && connection.projectId === projectId && connection.user?.tenantId === tenantId,
+      );
+      // Na fila de cada conexao, para nao atropelar uma operacao em andamento.
+      await Promise.all(
+        affected.map((connection) => {
+          connection.queue = connection.queue
+            .then(() => revalidate(connection))
+            .catch((error: unknown) => logger?.warn({ err: error }, 'falha ao reler o acesso do projeto'));
+          return connection.queue;
+        }),
+      );
     },
 
     dropDrawing(tenantId: string, drawingId: string): void {

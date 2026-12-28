@@ -88,6 +88,52 @@ export const projectMembers = pgTable(
   ],
 );
 
+/** Disciplinas de um projeto: um nome e as camadas (com `*`) que so os seus responsaveis alteram. */
+export const projectDisciplines = pgTable(
+  'project_disciplines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    layers: jsonb('layers').$type<string[]>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    index('project_disciplines_project_idx').on(table.projectId),
+    index('project_disciplines_tenant_idx').on(table.tenantId),
+  ],
+);
+
+/** Quem pode alterar as camadas de cada disciplina. */
+export const disciplineUsers = pgTable(
+  'discipline_users',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    disciplineId: uuid('discipline_id')
+      .notNull()
+      .references(() => projectDisciplines.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    uniqueIndex('discipline_users_unique').on(table.disciplineId, table.userId),
+    index('discipline_users_user_idx').on(table.userId),
+  ],
+);
+
 /** Desenhos CAD de um projeto; o documento nativo e guardado como JSON opaco. */
 export const drawings = pgTable(
   'drawings',

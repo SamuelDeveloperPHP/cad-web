@@ -15,6 +15,7 @@ import {
 import { CadHistorySection } from "./CadHistorySection";
 import { CadMergeRequestsSection } from "./CadMergeRequestsSection";
 import { CadProjectAccessSection } from "./CadProjectAccessSection";
+import { CadDisciplinesSection } from "./CadDisciplinesSection";
 import { CadAuditSection } from "./CadAuditSection";
 import { CadForgotPassword, CadInviteAccept, CadResetPassword } from "./CadAccessLinks";
 import type { AccessLink } from "../../services/accessLink";
@@ -471,16 +472,25 @@ export function CadCloudPanel({ cad, live = null, accessLink = null, open, onClo
               )}
 
               {selectedProject !== null && (
-                <CadProjectAccessSection
-                  key={`${selectedProject.id}:${teamVersion}`}
-                  project={selectedProject}
-                  me={session.user}
-                  onChanged={(updated) =>
-                    setProjects((list) => list.map((project) => (project.id === updated.id ? { ...project, ...updated } : project)))
-                  }
-                  onError={setError}
-                  onNotice={setNotice}
-                />
+                <>
+                  <CadProjectAccessSection
+                    key={`${selectedProject.id}:${teamVersion}`}
+                    project={selectedProject}
+                    me={session.user}
+                    onChanged={(updated) =>
+                      setProjects((list) => list.map((project) => (project.id === updated.id ? { ...project, ...updated } : project)))
+                    }
+                    onError={setError}
+                    onNotice={setNotice}
+                  />
+                  <CadDisciplinesSection
+                    key={`disc:${selectedProject.id}:${teamVersion}`}
+                    project={selectedProject}
+                    drawingLayers={cad.modelDocument.layers.map((layer) => layer.name)}
+                    onError={setError}
+                    onNotice={setNotice}
+                  />
+                </>
               )}
 
               {selectedProject !== null && selectedProject.permissions.includes("audit:read") && (

@@ -82,7 +82,9 @@ const NACK_TEXT: Record<NackReason, string> = {
   forbidden: "Alteração recusada: você não tem permissão para editar este desenho.",
   invalid: "Alteração recusada pelo servidor (dados inválidos).",
   "too-large": "Alteração recusada: grande demais para enviar.",
-  "not-ready": "Alteração recusada: o desenho ainda não estava pronto no servidor."
+  "not-ready": "Alteração recusada: o desenho ainda não estava pronto no servidor.",
+  // A mensagem do servidor nomeia a camada e a disciplina.
+  discipline: "Alteração recusada: camada de outra disciplina."
 };
 
 // Copia as preferências de sessão (camada ativa, estilo de cota ativo, unidade de exibição) do documento local
@@ -425,7 +427,7 @@ export class LiveSync implements LiveHandler {
     }
 
     this.refresh("rejected");
-    this.options.onNotice?.(NACK_TEXT[message.reason] ?? message.message);
+    this.options.onNotice?.(message.reason === "discipline" ? message.message : NACK_TEXT[message.reason] ?? message.message);
     this.options.onChange?.();
     this.settleIdleWaiters();
   }

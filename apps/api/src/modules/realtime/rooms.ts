@@ -211,6 +211,13 @@ export class RoomRegistry {
     return { ...outcome, forbidden: false, limited };
   }
 
+  /** Ids travados por esta sessao. */
+  lockedBy(sessionId: string): string[] {
+    return [...(this.roomOf(sessionId)?.locks.values() ?? [])]
+      .filter((lock) => lock.sessionId === sessionId)
+      .map((lock) => lock.id);
+  }
+
   /** Dos ids informados, os que estao bloqueados por outra sessao (a sessao `sessionId` nao conta). */
   lockedByOthers(sessionId: string, ids: Iterable<string>): string[] {
     const room = this.roomOf(sessionId);

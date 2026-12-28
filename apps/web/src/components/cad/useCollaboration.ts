@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createEntityLockGuard } from "@cad-web/cad-core";
+import {
+  createDisciplineGuard,
+  createEntityLockGuard,
+  describeLayerViolations,
+  NO_LAYER_RESTRICTIONS,
+  restrictedEntityIds,
+  restrictedLayerIds
+} from "@cad-web/cad-core";
 import { getToken, onTokenChange, realtimeUrl } from "../../services/apiClient";
 import { CollaborationSession } from "../../services/collaboration";
 import { LiveSync } from "../../services/liveSync";
@@ -70,9 +77,11 @@ export function useCollaboration(cad: CadStore): CollaborationSession | null {
       }
     );
 
+    const disciplineGuard = createDisciplineGuard(() => session.restrictions);
+
     setCommandGuard((before, after) => {
       const blocked = live?.writeBlock() ?? null;
-      return blocked === null ? lockGuard(before, after) : { message: blocked, ids: [] };
+      return blocked === null ? lockGuard(before, after) ?? disciplineGuard(before, after) : { message: blocked, ids: [] };
     });
 
     return () => setCommandGuard(null);
@@ -110,14 +119,47 @@ export function useCollaboration(cad: CadStore): CollaborationSession | null {
     }
   }, [session, others, selection, deselectEntities, notify, session?.version]);
 
-  // A seleção própria vira bloqueio (o que já é de outra pessoa nunca entra).
+  // Restrições de disciplina: os painéis leem do store.
+  const restrictions = session?.restrictions ?? NO_LAYER_RESTRICTIONS;
+  const { setLayerRestrictions, setActiveLayerSilently } = cad;
+
+  useEffect(() => {
+    setLayerRestrictions(restrictions);
+  }, [restrictions, setLayerRestrictions]);
+
+  // Camada ativa de outra disciplina: troca para uma livre, senão todo desenho novo seria recusado.
+  const activeLayerId = cad.document.activeLayerId;
+  const layers = cad.document.layers;
+  const synced = session?.live instanceof LiveSync && session.live.writeBlock() === null;
+
+  useEffect(() => {
+    if (!synced) {
+      return;
+    }
+
+    const restricted = restrictedLayerIds(cad.document, restrictions);
+    const violation = restricted.get(activeLayerId);
+    const free = violation === undefined ? undefined : layers.find((layer) => !restricted.has(layer.id));
+
+    if (violation !== undefined && free !== undefined) {
+      setActiveLayerSilently(free.id);
+      notify(`${describeLayerViolations([violation])} Camada ativa: "${free.name}".`);
+    }
+    // O documento inteiro muda a cada edição; só a camada ativa e a lista de camadas importam.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [synced, restrictions, activeLayerId, layers, setActiveLayerSilently, notify]);
+
+  // A seleção própria vira bloqueio (o que já é de outra pessoa, ou de outra disciplina, nunca entra).
   useEffect(() => {
     if (session === null) {
       return;
     }
 
-    session.setSelection(selection.filter((id) => !session.lockedByOthers.has(id)));
-  }, [session, selection, session?.version]);
+    const others = selection.filter((id) => !session.lockedByOthers.has(id));
+    const excluded = new Set(restrictedEntityIds(cad.document, session.restrictions, others));
+    session.setSelection(others.filter((id) => !excluded.has(id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, selection, restrictions, session?.version]);
 
   // Cursor: posição do mouse no mundo, no espaço (modelo ou layout) em que a pessoa trabalha.
   const { x, y } = cad.mouseWorld;
