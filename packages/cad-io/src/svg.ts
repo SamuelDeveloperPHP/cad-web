@@ -1,4 +1,4 @@
-import { annotationPrimitives, entityBoundingBox, lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, pointLabelHeight, pointLabelTexts, resolveDimensionStyle, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type LineEntity, type PointEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity } from "@cad-web/cad-core";
+import { annotationPrimitives, entityBoundingBox, findLayout, viewportAnchor, viewportOutline, lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, pointLabelHeight, pointLabelTexts, resolveDimensionStyle, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type LineEntity, type PointEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
 import type { CadJsonExportOptions } from "./json";
 import { CAD_IO_APPLICATION, CAD_IO_SCHEMA_VERSION, validateCadDocument } from "./json";
 
@@ -23,6 +23,101 @@ type SvgBounds = Readonly<{
 
 export function serializeCadDocumentToSvg(document: CadDocument, options: SvgExportOptions = {}): string {
   return Array.from(createSvgExportChunks(document, options)).join("");
+}
+
+/**
+ * Um layout (espaço de papel) como SVG em mm de papel: a folha, as entidades dela e, dentro de cada janela, o modelo na
+ * escala, no enquadramento e com o giro da janela, recortado pelo contorno (retangular ou poligonal), sem as camadas
+ * congeladas na janela nem as ocultas, e as molduras por último. É uma saída para ver e imprimir (não leva o JSON do
+ * desenho para reimportar): o desenho inteiro, com os layouts, sai no SVG do modelo.
+ */
+export function serializeLayoutToSvg(document: CadDocument, layoutId: string, options: SvgExportOptions = {}): string {
+  const layout = findLayout(document, layoutId);
+
+  if (layout === undefined) {
+    throw new Error(`Layout "${layoutId}" not found.`);
+  }
+
+  const precision = options.precision ?? 3;
+  const strokeColor = escapeSvgAttribute(options.strokeColor ?? "#111827");
+  const strokeWidth = formatNumber(options.strokeWidth ?? 1, precision);
+  const { widthMm, heightMm } = layout.paper;
+  const paperDocument: CadDocument = { ...document, units: "mm", displayUnit: "mm", entities: layout.entities };
+  const hiddenLayers = new Set(document.layers.filter((layer) => !layer.visible).map((layer) => layer.id));
+  const viewports = layout.entities.filter((entity): entity is ViewportEntity => entity.type === "viewport" && !hiddenLayers.has(entity.layerId));
+  const mmPerUnit = convertUnit(1, document.units, "mm");
+  const number = (value: number) => formatNumber(value, precision);
+  const points = (viewport: ViewportEntity) => viewportOutline(viewport).map((point) => `${number(point.x)},${number(point.y)}`).join(" ");
+  const lines: string[] = [];
+
+  lines.push(`<svg xmlns="http://www.w3.org/2000/svg" data-application="${CAD_IO_APPLICATION}" data-schema-version="${CAD_IO_SCHEMA_VERSION}" data-document-id="${escapeSvgAttribute(document.id)}" data-layout-id="${escapeSvgAttribute(layout.id)}" data-layout-name="${escapeSvgAttribute(layout.name)}" width="${number(widthMm)}mm" height="${number(heightMm)}mm" viewBox="0 0 ${number(widthMm)} ${number(heightMm)}">`);
+  lines.push(`  <rect data-role="paper" x="0" y="0" width="${number(widthMm)}" height="${number(heightMm)}" fill="#ffffff" stroke="#9ca3af" stroke-width="0.25"/>`);
+
+  if (viewports.length > 0) {
+    lines.push("  <defs>");
+    viewports.forEach((viewport, index) => lines.push(`    <clipPath id="viewport-clip-${index}"><polygon points="${points(viewport)}"/></clipPath>`));
+    lines.push("  </defs>");
+  }
+
+  const layerGroups = (target: CadDocument, entities: ReadonlyArray<CadEntity>, indent: string, skipLayers: ReadonlySet<string>): string[] => {
+    const byLayer = new Map<string, CadEntity[]>();
+
+    for (const entity of entities) {
+      if (entity.type === "viewport" || skipLayers.has(entity.layerId)) continue;
+      const list = byLayer.get(entity.layerId || "layer_0") ?? [];
+      list.push(entity);
+      byLayer.set(entity.layerId || "layer_0", list);
+    }
+
+    const output: string[] = [];
+
+    for (const layer of document.layers) {
+      const layerEntities = byLayer.get(layer.id);
+
+      if (layerEntities === undefined || hiddenLayers.has(layer.id)) continue;
+
+      const pattern = lineTypePattern(layer.lineType);
+      const layerStyle = [layer.lineThickness !== undefined ? ` stroke-width="${number(layer.lineThickness)}"` : "", pattern.length > 0 ? ` stroke-dasharray="${pattern.join(" ")}"` : ""].join("");
+      output.push(`${indent}<g data-layer-id="${escapeSvgAttribute(layer.id)}" data-layer-name="${escapeSvgAttribute(layer.name)}"${layerStyle}>`);
+
+      for (const entity of layerEntities) {
+        const markup = decorateEntityElement(serializeEntityToSvg(entity, precision, target), entity, false, 0, pattern.length > 0);
+
+        if (markup !== "") output.push(`${indent}  ${markup}`);
+      }
+
+      output.push(`${indent}</g>`);
+    }
+
+    return output;
+  };
+
+  lines.push(`  <g data-role="paper-entities" fill="none" stroke="${strokeColor}" stroke-width="${strokeWidth === "1" ? "0.25" : strokeWidth}" vector-effect="non-scaling-stroke">`);
+  lines.push(...layerGroups(paperDocument, layout.entities, "    ", new Set()));
+  lines.push("  </g>");
+
+  viewports.forEach((viewport, index) => {
+    const anchor = viewportAnchor(viewport);
+    const twist = ((viewport.twist ?? 0) * 180) / Math.PI;
+    const k = viewport.scale * mmPerUnit;
+    const transform = [`translate(${number(anchor.x)} ${number(anchor.y)})`, ...(twist !== 0 ? [`rotate(${formatNumber(twist, 6)})`] : []), `scale(${formatNumber(k, 9)})`, `translate(${formatNumber(-viewport.center.x, precision)} ${formatNumber(-viewport.center.y, precision)})`].join(" ");
+    lines.push(`  <g data-role="viewport" data-viewport-id="${escapeSvgAttribute(viewport.id)}" clip-path="url(#viewport-clip-${index})">`);
+    lines.push(`    <g transform="${transform}" fill="none" stroke="${strokeColor}" stroke-width="${strokeWidth}" vector-effect="non-scaling-stroke">`);
+    lines.push(...layerGroups(document, document.entities, "      ", new Set(viewport.frozenLayerIds ?? [])));
+    lines.push("    </g>");
+    lines.push("  </g>");
+  });
+
+  const framed = viewports.filter((viewport) => viewport.showFrame !== false);
+
+  if (framed.length > 0) {
+    lines.push(`  <g data-role="viewport-frames" fill="none" stroke="${strokeColor}" stroke-width="0.35">`);
+    framed.forEach((viewport) => lines.push(`    <polygon data-viewport-id="${escapeSvgAttribute(viewport.id)}" points="${points(viewport)}"${viewport.color !== undefined ? ` stroke="${escapeSvgAttribute(viewport.color)}"` : ""}/>`));
+    lines.push("  </g>");
+  }
+
+  lines.push("</svg>", "");
+  return lines.join("\n");
 }
 
 export function* createSvgExportChunks(
@@ -52,7 +147,8 @@ export function* createSvgExportChunks(
         ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {}),
         ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
         ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
-        ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {})
+        ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {}),
+        ...(document.layouts !== undefined && document.layouts.length > 0 ? { layouts: document.layouts } : {})
       }))}"`
     : "";
 
@@ -363,7 +459,7 @@ function serializePolylineToSvg(entity: PolylineEntity, precision: number): stri
   ].join(" ");
 }
 
-import { hatchBulgeArc, hatchLoopBulge, type HatchLoop, type Point2D, bezierChainBoundingBox, textBoundingBox, textLayout, arcBoundingBox, arcEndPoint, arcStartPoint, arcSweepAngle, ellipseArcBoundingBox, ellipsePointAtParam, normalizeEllipseSweep, buildAlignedDimensionGeometry, buildLinearDimensionGeometry, buildRadiusDimensionGeometry, buildDiameterDimensionGeometry, buildAngularDimensionGeometry } from "@cad-web/cad-geometry";
+import { convertUnit, hatchBulgeArc, hatchLoopBulge, type HatchLoop, type Point2D, bezierChainBoundingBox, textBoundingBox, textLayout, arcBoundingBox, arcEndPoint, arcStartPoint, arcSweepAngle, ellipseArcBoundingBox, ellipsePointAtParam, normalizeEllipseSweep, buildAlignedDimensionGeometry, buildLinearDimensionGeometry, buildRadiusDimensionGeometry, buildDiameterDimensionGeometry, buildAngularDimensionGeometry } from "@cad-web/cad-geometry";
 
 function serializeDimensionToSvg(entity: any, precision: number, document: any): string {
   const resolvedStyle = resolveDimensionStyle(document, entity);

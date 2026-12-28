@@ -111,6 +111,7 @@ export function describeDxfExport(result: DxfExportResult, filename: string): Re
 
   return [
     `${filename}: ${report.entities} objects, ${report.blocks} blocks, ${report.layers} layers (${report.version}, units: ${report.unit}).`,
+    ...(report.layouts > 0 ? [`${report.layouts} layouts, ${report.viewports} viewports, ${report.paperEntities} paper space objects.`] : []),
     ...(skipped.length > 0 ? [`Not exported: ${skipped.join(", ")}.`] : []),
     ...report.warnings
   ];

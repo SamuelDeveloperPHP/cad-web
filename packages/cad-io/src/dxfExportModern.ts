@@ -10,17 +10,24 @@ import {
   hatchFillLoopIndexes,
   hatchSeedPoint,
   isAttributeDefinition,
+  isClippedViewport,
   resolveDimensionStyle,
+  viewportBoundingBox,
+  viewportOutline,
+  viewportPaperPerUnit,
+  viewportPaperToModel,
   type AttributeDefinitionEntity,
   type BlockDefinition,
   type BlockReferenceEntity,
   type CadDocument,
   type CadEntity,
   type CadLayer,
+  type CadLayout,
   type DimensionEntity,
   type DimensionStyle,
   type HatchEntity,
-  type TextEntity
+  type TextEntity,
+  type ViewportEntity
 } from "@cad-web/cad-core";
 import { pointLabelTexts } from "@cad-web/cad-core";
 import {
@@ -81,6 +88,10 @@ export type DxfExportReport = Readonly<{
   entities: number;
   blocks: number;
   layers: number;
+  // Layouts de papel gravados e, neles, as janelas (VIEWPORT) e as entidades do espaço papel.
+  layouts: number;
+  viewports: number;
+  paperEntities: number;
   byType: Readonly<Record<string, number>>;
   // Entidades não gravadas (geometria inválida, bloco inexistente ou recursivo), com a contagem.
   skipped: Readonly<Record<string, number>>;
@@ -147,8 +158,27 @@ type Look = Readonly<{ color?: string | "byblock"; lineType?: LineType; lineweig
 
 type TextStyleKey = string;
 
+// Um layout (espaço de papel) no arquivo: nome, bloco `*Paper_Space[N]` com handles próprios e as entidades em mm de papel.
+// O primeiro usa os handles fixos (e as entidades vão na seção ENTITIES); os demais, os blocos `*Paper_SpaceN`.
+type LayoutPlan = Readonly<{
+  layout: CadLayout | null;
+  name: string;
+  blockName: string;
+  record: string;
+  block: string;
+  endBlock: string;
+  handle: string;
+  width: number;
+  height: number;
+  entities: ReadonlyArray<CadEntity>;
+}>;
+
 type Prepared = {
   scale: number;
+  // Layouts de papel (sempre ao menos um, vazio quando o desenho não tem layouts) e a camada "Defpoints" das janelas
+  // sem moldura (null = nenhuma janela precisa dela; `create` = ainda não existe e é gravada junto das camadas).
+  layouts: LayoutPlan[];
+  defpoints: Readonly<{ name: string; create: boolean }> | null;
   unitCode: number;
   unitLabel: string;
   layerNames: Map<string, string>;
@@ -338,17 +368,27 @@ class DxfExporter {
   private readonly skipped = new Map<string, number>();
   private readonly warnings: string[] = [];
   private exportedEntities = 0;
+  private exportedViewports = 0;
+  private exportedPaperEntities = 0;
   private warnedColor = false;
 
   constructor(private readonly document: CadDocument, options: DxfExportOptions) {
     this.modern = (options.version ?? "R2018") === "R2018";
     this.nativeDimensions = (options.dimensions ?? "native") === "native";
     this.p = this.prepare(options);
+    this.us = this.p.scale;
     this.nextHandle = this.p.firstFreeHandle;
     this.version = options.version ?? "R2018";
   }
 
   private readonly version: DxfExportVersion;
+
+  // Espaço de gravação: no modelo, mm do desenho na unidade de saída e Y invertido; no papel, mm de papel (escala 1) e o
+  // Y medido da base da folha (o papel do documento tem a origem no canto superior esquerdo e o do DXF, no inferior).
+  private us = 1;
+  private yOffset = 0;
+  private inPaper = false;
+  private readonly layerHandles = new Map<string, string>();
 
   buildReport(): DxfExportReport {
     return {
@@ -358,6 +398,9 @@ class DxfExporter {
       entities: this.exportedEntities,
       blocks: this.document.blocks?.length ?? 0,
       layers: this.p.layers.length,
+      layouts: this.document.layouts?.length ?? 0,
+      viewports: this.exportedViewports,
+      paperEntities: this.exportedPaperEntities,
       byType: Object.fromEntries(this.byType),
       skipped: Object.fromEntries(this.skipped),
       warnings: this.warnings
@@ -410,6 +453,28 @@ class DxfExporter {
       blockRecords.set(block.name, reserve());
     }
 
+    // Layouts: nomes únicos e válidos ("Model" é o espaço modelo) e um bloco `*Paper_Space` por layout.
+    const usedLayoutNames = new Set<string>(["model"]);
+    const layoutSources: ReadonlyArray<CadLayout | null> = (document.layouts ?? []).length > 0 ? document.layouts! : [null];
+    const layouts: LayoutPlan[] = layoutSources.map((layout, index) => {
+      const first = index === 0;
+      return {
+        layout,
+        name: uniqueName(this.cleanName(layout?.name ?? "Layout1", "Layout"), usedLayoutNames),
+        blockName: first ? "*Paper_Space" : `*Paper_Space${index - 1}`,
+        record: first ? H.paperRecord : reserve(),
+        block: first ? H.paperBlock : reserve(),
+        endBlock: first ? H.paperEndBlock : reserve(),
+        handle: first ? H.paperLayout : reserve(),
+        width: layout?.paper.widthMm ?? 420,
+        height: layout?.paper.heightMm ?? 297,
+        entities: layout?.entities ?? []
+      };
+    });
+    const frameless = layouts.some((plan) => plan.entities.some((entity) => entity.type === "viewport" && entity.showFrame === false));
+    const existingDefpoints = [...layerNames.values()].find((name) => name.toLowerCase() === "defpoints");
+    const defpoints = !frameless ? null : { name: existingDefpoints ?? "Defpoints", create: existingDefpoints === undefined };
+
     const reachable = new Map<string, Set<string>>();
     const directRefs = new Map<string, Set<string>>();
 
@@ -446,8 +511,13 @@ class DxfExporter {
     let maxX = -Infinity;
     let maxY = -Infinity;
 
-    const visit = (entity: CadEntity, topLevel: boolean): void => {
+    const visit = (entity: CadEntity, topLevel: boolean, paper = false): void => {
       entityTotal += 1;
+
+      // Janela de layout: a própria janela e o polígono de recorte (duas entidades no arquivo).
+      if (entity.type === "viewport") {
+        extraHandles += 2;
+      }
 
       if (entity.type === "text") {
         const family = fontFamilyOf(entity);
@@ -470,7 +540,8 @@ class DxfExporter {
         extraHandles += definition === undefined ? 0 : attributeDefinitions(definition.entities).length + 1;
       }
 
-      if (entity.type === "dimension" && this.nativeDimensions) {
+      // As cotas do papel saem sempre explodidas (o bloco anônimo da cota nativa mora no espaço modelo).
+      if (entity.type === "dimension" && this.nativeDimensions && !paper) {
         dimensionCount += 1;
         dimBlocks.set(entity, { name: `*D${dimensionCount}`, record: reserve() });
       }
@@ -504,6 +575,15 @@ class DxfExporter {
       }
     }
 
+    for (const plan of layouts) {
+      // Janela principal do layout (id 1) e uma reserva para o que a conversão ainda criar.
+      extraHandles += 4;
+
+      for (const entity of plan.entities) {
+        visit(entity, false, true);
+      }
+    }
+
     const dimStyleNames = new Map<string, string>();
     const usedDimNames = new Set<string>(["standard"]);
 
@@ -521,6 +601,8 @@ class DxfExporter {
 
     return {
       scale: unit.factor,
+      layouts,
+      defpoints,
       unitCode: unit.code,
       unitLabel: unit.label,
       layerNames,
@@ -593,11 +675,11 @@ class DxfExporter {
   }
 
   private x(value: number): number {
-    return value / this.p.scale;
+    return value / this.us;
   }
 
   private y(value: number): number {
-    return -value / this.p.scale;
+    return (this.yOffset - value) / this.us;
   }
 
   // Ponto (grupos base, base+10, base+20) já convertido para o espaço do DXF.
@@ -663,6 +745,12 @@ class DxfExporter {
     this.g(5, this.lastHandle);
     this.g(330, owner);
     this.g(100, "AcDbEntity");
+
+    // 67 = 1: a entidade pertence ao espaço papel.
+    if (this.inPaper) {
+      this.g(67, 1);
+    }
+
     this.nm(8, layer);
 
     if (look?.lineType !== undefined) {
@@ -847,8 +935,8 @@ class DxfExporter {
     this.gn(10, 0); this.gn(20, 0);
     this.gn(11, 1); this.gn(21, 1);
     const extents = this.p.extents;
-    const width = extents !== null ? (extents.maxX - extents.minX) / this.p.scale : 100;
-    const height = extents !== null ? (extents.maxY - extents.minY) / this.p.scale : 100;
+    const width = extents !== null ? (extents.maxX - extents.minX) / this.us : 100;
+    const height = extents !== null ? (extents.maxY - extents.minY) / this.us : 100;
     const centerX = extents !== null ? this.x((extents.minX + extents.maxX) / 2) : 0;
     const centerY = extents !== null ? this.y((extents.minY + extents.maxY) / 2) : 0;
     const aspect = 1.5;
@@ -877,13 +965,13 @@ class DxfExporter {
     for (const info of LINE_TYPES) {
       if (info.id !== "solid") {
         const handle = info.id === "dashed" ? H.ltypeDashed : info.id === "dotted" ? H.ltypeDot : this.handle();
-        this.linetype(handle, info.dxfName, info.dxfDescription, info.dxfPattern.map((part) => part / this.p.scale));
+        this.linetype(handle, info.dxfName, info.dxfDescription, info.dxfPattern.map((part) => part / this.us));
       }
     }
 
     this.g(0, "ENDTAB");
 
-    this.tableStart("LAYER", H.layerTable, this.p.layers.length + 1);
+    this.tableStart("LAYER", H.layerTable, this.p.layers.length + 1 + (this.p.defpoints?.create === true ? 1 : 0));
     // A camada 0 sempre existe; a do documento "layer_0" (ou a de nome "0") assume o seu lugar.
     const zeroLayer = this.p.layers.find((layer) => this.layerName(layer.id) === "0") ?? null;
     this.layerRecord("0", zeroLayer);
@@ -892,6 +980,11 @@ class DxfExporter {
       if (layer !== zeroLayer) {
         this.layerRecord(this.layerName(layer.id), layer);
       }
+    }
+
+    // Janelas sem moldura vão para a camada "Defpoints", que o AutoCAD não plota.
+    if (this.p.defpoints?.create === true) {
+      this.layerRecord(this.p.defpoints.name, null, false);
     }
 
     this.g(0, "ENDTAB");
@@ -931,9 +1024,12 @@ class DxfExporter {
       records.push([info.name, info.record]);
     }
 
-    this.tableStart("BLOCK_RECORD", H.blockRecordTable, records.length + 2);
+    this.tableStart("BLOCK_RECORD", H.blockRecordTable, records.length + 1 + this.p.layouts.length);
     this.blockRecord(H.modelRecord, "*Model_Space", H.modelLayout);
-    this.blockRecord(H.paperRecord, "*Paper_Space", H.paperLayout);
+
+    for (const plan of this.p.layouts) {
+      this.blockRecord(plan.record, plan.blockName, plan.handle);
+    }
 
     for (const [name, record] of records) {
       this.blockRecord(record, name, "0");
@@ -958,8 +1054,10 @@ class DxfExporter {
     }
   }
 
-  private layerRecord(name: string, layer: CadLayer | null): void {
-    this.tableRecord("LAYER", this.handle(), H.layerTable, "AcDbLayerTableRecord");
+  private layerRecord(name: string, layer: CadLayer | null, plot = true): void {
+    const handle = this.handle();
+    this.layerHandles.set(name.toLowerCase(), handle);
+    this.tableRecord("LAYER", handle, H.layerTable, "AcDbLayerTableRecord");
     this.nm(2, name);
     this.g(70, layer?.locked === true ? 4 : 0);
 
@@ -972,6 +1070,11 @@ class DxfExporter {
     }
 
     this.g(6, lineTypeInfo(layer?.lineType).dxfName);
+
+    if (!plot) {
+      this.g(290, 0);
+    }
+
     this.g(370, layer?.lineThickness !== undefined && layer.lineThickness > 0 && Number.isFinite(layer.lineThickness) ? thicknessToLineweight(layer.lineThickness) : -3);
   }
 
@@ -1104,23 +1207,32 @@ class DxfExporter {
     this.g(100, "AcDbEntity");
     this.g(8, "0");
     this.g(100, "AcDbBlockEnd");
-    this.g(0, "BLOCK");
-    this.g(5, H.paperBlock);
-    this.g(330, H.paperRecord);
-    this.g(100, "AcDbEntity");
-    this.g(8, "0");
-    this.g(100, "AcDbBlockBegin");
-    this.g(2, "*Paper_Space");
-    this.g(70, 0);
-    this.gn(10, 0); this.gn(20, 0); this.gn(30, 0);
-    this.g(3, "*Paper_Space");
-    this.g(1, "");
-    this.g(0, "ENDBLK");
-    this.g(5, H.paperEndBlock);
-    this.g(330, H.paperRecord);
-    this.g(100, "AcDbEntity");
-    this.g(8, "0");
-    this.g(100, "AcDbBlockEnd");
+    // Um bloco `*Paper_Space[N]` por layout; as entidades do primeiro vão na seção ENTITIES (como o AutoCAD grava) e as
+    // dos demais dentro do próprio bloco.
+    for (const [index, plan] of this.p.layouts.entries()) {
+      this.g(0, "BLOCK");
+      this.g(5, plan.block);
+      this.g(330, plan.record);
+      this.g(100, "AcDbEntity");
+      this.g(8, "0");
+      this.g(100, "AcDbBlockBegin");
+      this.g(2, plan.blockName);
+      this.g(70, 0);
+      this.gn(10, 0); this.gn(20, 0); this.gn(30, 0);
+      this.g(3, plan.blockName);
+      this.g(1, "");
+
+      if (index > 0) {
+        yield* this.writeLayoutEntities(plan);
+      }
+
+      this.g(0, "ENDBLK");
+      this.g(5, plan.endBlock);
+      this.g(330, plan.record);
+      this.g(100, "AcDbEntity");
+      this.g(8, "0");
+      this.g(100, "AcDbBlockEnd");
+    }
 
     for (const block of this.document.blocks ?? []) {
       const record = this.p.blockRecords.get(block.name)!;
@@ -1167,7 +1279,176 @@ class DxfExporter {
       yield* this.maybeFlush();
     }
 
+    // Espaço papel do primeiro layout (67 = 1); os dos outros layouts já foram gravados nos blocos `*Paper_SpaceN`.
+    const firstLayout = this.p.layouts[0];
+
+    if (firstLayout !== undefined) {
+      yield* this.writeLayoutEntities(firstLayout);
+    }
+
     this.endSection();
+  }
+
+  /**
+   * Entidades de um layout em mm de papel (Y medido da base da folha). A janela principal (id 1, a área mostrada do
+   * layout) vem primeiro; depois as entidades na ordem do desenho, cada janela do layout virando um VIEWPORT.
+   */
+  private *writeLayoutEntities(plan: LayoutPlan): Generator<string> {
+    this.us = 1;
+    this.yOffset = plan.height;
+    this.inPaper = true;
+
+    try {
+      this.mainViewport(plan);
+      let order = 0;
+
+      for (const entity of plan.entities) {
+        if (entity.type === "viewport") {
+          if (this.viewport(entity, plan, order)) {
+            order += 1;
+            this.exportedViewports += 1;
+            this.exportedPaperEntities += 1;
+            this.byType.set("viewport", (this.byType.get("viewport") ?? 0) + 1);
+          }
+        } else if (this.writeEntity(entity, plan.record, null)) {
+          this.exportedPaperEntities += 1;
+          this.byType.set(entity.type, (this.byType.get(entity.type) ?? 0) + 1);
+        }
+
+        yield* this.maybeFlush();
+      }
+    } finally {
+      this.us = this.p.scale;
+      this.yOffset = 0;
+      this.inPaper = false;
+    }
+  }
+
+  // Janela principal do layout (id 1): define a área do papel que a aba mostra; o AutoCAD a espera em todo layout.
+  private mainViewport(plan: LayoutPlan): void {
+    this.begin("VIEWPORT", plan.record, "0", undefined);
+    this.g(100, "AcDbViewport");
+    this.gn(10, plan.width / 2); this.gn(20, plan.height / 2); this.gn(30, 0);
+    this.gn(40, plan.width);
+    this.gn(41, plan.height);
+    this.g(68, 1);
+    this.g(69, 1);
+    this.gn(12, plan.width / 2); this.gn(22, plan.height / 2);
+    this.gn(13, 0); this.gn(23, 0);
+    this.gn(14, 10); this.gn(24, 10);
+    this.gn(15, 10); this.gn(25, 10);
+    this.gn(16, 0); this.gn(26, 0); this.gn(36, 1);
+    this.gn(17, 0); this.gn(27, 0); this.gn(37, 0);
+    this.gn(42, 50);
+    this.gn(43, 0);
+    this.gn(44, 0);
+    this.gn(45, plan.height);
+    this.gn(50, 0);
+    this.gn(51, 0);
+    this.g(72, 100);
+    this.g(90, 557088);
+    this.g(1, "");
+    this.g(281, 0);
+    this.g(71, 1);
+    this.g(74, 0);
+    this.gn(110, 0); this.gn(120, 0); this.gn(130, 0);
+    this.gn(111, 1); this.gn(121, 0); this.gn(131, 0);
+    this.gn(112, 0); this.gn(122, 1); this.gn(132, 0);
+    this.g(79, 0);
+    this.gn(146, 0);
+  }
+
+  /**
+   * Janela do layout como VIEWPORT: centro e tamanho no papel (a caixa do contorno), a vista no modelo (centro e altura
+   * em unidades do arquivo, com a escala papel:modelo da janela), o giro da vista (positivo anti-horário no DXF, ao
+   * contrário do documento, que tem o Y para baixo), a trava e as camadas congeladas. Janela poligonal leva uma
+   * polilinha fechada como contorno (`340`); sem moldura, tudo vai para a camada "Defpoints", que não é plotada.
+   */
+  private viewport(entity: ViewportEntity, plan: LayoutPlan, order: number): boolean {
+    const outline = viewportOutline(entity);
+
+    if (!outline.every(finitePoint) || !(entity.scale > 0) || !Number.isFinite(entity.scale) || !finitePoint(entity.center)) {
+      this.skip("viewport (invalid geometry)");
+      return false;
+    }
+
+    const box = viewportBoundingBox(entity);
+    const width = box.maxX - box.minX;
+    const height = box.maxY - box.minY;
+    const paperCenter = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
+    // O ponto do modelo que aparece no centro da caixa (a âncora pode ser outra quando o contorno foi editado).
+    const modelCenter = viewportPaperToModel(entity, this.document.units, paperCenter);
+    const perFileUnit = viewportPaperPerUnit(entity, this.document.units) * this.p.scale;
+    const twist = entity.twist ?? 0;
+    const twistDegrees = (((-twist * 180) / Math.PI) % 360 + 360) % 360;
+    const twisted = Math.abs(twist) > 1e-9 && Math.abs(twist - Math.PI * 2) > 1e-9;
+    const layer = entity.showFrame === false && this.p.defpoints !== null ? this.p.defpoints.name : this.layerName(entity.layerId);
+    const look = this.lookOf(entity);
+    let clipHandle: string | null = null;
+
+    if (isClippedViewport(entity)) {
+      this.begin("LWPOLYLINE", plan.record, layer, look);
+      clipHandle = this.lastHandle;
+      this.g(100, "AcDbPolyline");
+      this.g(90, outline.length);
+      this.g(70, 1);
+
+      for (const point of outline) {
+        this.gn(10, this.x(point.x));
+        this.gn(20, this.y(point.y));
+      }
+    }
+
+    this.begin("VIEWPORT", plan.record, layer, look);
+    this.g(100, "AcDbViewport");
+    this.gn(10, this.x(paperCenter.x)); this.gn(20, this.y(paperCenter.y)); this.gn(30, 0);
+    this.gn(40, width);
+    this.gn(41, height);
+    this.g(68, order + 2);
+    this.g(69, order + 2);
+    // Sem giro, o centro da vista é o ponto do modelo (alvo na origem); com giro, o alvo é o ponto e o centro é zero, para
+    // não depender de em qual sistema (WCS ou DCS) o leitor interpreta o centro.
+    const target = twisted ? modelCenter : { x: 0, y: 0 };
+    const viewCenter = twisted ? { x: 0, y: 0 } : modelCenter;
+    this.gn(12, viewCenter.x / this.p.scale); this.gn(22, -viewCenter.y / this.p.scale);
+    this.gn(13, 0); this.gn(23, 0);
+    this.gn(14, 10); this.gn(24, 10);
+    this.gn(15, 10); this.gn(25, 10);
+    this.gn(16, 0); this.gn(26, 0); this.gn(36, 1);
+    this.gn(17, target.x / this.p.scale); this.gn(27, -target.y / this.p.scale); this.gn(37, 0);
+    this.gn(42, 50);
+    this.gn(43, 0);
+    this.gn(44, 0);
+    this.gn(45, height / perFileUnit);
+    this.gn(50, 0);
+    this.gn(51, twistDegrees);
+    this.g(72, 100);
+
+    // Camadas congeladas só nesta janela (331) vêm antes dos sinalizadores, como o AutoCAD grava.
+    for (const frozenId of entity.frozenLayerIds ?? []) {
+      const handle = this.layerHandles.get(this.layerName(frozenId).toLowerCase());
+
+      if (handle !== undefined) {
+        this.g(331, handle);
+      }
+    }
+
+    this.g(90, 32768 + (entity.locked === true ? 16384 : 0) + (clipHandle !== null ? 65536 : 0));
+
+    if (clipHandle !== null) {
+      this.g(340, clipHandle);
+    }
+
+    this.g(1, "");
+    this.g(281, 0);
+    this.g(71, 1);
+    this.g(74, 0);
+    this.gn(110, 0); this.gn(120, 0); this.gn(130, 0);
+    this.gn(111, 1); this.gn(121, 0); this.gn(131, 0);
+    this.gn(112, 0); this.gn(122, 1); this.gn(132, 0);
+    this.g(79, 0);
+    this.gn(146, 0);
+    return true;
   }
 
   // Grava a entidade; devolve false quando ela é descartada (geometria inválida ou bloco inexistente).
@@ -1244,7 +1525,7 @@ class DxfExporter {
         this.g(100, "AcDbPoint");
         this.gn(10, this.x(entity.position.x));
         this.gn(20, this.y(entity.position.y));
-        this.gn(30, entity.elevation === undefined ? 0 : (entity.elevation * 1000) / this.p.scale);
+        this.gn(30, entity.elevation === undefined ? 0 : (entity.elevation * 1000) / this.us);
 
         // O rótulo (nome e cota) vai como TEXT ao lado do ponto.
         for (const label of pointLabelTexts(this.document, entity)) {
@@ -1298,11 +1579,13 @@ class DxfExporter {
           this.g(66, 1);
         }
 
+        // A definição está na unidade de saída; no espaço papel (mm) a inserção a devolve ao tamanho em mm.
+        const unitFactor = this.inPaper ? this.p.scale : 1;
         this.nm(2, name);
         this.point(10, entity.position);
-        this.gn(41, entity.scaleX ?? 1);
-        this.gn(42, entity.scaleY ?? 1);
-        this.gn(43, 1);
+        this.gn(41, (entity.scaleX ?? 1) * unitFactor);
+        this.gn(42, (entity.scaleY ?? 1) * unitFactor);
+        this.gn(43, unitFactor);
         this.gn(50, worldRadiansToVisualDegrees(entity.rotation ?? 0));
 
         if (definition !== undefined && attributes.length > 0) {
@@ -1378,7 +1661,7 @@ class DxfExporter {
       const angle = own ? 0 : pattern.angle;
       this.g(76, own ? 2 : 1);
       this.gn(52, angle);
-      this.gn(41, own ? 1 : pattern.scale / this.p.scale);
+      this.gn(41, own ? 1 : pattern.scale / this.us);
       this.g(77, 0);
       this.g(78, families.length);
 
@@ -1391,14 +1674,14 @@ class DxfExporter {
         const offset = { x: family.offset.x * scale, y: family.offset.y * scale };
 
         this.gn(53, lineAngle);
-        this.gn(43, (origin.x * Math.cos(baseRadians) - origin.y * Math.sin(baseRadians)) / this.p.scale);
-        this.gn(44, (origin.x * Math.sin(baseRadians) + origin.y * Math.cos(baseRadians)) / this.p.scale);
-        this.gn(45, (offset.x * Math.cos(radians) - offset.y * Math.sin(radians)) / this.p.scale);
-        this.gn(46, (offset.x * Math.sin(radians) + offset.y * Math.cos(radians)) / this.p.scale);
+        this.gn(43, (origin.x * Math.cos(baseRadians) - origin.y * Math.sin(baseRadians)) / this.us);
+        this.gn(44, (origin.x * Math.sin(baseRadians) + origin.y * Math.cos(baseRadians)) / this.us);
+        this.gn(45, (offset.x * Math.cos(radians) - offset.y * Math.sin(radians)) / this.us);
+        this.gn(46, (offset.x * Math.sin(radians) + offset.y * Math.cos(radians)) / this.us);
         this.g(79, family.dashes.length);
 
         for (const dash of family.dashes) {
-          this.gn(49, (dash * scale) / this.p.scale);
+          this.gn(49, (dash * scale) / this.us);
         }
       }
     }
@@ -1419,14 +1702,14 @@ class DxfExporter {
     this.begin("CIRCLE", owner, layer, look);
     this.g(100, "AcDbCircle");
     this.point(10, center);
-    this.gn(40, radius / this.p.scale);
+    this.gn(40, radius / this.us);
   }
 
   private arc(owner: string, layer: string, look: Look | undefined, center: Point2D, radius: number, startDegrees: number, endDegrees: number): void {
     this.begin("ARC", owner, layer, look);
     this.g(100, "AcDbCircle");
     this.point(10, center);
-    this.gn(40, radius / this.p.scale);
+    this.gn(40, radius / this.us);
     this.g(100, "AcDbArc");
     this.gn(50, startDegrees);
     this.gn(51, endDegrees);
@@ -1439,7 +1722,7 @@ class DxfExporter {
     this.g(70, closed ? 1 : 0);
 
     if (elevation !== undefined && elevation !== 0) {
-      this.gn(38, (elevation * 1000) / this.p.scale);
+      this.gn(38, (elevation * 1000) / this.us);
     }
 
     for (const point of points) {
@@ -1482,8 +1765,8 @@ class DxfExporter {
     this.begin("ELLIPSE", owner, layer, look);
     this.g(100, "AcDbEllipse");
     this.point(10, entity.center);
-    this.gn(11, (major * Math.cos(axisRotation)) / this.p.scale);
-    this.gn(21, (-major * Math.sin(axisRotation)) / this.p.scale);
+    this.gn(11, (major * Math.cos(axisRotation)) / this.us);
+    this.gn(21, (-major * Math.sin(axisRotation)) / this.us);
     this.gn(31, 0);
     this.gn(210, 0); this.gn(220, 0); this.gn(230, 1);
     this.gn(40, minor / major);
@@ -1528,7 +1811,7 @@ class DxfExporter {
       this.gn(40, knot);
     }
 
-    const z = entity.elevation === undefined ? 0 : (entity.elevation * 1000) / this.p.scale;
+    const z = entity.elevation === undefined ? 0 : (entity.elevation * 1000) / this.us;
 
     for (const point of control) {
       this.pointAt(10, point, z);
@@ -1633,7 +1916,7 @@ class DxfExporter {
 
   // Altura do texto no arquivo: a das maiúsculas, na unidade de saída.
   private capHeight(height: number): number {
-    return (height * DXF_TEXT_CAP_RATIO) / this.p.scale;
+    return (height * DXF_TEXT_CAP_RATIO) / this.us;
   }
 
   // Campos de texto comuns a ATTDEF e ATTRIB, no mesmo alinhamento dos TEXT (vertical no grupo 74).
@@ -1857,7 +2140,7 @@ class DxfExporter {
         this.g(100, "AcDbPolyline");
         this.g(90, 2);
         this.g(70, 1);
-        this.gn(43, primitive.radius / this.p.scale);
+        this.gn(43, primitive.radius / this.us);
         this.gn(10, this.x(primitive.center.x - half));
         this.gn(20, this.y(primitive.center.y));
         this.gn(42, 1);
@@ -1888,18 +2171,24 @@ class DxfExporter {
 
     dictionary(H.rootDictionary, "0", [["ACAD_GROUP", H.groupDictionary], ["ACAD_LAYOUT", H.layoutDictionary]]);
     dictionary(H.groupDictionary, H.rootDictionary, []);
-    dictionary(H.layoutDictionary, H.rootDictionary, [["Model", H.modelLayout], ["Layout1", H.paperLayout]]);
+    dictionary(H.layoutDictionary, H.rootDictionary, [["Model", H.modelLayout], ...this.p.layouts.map((plan) => [plan.name, plan.handle] as const)]);
 
-    for (const [handle, name, record, tab, isModel] of [[H.modelLayout, "Model", H.modelRecord, 0, true], [H.paperLayout, "Layout1", H.paperRecord, 1, false]] as const) {
+    // Cada layout: configurações de plotagem (papel em mm, sem margens nem rotação) e a página do espaço papel.
+    const layouts = [
+      { handle: H.modelLayout, name: "Model", record: H.modelRecord, tab: 0, isModel: true, width: 420, height: 297 },
+      ...this.p.layouts.map((plan, index) => ({ handle: plan.handle, name: plan.name, record: plan.record, tab: index + 1, isModel: false, width: plan.width, height: plan.height }))
+    ];
+
+    for (const { handle, name, record, tab, isModel, width, height } of layouts) {
       this.g(0, "LAYOUT");
       this.g(5, handle);
       this.g(330, H.layoutDictionary);
       this.g(100, "AcDbPlotSettings");
       this.g(1, "");
-      this.g(4, "A3");
+      this.g(4, isModel ? "A3" : "");
       this.g(6, "");
-      this.gn(40, 7.5); this.gn(41, 20); this.gn(42, 7.5); this.gn(43, 20);
-      this.gn(44, 420); this.gn(45, 297);
+      this.gn(40, 0); this.gn(41, 0); this.gn(42, 0); this.gn(43, 0);
+      this.gn(44, width); this.gn(45, height);
       this.gn(46, 0); this.gn(47, 0); this.gn(48, 0); this.gn(49, 0);
       this.gn(140, 0); this.gn(141, 0); this.gn(142, 1); this.gn(143, 1);
       this.g(70, isModel ? 1024 : 0);
@@ -1917,10 +2206,10 @@ class DxfExporter {
       this.g(70, 1);
       this.g(71, tab);
       this.gn(10, 0); this.gn(20, 0);
-      this.gn(11, 420); this.gn(21, 297);
+      this.gn(11, width); this.gn(21, height);
       this.gn(12, 0); this.gn(22, 0); this.gn(32, 0);
-      this.gn(14, 1e20); this.gn(24, 1e20); this.gn(34, 1e20);
-      this.gn(15, -1e20); this.gn(25, -1e20); this.gn(35, -1e20);
+      this.gn(14, isModel ? 1e20 : 0); this.gn(24, isModel ? 1e20 : 0); this.gn(34, isModel ? 1e20 : 0);
+      this.gn(15, isModel ? -1e20 : width); this.gn(25, isModel ? -1e20 : height); this.gn(35, isModel ? -1e20 : 0);
       this.gn(146, 0);
       this.gn(13, 0); this.gn(23, 0); this.gn(33, 0);
       this.gn(16, 1); this.gn(26, 0); this.gn(36, 0);
