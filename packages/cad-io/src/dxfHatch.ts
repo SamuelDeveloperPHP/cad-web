@@ -61,6 +61,11 @@ class Cursor {
     return this.codes[this.index];
   }
 
+  // Código do grupo `offset` posições à frente do atual (0 = o próximo a ser lido).
+  peekAt(offset: number): number | undefined {
+    return this.codes[this.index + offset];
+  }
+
   // Avança até o próximo grupo com o código; NaN quando não há mais.
   read(code: number): number {
     while (this.index < this.codes.length && this.codes[this.index] !== code) {
@@ -150,7 +155,10 @@ function readSplineEdge(cursor: Cursor): DxfHatchEdge | null {
     weights.push(rational ? cursor.readNext(42, 1) : 1);
   }
 
-  const fitCount = cursor.peek() === 97 ? Math.round(cursor.read(97)) : 0;
+  // O grupo 97 depois dos pontos de controle é a quantidade de pontos de ajuste, mas alguns gravadores (como o do
+  // DWG convertido) não o escrevem e o 97 seguinte já é a quantidade de objetos de origem do contorno (seguida de
+  // grupos 330). Só é de ajuste quando vem acompanhado dos pontos (11/21) ou de outro 97 (ajuste vazio).
+  const fitCount = cursor.peek() === 97 && (cursor.peekAt(1) === 11 || cursor.peekAt(1) === 97) ? Math.round(cursor.read(97)) : 0;
   const fit: Point2D[] = [];
 
   for (let index = 0; index < fitCount; index += 1) {
