@@ -89,3 +89,100 @@ describe("importação de DIMENSION nativa", () => {
     expect(result.report.skipped["DIMENSION (imported as drawing, not editable)"]).toBe(1);
   });
 });
+
+// Cota linear de 100 unidades, com o nome de estilo dado.
+function linear(style: string): string {
+  return `0\nDIMENSION\n8\n0\n2\n*D1\n3\n${style}\n10\n0\n20\n20\n30\n0\n11\n50\n21\n20\n31\n0\n70\n0\n13\n0\n23\n0\n33\n0\n14\n100\n24\n0\n34\n0\n50\n0\n1\n\n`;
+}
+
+// Arquivo sem $INSUNITS e sem tabela DIMSTYLE, como um R12: as variáveis de cota ficam no cabeçalho.
+function headerOnly(variables: ReadonlyArray<readonly [string, number, string]>, entities: string): string {
+  const header = variables.map(([name, code, value]) => `9\n${name}\n${code}\n${value}\n`).join("");
+  return `0\nSECTION\n2\nHEADER\n${header}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n0\nEOF\n`;
+}
+
+describe("fator de escala das cotas (DIMLFAC)", () => {
+  const styleWithFactor = "0\nDIMSTYLE\n2\nSTANDARD\n70\n0\n140\n2.5\n144\n100\n271\n2\n";
+
+  it("o valor mostrado é o medido vezes o DIMLFAC", () => {
+    const { dimension: entity, result } = only(dxf({ dimStyles: styleWithFactor, entities: linear("STANDARD") }));
+    const style = result.document.dimensionStyles.find((candidate) => candidate.id === (entity.dimensionStyleId ?? result.document.activeDimensionStyleId));
+
+    expect(style?.linearFactor).toBeCloseTo(100, 9);
+    expect(buildDimensionExport(result.document, entity)?.text.content).toContain("10000.00");
+  });
+
+  it("arquivo em metros mostra o valor do AutoCAD na unidade de exibição", () => {
+    const source = dxf({ dimStyles: styleWithFactor, entities: linear("STANDARD") }).replace("$INSUNITS\n70\n4", "$INSUNITS\n70\n6");
+    const { dimension: entity, result } = only(source);
+
+    expect(result.document.displayUnit).toBe("m");
+    expect(buildDimensionExport(result.document, entity)?.text.content).toContain("10000.00");
+  });
+
+  it("DIMLFAC 1 ou negativo (só no espaço de papel) não altera o valor", () => {
+    for (const factor of ["1", "-50"]) {
+      const { result } = only(dxf({ dimStyles: styleWithFactor.replace("144\n100", `144\n${factor}`), entities: linear("STANDARD") }));
+      expect(result.document.dimensionStyles.every((style) => style.linearFactor === undefined)).toBe(true);
+    }
+  });
+});
+
+describe("cotas definidas só no cabeçalho (R12)", () => {
+  const variables = [
+    ["$DIMTXT", 40, "0.2"],
+    ["$DIMTSZ", 40, "0.06"],
+    ["$DIMASZ", 40, "0.18"],
+    ["$DIMEXO", 40, "0.5"],
+    ["$DIMEXE", 40, "0.18"],
+    ["$DIMLFAC", 40, "100"],
+    ["$DIMSCALE", 40, "1"],
+    ["$LUPREC", 70, "3"]
+  ] as const;
+
+  it("tamanho, marca, precisão e fator vêm do cabeçalho", () => {
+    const result = parseDxfDocumentWithReport(headerOnly(variables, linear("STANDARD")), { unitlessUnit: "m" });
+    const entity = result.document.entities[0] as DimensionEntity;
+    const style = result.document.dimensionStyles.find((candidate) => candidate.id === (entity.dimensionStyleId ?? result.document.activeDimensionStyleId));
+
+    expect(style).toMatchObject({ arrowType: "tick", precision: 3, linearFactor: 100 });
+    expect(style?.arrowSize).toBeCloseTo(120, 9);
+    expect(style?.extensionOffset).toBeCloseTo(500, 9);
+    expect(style?.textHeight).toBeGreaterThan(200);
+    expect(buildDimensionExport(result.document, entity)?.text.content).toContain("10000.000");
+  });
+
+  it("a tabela DIMSTYLE, quando existe, prevalece sobre o cabeçalho", () => {
+    const source = dxf({ dimStyles: standardStyle, entities: dimension("10\n0\n20\n20\n30\n0\n11\n50\n21\n20\n31\n0\n70\n0\n13\n0\n23\n0\n33\n0\n14\n100\n24\n0\n34\n0\n50\n0\n") })
+      .replace("$INSUNITS\n70\n4\n", "$INSUNITS\n70\n4\n9\n$DIMTXT\n40\n9\n9\n$DIMLFAC\n40\n100\n");
+    const { result } = only(source);
+
+    expect(result.document.dimensionStyles.every((style) => style.linearFactor === undefined)).toBe(true);
+  });
+});
+
+describe("unidade de arquivos sem $INSUNITS", () => {
+  const line = "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n3\n21\n0\n";
+
+  it("vale a unidade indicada por quem importa", () => {
+    const result = parseDxfDocumentWithReport(headerOnly([], line), { unitlessUnit: "m" });
+
+    expect(result.document.entities[0]).toMatchObject({ end: { x: 3000, y: 0 } });
+    expect(result.document.displayUnit).toBe("m");
+    expect(result.report).toMatchObject({ unitDeclared: false, sourceUnit: "meters", scaleToMillimeters: 1000 });
+    expect(result.report.warnings.join(" ")).toContain("meters chosen");
+  });
+
+  it("sem indicação valem milímetros, e o relatório avisa que o arquivo não declara", () => {
+    const result = parseDxfDocumentWithReport(headerOnly([], line));
+
+    expect(result.report).toMatchObject({ unitDeclared: false, scaleToMillimeters: 1 });
+  });
+
+  it("a unidade declarada no arquivo não é substituída", () => {
+    const result = parseDxfDocumentWithReport(dxf({ entities: line }), { unitlessUnit: "m" });
+
+    expect(result.document.entities[0]).toMatchObject({ end: { x: 3, y: 0 } });
+    expect(result.report.unitDeclared).toBe(true);
+  });
+});

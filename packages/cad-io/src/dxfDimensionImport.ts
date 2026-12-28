@@ -153,10 +153,20 @@ function suffixOf(post: string): string {
 }
 
 /**
+ * DIMLFAC (144) como fator do estilo. `valueFactor` compensa a diferença entre a unidade do arquivo e a unidade de
+ * exibição do documento (1 quando são a mesma), para o valor mostrado ser o do AutoCAD. Valores negativos valem só
+ * no espaço de papel e são ignorados.
+ */
+function linearFactorOf(dimlfac: number, valueFactor: number): number | undefined {
+  const factor = (dimlfac > 0 ? dimlfac : 1) * valueFactor;
+  return Math.abs(factor - 1) > 1e-9 ? factor : undefined;
+}
+
+/**
  * Estilo de cota (DIMSTYLE). `scale` converte as unidades do arquivo em milímetros; DIMSCALE (40) multiplica os
  * tamanhos, como no AutoCAD. Variáveis ausentes valem os padrões do AutoCAD.
  */
-export function readDimStyle(record: DxfGroups, scale: number): ImportedDimStyle | null {
+export function readDimStyle(record: DxfGroups, scale: number, valueFactor = 1): ImportedDimStyle | null {
   const name = (record.str(2) ?? "").trim();
 
   if (name === "") {
@@ -171,6 +181,7 @@ export function readDimStyle(record: DxfGroups, scale: number): ImportedDimStyle
   const lineColor = colorOf(record.num(176, 0));
   const textColor = colorOf(record.num(178, 0));
   const arrowType: DimensionArrowType = tick ? "tick" : "arrow";
+  const linearFactor = linearFactorOf(record.num(144, 1), valueFactor);
 
   return {
     name,
@@ -182,6 +193,7 @@ export function readDimStyle(record: DxfGroups, scale: number): ImportedDimStyle
     precision: Math.max(0, Math.min(8, Math.round(record.num(271, 2)))),
     unitSuffix: suffixOf(record.str(3) ?? ""),
     arrowType,
+    ...(linearFactor !== undefined ? { linearFactor } : {}),
     ...(lineColor !== undefined ? { lineColor } : {}),
     ...(textColor !== undefined ? { textColor } : {})
   };
@@ -191,7 +203,7 @@ export function readDimStyle(record: DxfGroups, scale: number): ImportedDimStyle
  * Sobrescritas de estilo da própria cota, gravadas como dados estendidos: 1001 ACAD, 1000 DSTYLE, 1002 {, pares
  * (1070 código da variável, valor) e 1002 }. Só as variáveis que o CAD-WEB conhece entram.
  */
-export function readDimensionOverrides(record: DxfGroups, scale: number): Partial<DimensionStyle> {
+export function readDimensionOverrides(record: DxfGroups, scale: number, valueFactor = 1): Partial<DimensionStyle> {
   const start = record.codes.findIndex((code, index) => code === 1000 && record.values[index]!.trim().toUpperCase() === "DSTYLE");
 
   if (start === -1) {
@@ -255,6 +267,12 @@ export function readDimensionOverrides(record: DxfGroups, scale: number): Partia
     if (Number(tick) > 0 && overrides.arrowSize === undefined) {
       set("arrowSize", 2 * Number(tick) * dimscale * scale);
     }
+  }
+
+  const linear = find(144);
+
+  if (linear !== undefined && Number(linear) > 0) {
+    set("linearFactor", Number(linear) * valueFactor);
   }
 
   const line = colorOf(Number(find(176) ?? 0));

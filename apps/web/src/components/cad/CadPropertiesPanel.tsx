@@ -771,7 +771,7 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
                   } else {
                     val = lineLength(def.firstPoint, def.secondPoint);
                   }
-                  return formatMeasurement(val, cad.document.units, cad.document.displayUnit || cad.document.units, resolvedStyle.precision);
+                  return formatMeasurement(val * (resolvedStyle.linearFactor ?? 1), cad.document.units, cad.document.displayUnit || cad.document.units, resolvedStyle.precision);
                 })()
               } 
               readOnly 
@@ -789,6 +789,17 @@ export function CadPropertiesPanel({ cad }: { cad: CadStore }) {
               value={(entity as any).styleOverride?.precision ?? resolveDimensionStyle(cad.document, entity as any).precision} 
               readOnly={isLocked}
               onChange={val => handleUpdateSingle(entity.id, { styleOverride: { ...(entity as any).styleOverride, precision: parseNumber(val, 2) } } as any)} 
+            />
+          </PropertyRow>
+          <PropertyRow label="Scale Factor">
+            <PropertyInput
+              type="number"
+              value={(entity as any).styleOverride?.linearFactor ?? resolveDimensionStyle(cad.document, entity as any).linearFactor ?? 1}
+              readOnly={isLocked}
+              onChange={val => {
+                const factor = parseNumber(val, 1);
+                handleUpdateSingle(entity.id, { styleOverride: { ...(entity as any).styleOverride, linearFactor: factor > 0 ? factor : 1 } } as any);
+              }}
             />
           </PropertyRow>
           <PropertyRow label="Unit Suffix">

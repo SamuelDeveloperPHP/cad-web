@@ -28,7 +28,8 @@ import {
   hatchLoopBulge,
   worldRadiansToVisualDegrees,
   TEXT_LINE_SPACING_RATIO,
-  type Point2D
+  type Point2D,
+  convertUnit
 } from "@cad-web/cad-geometry";
 import { aciToHex } from "./dxfColors";
 import { thicknessToLineweight } from "./dxfLineweight";
@@ -1023,6 +1024,13 @@ class DxfExporter {
     this.gn(140, this.x(style.textHeight));
     // DIMTSZ > 0 troca as setas por marcas arquitetônicas, como o tipo "tick" do CAD-WEB.
     this.gn(142, style.arrowType === "tick" ? this.x(style.arrowSize) : 0);
+    // DIMLFAC: do comprimento gravado no arquivo ao valor exibido (unidade de exibição e fator do estilo).
+    const linearFactor = this.p.scale * convertUnit(1, this.document.units, this.document.displayUnit || this.document.units) * (style.linearFactor ?? 1);
+
+    if (Math.abs(linearFactor - 1) > 1e-9) {
+      this.gn(144, linearFactor);
+    }
+
     this.g(271, Math.max(0, Math.min(8, Math.round(style.precision))));
     this.g(172, 0);
 

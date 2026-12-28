@@ -29,6 +29,7 @@ export type DimensionStyleGeom = Readonly<{
   precision: number;
   unitSuffix: string;
   arrowType?: DimensionArrowType;
+  linearFactor?: number | undefined;
 }>;
 
 export type DimensionGeometryResult = Readonly<{
@@ -112,17 +113,17 @@ export function projectPointOnLine(point: Point2D, linePoint: Point2D, lineDirec
   return addVector(linePoint, scaleVector(unitDirection, parameter));
 }
 
-export function formatDimensionValue(value: number, precision: number, suffix: string, docUnit: string = "mm", displayUnit: string = "mm"): string {
-  const formatted = formatMeasurement(value, docUnit, displayUnit, precision);
+export function formatDimensionValue(value: number, precision: number, suffix: string, docUnit: string = "mm", displayUnit: string = "mm", linearFactor: number = 1): string {
+  const formatted = formatMeasurement(value * linearFactor, docUnit, displayUnit, precision);
   return `${formatted}${suffix}`;
 }
 
 export function formatRadiusDimensionValue(radius: number, style: DimensionStyleGeom, docUnit: string = "mm", displayUnit: string = "mm"): string {
-  return `R ${formatDimensionValue(radius, style.precision, style.unitSuffix, docUnit, displayUnit)}`;
+  return `R ${formatDimensionValue(radius, style.precision, style.unitSuffix, docUnit, displayUnit, style.linearFactor)}`;
 }
 
 export function formatDiameterDimensionValue(radius: number, style: DimensionStyleGeom, docUnit: string = "mm", displayUnit: string = "mm"): string {
-  return `\u00d8 ${formatDimensionValue(radius * 2, style.precision, style.unitSuffix, docUnit, displayUnit)}`;
+  return `\u00d8 ${formatDimensionValue(radius * 2, style.precision, style.unitSuffix, docUnit, displayUnit, style.linearFactor)}`;
 }
 
 export function getDimensionGripPoints(
@@ -244,7 +245,7 @@ export function buildLinearDimensionGeometry(def: LinearDimensionDefGeom, style:
   const ext2LineStart = addVector(p2, scaleVector(extDir2, style.extensionOffset));
 
   const measuredValue = distance(dimStart, dimEnd);
-  const formattedText = formatDimensionValue(measuredValue, style.precision, style.unitSuffix, docUnit, displayUnit);
+  const formattedText = formatDimensionValue(measuredValue, style.precision, style.unitSuffix, docUnit, displayUnit, style.linearFactor);
 
   const textPosition = {
     x: (dimStart.x + dimEnd.x) / 2,
@@ -274,7 +275,7 @@ export function buildAlignedDimensionGeometry(def: AlignedDimensionDefGeom, styl
   const dl = def.dimensionLinePoint;
 
   const measuredValue = distance(p1, p2);
-  const formattedText = formatDimensionValue(measuredValue, style.precision, style.unitSuffix, docUnit, displayUnit);
+  const formattedText = formatDimensionValue(measuredValue, style.precision, style.unitSuffix, docUnit, displayUnit, style.linearFactor);
 
   if (measuredValue < 1e-6) {
     return {

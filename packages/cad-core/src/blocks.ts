@@ -345,6 +345,7 @@ export function dimensionPrimitives(entity: DimensionEntity, context?: BlockAnno
     extensionOvershoot: resolved.extensionOvershoot ?? 3,
     precision: resolved.precision ?? 2,
     unitSuffix: resolved.unitSuffix ?? " mm",
+    linearFactor: resolved.linearFactor,
     arrowType: resolved.arrowType ?? "tick"
   };
   const docUnit = context?.units ?? "mm";

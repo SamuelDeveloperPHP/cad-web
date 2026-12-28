@@ -62,14 +62,21 @@ export type DxfImportReport = Readonly<{
   // Tipos não suportados ou ignorados, com a contagem.
   skipped: Readonly<Record<string, number>>;
   warnings: ReadonlyArray<string>;
-  // Unidade declarada no arquivo ($INSUNITS) e o fator aplicado para chegar a milímetros.
+  // Unidade do arquivo e o fator aplicado para chegar a milímetros.
   sourceUnit: string;
   scaleToMillimeters: number;
+  // false quando o arquivo não declara $INSUNITS: vale a unidade de `unitlessUnit`, ou milímetros.
+  unitDeclared: boolean;
 }>;
 
 export type DxfImportResult = Readonly<{ document: CadDocument; report: DxfImportReport }>;
 
-export type DxfImportOptions = Readonly<{ documentId?: string }>;
+// Unidades que o usuário pode indicar para um arquivo que não declara a sua (o R12 não tem como declarar).
+export type DxfUnitlessUnit = "mm" | "cm" | "dm" | "m" | "in" | "ft";
+
+const UNITLESS_CODES: Readonly<Record<DxfUnitlessUnit, number>> = { mm: 4, cm: 5, dm: 14, m: 6, in: 1, ft: 2 };
+
+export type DxfImportOptions = Readonly<{ documentId?: string; unitlessUnit?: DxfUnitlessUnit | undefined }>;
 
 // ------------------------------------------------------------------------------------------------
 // Leitura dos grupos
@@ -251,6 +258,23 @@ function readHeaderInteger(groups: Groups, section: Readonly<{ start: number; en
   return undefined;
 }
 
+// Variáveis do cabeçalho: nome → primeiro valor.
+function readHeaderVariables(groups: Groups, section: Readonly<{ start: number; end: number }> | undefined): ReadonlyMap<string, string> {
+  const variables = new Map<string, string>();
+
+  if (section === undefined) {
+    return variables;
+  }
+
+  for (let index = section.start; index + 1 < section.end; index += 1) {
+    if (groups.codes[index] === 9) {
+      variables.set(groups.values[index]!.trim(), groups.values[index + 1]!.trim());
+    }
+  }
+
+  return variables;
+}
+
 // ------------------------------------------------------------------------------------------------
 // Conversão
 // ------------------------------------------------------------------------------------------------
@@ -301,6 +325,9 @@ type ImportedAttribute = Readonly<{ tag: string; flags: number; text: TextEntity
 // anchor é a inserção à qual os ATTRIB se referem (a primeira de uma matriz de inserções).
 type PendingAttributes = Readonly<{ anchor: BlockReferenceEntity; attributes: ReadonlyArray<ImportedAttribute> }>;
 
+// Milímetros por unidade de exibição, para o fator de escala das cotas.
+const DISPLAY_UNIT_MM: Readonly<Record<CadDisplayUnit, number>> = { um: 0.001, mm: 1, cm: 10, m: 1000, km: 1_000_000 };
+
 class DxfConverter {
   readonly layers: CadLayer[] = [];
   private readonly layerIds = new Map<string, string>();
@@ -318,7 +345,11 @@ class DxfConverter {
   // ATTRIB de cada referência, resolvidos depois que todas as definições foram lidas.
   readonly pendingAttributes = new WeakMap<BlockReferenceEntity, PendingAttributes>();
 
-  constructor(private readonly scale: number) {}
+  // valueFactor: ver linearFactorOf em dxfDimensionImport.
+  constructor(
+    private readonly scale: number,
+    private readonly valueFactor: number = 1
+  ) {}
 
   warn(message: string): void {
     if (this.warnings.length < 50 && !this.warnings.includes(message)) {
@@ -346,7 +377,7 @@ class DxfConverter {
         continue;
       }
 
-      const style = readDimStyle(record, this.scale);
+      const style = readDimStyle(record, this.scale, this.valueFactor);
       const key = (style?.name ?? "").toUpperCase();
 
       if (style === undefined || style === null || this.dimStyleByName.has(key)) {
@@ -355,6 +386,50 @@ class DxfConverter {
 
       const id = dimStyleId(style.name);
       this.dimStyleByName.set(key, id);
+      this.dimensionStyles.push({ id, ...style });
+    }
+  }
+
+  /**
+   * Arquivo sem estilos de cota na tabela (comum no R12, cujas cotas seguem as variáveis DIM* do cabeçalho): o
+   * cabeçalho vira o estilo Standard. Sem DIMTXT não há o que aproveitar.
+   */
+  readHeaderDimStyle(header: ReadonlyMap<string, string>): void {
+    if (this.dimensionStyles.length > 0 || !header.has("$DIMTXT")) {
+      return;
+    }
+
+    const variables: ReadonlyArray<readonly [number, string]> = [
+      [3, "$DIMPOST"],
+      [40, "$DIMSCALE"],
+      [41, "$DIMASZ"],
+      [42, "$DIMEXO"],
+      [44, "$DIMEXE"],
+      [140, "$DIMTXT"],
+      [142, "$DIMTSZ"],
+      [144, "$DIMLFAC"],
+      [176, "$DIMCLRD"],
+      [178, "$DIMCLRT"],
+      // O R12 não tem DIMDEC: as cotas usam a precisão das unidades (LUPREC).
+      [271, header.has("$DIMDEC") ? "$DIMDEC" : "$LUPREC"]
+    ];
+    const codes = [2];
+    const values = ["Standard"];
+
+    for (const [code, variable] of variables) {
+      const value = header.get(variable);
+
+      if (value !== undefined) {
+        codes.push(code);
+        values.push(value);
+      }
+    }
+
+    const style = readDimStyle(new DxfRecord("DIMSTYLE", codes, values), this.scale, this.valueFactor);
+
+    if (style !== null) {
+      const id = dimStyleId(style.name);
+      this.dimStyleByName.set(style.name.toUpperCase(), id);
       this.dimensionStyles.push({ id, ...style });
     }
   }
@@ -1042,7 +1117,7 @@ class DxfConverter {
 
     if (native !== null) {
       const styleId = this.dimStyleByName.get(decodeDxfName(record.str(3) ?? "").trim().toUpperCase());
-      const overrides = readDimensionOverrides(record, this.scale);
+      const overrides = readDimensionOverrides(record, this.scale, this.valueFactor);
       const text = stripDimensionText(record.str(1) ?? "");
 
       return [{
@@ -1498,12 +1573,14 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   }
 
   const unitCode = readHeaderInteger(groups, sections.get("HEADER"), "$INSUNITS") ?? 0;
-  const unit = UNIT_TO_MM[unitCode];
+  const declared = UNIT_TO_MM[unitCode];
+  const unit = declared ?? (options.unitlessUnit !== undefined ? UNIT_TO_MM[UNITLESS_CODES[options.unitlessUnit]] : undefined);
   const scale = unit?.factor ?? 1;
-  const converter = new DxfConverter(scale);
+  const converter = new DxfConverter(scale, DISPLAY_UNIT_MM[unit?.display ?? "mm"] / scale);
 
-  if (unit === undefined) {
-    converter.warn(unitCode === 0 ? "The file does not declare its units ($INSUNITS); millimeters assumed." : `Unknown $INSUNITS ${unitCode}; millimeters assumed.`);
+  if (declared === undefined) {
+    const reason = unitCode === 0 ? "The file does not declare its units ($INSUNITS)" : `Unknown $INSUNITS ${unitCode}`;
+    converter.warn(`${reason}; ${unit?.name ?? "millimeters"} ${options.unitlessUnit !== undefined ? "chosen" : "assumed"}.`);
   }
 
   const tables = sections.get("TABLES");
@@ -1514,6 +1591,8 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     converter.readDimStyleTable(records);
     converter.readLayerTable(records);
   }
+
+  converter.readHeaderDimStyle(readHeaderVariables(groups, sections.get("HEADER")));
 
   // Blocos
   const blocks: BlockDefinition[] = [];
@@ -1630,7 +1709,8 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
       skipped: converter.skippedReport,
       warnings: converter.warningList,
       sourceUnit: unit?.name ?? "unspecified",
-      scaleToMillimeters: scale
+      scaleToMillimeters: scale,
+      unitDeclared: declared !== undefined
     }
   };
 }

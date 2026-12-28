@@ -360,6 +360,7 @@ function serializeDimensionToSvg(entity: any, precision: number, document: any):
     extensionOvershoot: resolvedStyle.extensionOvershoot ?? 3,
     precision: resolvedStyle.precision ?? 2,
     unitSuffix: resolvedStyle.unitSuffix ?? " mm",
+    linearFactor: resolvedStyle.linearFactor,
     arrowType: resolvedStyle.arrowType ?? "tick",
   };
 
@@ -610,6 +611,7 @@ function calculateEntityBounds(entity: CadEntity, document?: CadDocument): SvgBo
       extensionOvershoot: resolvedStyle.extensionOvershoot ?? 3,
       precision: resolvedStyle.precision ?? 2,
       unitSuffix: resolvedStyle.unitSuffix ?? " mm",
+    linearFactor: resolvedStyle.linearFactor,
       arrowType: resolvedStyle.arrowType ?? "tick",
     };
     let geom: any;

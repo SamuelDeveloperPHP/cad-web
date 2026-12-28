@@ -203,6 +203,10 @@ export function CadDimensionStylesPanel({ cad }: { cad: CadStore }) {
                     <input type="number" value={editForm.extensionOvershoot ?? 3} onChange={e => setEditForm({ ...editForm, extensionOvershoot: Number(e.target.value) })} style={{ width: "100%", background: "#111827", border: "1px solid var(--cad-border)", color: "#fff", padding: "4px", borderRadius: "4px", marginTop: "4px" }} />
                   </label>
                 </div>
+                {/* Multiplica o valor mostrado (DIMLFAC do AutoCAD), como nos desenhos feitos em outra escala. */}
+                <label style={{ fontSize: "12px" }}>Scale Factor:
+                  <input type="number" min={0} step="any" value={editForm.linearFactor ?? 1} onChange={e => setEditForm({ ...editForm, linearFactor: Number(e.target.value) > 0 ? Number(e.target.value) : 1 })} style={{ width: "100%", background: "#111827", border: "1px solid var(--cad-border)", color: "#fff", padding: "4px 8px", borderRadius: "4px", marginTop: "4px" }} />
+                </label>
                 <label style={{ fontSize: "12px" }}>Unit Suffix:
                   <input value={editForm.unitSuffix ?? ""} onChange={e => setEditForm({ ...editForm, unitSuffix: e.target.value })} style={{ width: "100%", background: "#111827", border: "1px solid var(--cad-border)", color: "#fff", padding: "4px 8px", borderRadius: "4px", marginTop: "4px" }} />
                 </label>
