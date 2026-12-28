@@ -1,4 +1,6 @@
 import {
+  bigint,
+  boolean,
   index,
   integer,
   jsonb,
@@ -424,3 +426,41 @@ export type AuditEventRow = typeof auditEvents.$inferSelect;
 export type BlockLibraryRow = typeof blockLibraries.$inferSelect;
 export type DocumentTemplateRow = typeof documentTemplates.$inferSelect;
 export type MergeRequestReview = typeof mergeRequestReviews.$inferSelect;
+
+/** Erros capturados, agrupados por impressao digital (ver modules/observability). Nao pertencem a uma empresa. */
+export const errorEvents = pgTable(
+  'error_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    fingerprint: text('fingerprint').notNull(),
+    // api | web
+    source: text('source').notNull(),
+    name: text('name').notNull(),
+    message: text('message').notNull(),
+    stack: text('stack').notNull().default(''),
+    context: jsonb('context').$type<Record<string, unknown>>().notNull(),
+    count: integer('count').notNull().default(1),
+    firstSeen: timestamp('first_seen', { withTimezone: true }).notNull().defaultNow(),
+    lastSeen: timestamp('last_seen', { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  },
+  (table) => [uniqueIndex('error_events_fingerprint_unique').on(table.fingerprint), index('error_events_last_seen_idx').on(table.lastSeen)],
+);
+
+/** Registro de cada execucao do backup, gravado pelo script deploy/backup/backup.sh. */
+export const backupRuns = pgTable(
+  'backup_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }).notNull().defaultNow(),
+    // success | failed
+    status: text('status').notNull(),
+    file: text('file'),
+    sizeBytes: bigint('size_bytes', { mode: 'number' }),
+    durationSeconds: integer('duration_seconds'),
+    // A copia foi restaurada num banco temporario e conferida.
+    verified: boolean('verified').notNull().default(false),
+    message: text('message'),
+  },
+  (table) => [index('backup_runs_finished_idx').on(table.finishedAt)],
+);

@@ -22,7 +22,12 @@ import {
 import { authenticate } from './middleware/authenticate.js';
 import { authRateLimiter, buildCors } from './middleware/security.js';
 import { notFound } from './middleware/notFound.js';
-import { errorHandler } from './middleware/errorHandler.js';
+import { createErrorHandler } from './middleware/errorHandler.js';
+import { clientErrorRoutes } from './modules/observability/clientErrors.routes.js';
+import { createObservability, type Observability } from './modules/observability/observability.js';
+import { opsRoutes } from './modules/observability/ops.routes.js';
+import { requestId } from './modules/observability/requestId.js';
+import type { RealtimeStats } from './modules/observability/metrics.js';
 import type { AppDatabase } from './db/client.js';
 import type { Mailer } from './modules/mail/mailer.js';
 import { invitationRoutes } from './modules/invitations/invitations.routes.js';
@@ -44,7 +49,13 @@ export interface AppDeps {
   /** Endereco publico do editor, base dos links dos e-mails (ex.: https://host/app/). */
   appUrl: string;
   /** Avisos de tempo real (desenho salvo, commit...); ausente desliga (testes simples). */
-  realtime?: RealtimeNotifier;
+  realtime?: RealtimeNotifier & { stats?: RealtimeStats };
+  /** Metricas e registro de erros; ausente cria os do proprio app. */
+  observability?: Observability;
+  /** Chave das rotas de operacao (/metrics, /ops); ausente as desliga. */
+  opsToken?: string;
+  /** Quantos proxies ha na frente (para o limite por endereco valer por cliente). */
+  trustProxy?: number;
 }
 
 /**
@@ -58,10 +69,19 @@ export function createApp(deps: AppDeps): Express {
 
   // Nao revela a tecnologia do servidor.
   app.disable('x-powered-by');
+  if (deps.trustProxy !== undefined) app.set('trust proxy', deps.trustProxy);
+
+  const { metrics, errors } = deps.observability ?? createObservability({ db: deps.db });
+  const stats = deps.realtime?.stats;
+  if (stats) metrics.watchRealtime(() => stats.call(deps.realtime));
+
+  app.use(requestId);
+  app.use(metrics.middleware);
 
   // Log estruturado de requisicoes quando um logger e fornecido.
   if (deps.logger) {
-    app.use(pinoHttp({ logger: deps.logger }));
+    // As consultas de saude e de metricas, feitas a cada poucos segundos, ficam fora do log.
+    app.use(pinoHttp({ logger: deps.logger, autoLogging: { ignore: (req) => /^\/(health|metrics)\b/.test(req.url ?? '') } }));
   }
 
   // Cabecalhos de seguranca e politica de CORS.
@@ -71,6 +91,9 @@ export function createApp(deps: AppDeps): Express {
   // Saude (liveness/readiness), sem versionamento.
   app.use('/health', createHealthRouter(deps.db));
 
+  // Operacao (metricas, erros e backups), so com a chave configurada.
+  if (deps.opsToken) app.use(opsRoutes({ db: deps.db, metrics, token: deps.opsToken }));
+
   const v1 = express.Router();
 
   // Rotas publicas de autenticacao (com rate limit).
@@ -79,6 +102,9 @@ export function createApp(deps: AppDeps): Express {
   } else {
     v1.use('/auth', authRoutes(deps), recoveryRoutes(deps));
   }
+
+  // Publica: o editor pode falhar antes de alguem entrar.
+  v1.use('/client-errors', clientErrorRoutes({ errors, rateLimit: deps.rateLimit ?? true }));
 
   // Rotas protegidas: exigem um token valido (autenticacao aplicada uma vez).
   const secure = express.Router();
@@ -102,7 +128,7 @@ export function createApp(deps: AppDeps): Express {
 
   // Sempre por ultimo: rota inexistente e tratamento de erros.
   app.use(notFound);
-  app.use(errorHandler);
+  app.use(createErrorHandler(errors));
 
   return app;
 }

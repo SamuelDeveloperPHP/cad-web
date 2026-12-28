@@ -1,0 +1,6 @@
+# Só para o teste do backup (deploy/backup/test.sh): nenhuma porta publicada.
+services:
+  db:
+    ports: !reset []
+  api:
+    ports: !reset []

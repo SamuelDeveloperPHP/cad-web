@@ -4,11 +4,21 @@ import { createDb } from './db/client.js';
 import { env } from './env.js';
 import { createRealtime } from './modules/realtime/realtime.server.js';
 import { createLogMailer, createSmtpMailer, type Mailer } from './modules/mail/mailer.js';
+import { backupProblem, createAlerter, type Alerter } from './modules/observability/alerts.js';
+import { errorCaptureHooks } from './modules/observability/logHooks.js';
+import { createObservability, type Observability } from './modules/observability/observability.js';
+import { lastSuccessfulBackup, listBackupRuns } from './repositories/observability.repo.js';
+
+const startedAt = Date.now();
+let observability: Observability | null = null;
 
 // Redige cabecalhos sensiveis (token e cookie) para nao vazarem nos logs.
 const logger = pino({
   level: env.logLevel,
   redact: ['req.headers.authorization', 'req.headers.cookie'],
+  hooks: errorCaptureHooks((error, message) => {
+    void observability?.errors.capture({ source: 'api', error, context: { log: message } });
+  }),
 });
 
 // Valida a configuracao obrigatoria antes de subir, falhando cedo se faltar.
@@ -52,6 +62,20 @@ if (env.mailTransport === 'smtp') {
   }
 }
 
+let alerter: Alerter | null = null;
+if (env.opsEmail) {
+  alerter = createAlerter({ mailer, to: env.opsEmail, onFailure: (error) => logger.warn({ err: error }, 'falha ao enviar o aviso') });
+}
+
+observability = createObservability({
+  db,
+  processMetrics: env.opsToken !== undefined,
+  ...(env.release ? { release: env.release } : {}),
+  onNewError: (event) => alerter?.newError(event),
+  // Aviso, e nao erro: senao a falha em registrar voltaria para o registro.
+  onFailure: (error) => logger.warn({ err: error }, 'falha ao registrar o erro'),
+});
+
 // Colaboracao em tempo real (presenca, cursores e bloqueios) no mesmo processo da API.
 const realtime = createRealtime({
   db,
@@ -60,7 +84,9 @@ const realtime = createRealtime({
   ...(env.corsOrigins ? { allowedOrigins: env.corsOrigins } : {}),
 });
 
-const deps: AppDeps = { db, jwtSecret, rateLimit: true, logger, mailer, appUrl, realtime };
+const deps: AppDeps = { db, jwtSecret, rateLimit: true, logger, mailer, appUrl, realtime, observability };
+if (env.opsToken) deps.opsToken = env.opsToken;
+if (env.trustProxy !== undefined) deps.trustProxy = env.trustProxy;
 if (env.corsOrigins) {
   deps.corsOrigins = env.corsOrigins;
 } else if (env.nodeEnv === 'production') {
@@ -75,6 +101,26 @@ const server = app.listen(env.port, () => {
 });
 
 realtime.attach(server);
+
+// Backup atrasado ou com falha vira aviso por e-mail.
+if (env.backupMonitor) {
+  const check = async (): Promise<void> => {
+    const [latest] = await listBackupRuns(db, 1);
+    const problem = backupProblem(latest, await lastSuccessfulBackup(db), Date.now(), startedAt);
+    if (problem !== null) logger.warn(problem);
+    alerter?.backup(problem);
+  };
+  setInterval(() => void check().catch((error: unknown) => logger.warn({ err: error }, 'falha ao conferir o backup')), 3_600_000).unref();
+}
+
+// Falha que derrubaria o processo: registra antes de sair (o orquestrador reinicia).
+for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
+  process.on(event, (error: unknown) => {
+    logger.fatal({ err: error }, `falha nao tratada (${event})`);
+    const saved = observability?.errors.capture({ source: 'api', error, context: { event } }) ?? Promise.resolve();
+    void Promise.race([saved, new Promise((resolve) => setTimeout(resolve, 3_000))]).finally(() => process.exit(1));
+  });
+}
 
 // Encerra o servidor e o pool de conexoes de forma ordenada ao receber sinal.
 function shutdown(): void {

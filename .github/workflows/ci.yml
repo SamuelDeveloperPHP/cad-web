@@ -109,3 +109,15 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+
+  backup:
+    name: Backup e restauração
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cópia, falha registrada e restauração em um PostgreSQL de verdade
+        run: sh deploy/backup/test.sh

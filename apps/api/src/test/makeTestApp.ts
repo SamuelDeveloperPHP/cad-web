@@ -29,6 +29,7 @@ export interface TestAppOverrides {
   rateLimit?: boolean;
   corsOrigins?: readonly string[];
   logger?: Logger;
+  opsToken?: string;
   realtime?: Partial<
     Pick<RealtimeOptions, 'joinTimeoutMs' | 'heartbeatMs' | 'maxSessionsPerUser' | 'allowedOrigins' | 'flushDebounceMs' | 'flushMaxWaitMs'>
   >;
@@ -56,6 +57,7 @@ export async function makeTestApp(overrides: TestAppOverrides = {}): Promise<Tes
     rateLimit: overrides.rateLimit ?? false,
     ...(overrides.corsOrigins ? { corsOrigins: overrides.corsOrigins } : {}),
     ...(overrides.logger ? { logger: overrides.logger } : {}),
+    ...(overrides.opsToken ? { opsToken: overrides.opsToken } : {}),
   });
 
   const servers: Server[] = [];

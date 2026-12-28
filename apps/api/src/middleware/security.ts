@@ -1,6 +1,7 @@
 import cors from 'cors';
 import type { RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
+import { forbidden } from '../errors.js';
 
 /**
  * Monta o middleware de CORS: restrito as origens informadas em producao, ou
@@ -17,7 +18,8 @@ export function buildCors(origins: readonly string[] | undefined): RequestHandle
       if (!origin || allowed.has(origin)) {
         callback(null, true);
       } else {
-        callback(new Error('Origem nao permitida pelo CORS'));
+        // Recusa esperada: responde 403 e nao entra no registro de erros.
+        callback(forbidden('Origem nao permitida pelo CORS'));
       }
     },
     credentials: true,
