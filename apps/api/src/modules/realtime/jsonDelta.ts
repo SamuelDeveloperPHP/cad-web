@@ -28,7 +28,7 @@ export interface JsonDocumentDelta {
 }
 
 /** Colecoes que o formato do desenho tem e o delta pode alterar. */
-export const COLLECTION_NAMES = ['entities', 'layers', 'dimensionStyles', 'blocks', 'layouts', 'alignments'] as const;
+export const COLLECTION_NAMES = ['entities', 'layers', 'dimensionStyles', 'blocks', 'layouts', 'alignments', 'platforms'] as const;
 export type CollectionName = (typeof COLLECTION_NAMES)[number];
 
 const MAX_LIST = 400_000;
@@ -70,6 +70,7 @@ export const documentDeltaSchema: z.ZodType<JsonDocumentDelta> = z
         blocks: collectionSchema.optional(),
         layouts: collectionSchema.optional(),
         alignments: collectionSchema.optional(),
+        platforms: collectionSchema.optional(),
       })
       .strict()
       .optional(),

@@ -91,6 +91,11 @@ function generate(): Vector[] {
   add("alinhamentos: altera, remove e insere", withAlignments([alignment("al1"), alignment("al2")]), withAlignments([alignment("al1", "Eixo A"), alignment("al3")]));
   add("alinhamentos: primeiro do desenho", baseDocument([entity("a")]), withAlignments([alignment("al1")]));
 
+  const platform = (id: string, name = id): Item => ({ id, name, outline: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }], maxReach: 100 });
+  const withPlatforms = (platforms: Item[]): Record<string, unknown> => baseDocument([entity("a")], { platforms });
+  add("plataformas: altera, remove e insere", withPlatforms([platform("pl1"), platform("pl2")]), withPlatforms([platform("pl1", "Pátio"), platform("pl3")]));
+  add("plataformas: primeira do desenho", baseDocument([entity("a")]), withPlatforms([platform("pl1")]));
+
   return vectors;
 }
 

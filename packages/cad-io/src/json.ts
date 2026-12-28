@@ -1,5 +1,5 @@
 import {
-  COORDINATE_COLUMNS, type CadAlignment, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
+  COORDINATE_COLUMNS, type CadAlignment, type CadPlatform, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
 
 export const CAD_IO_APPLICATION = "CAD-WEB";
 export const CAD_IO_SCHEMA_VERSION = "1.0.0";
@@ -36,6 +36,8 @@ export type CadJsonDocument = Readonly<{
   georeference?: GeoReference;
   // Alinhamentos (eixos de projeto); documentos sem nenhum não trazem o campo.
   alignments?: ReadonlyArray<CadAlignment>;
+  // Plataformas de terraplanagem; documentos sem nenhuma não trazem o campo.
+  platforms?: ReadonlyArray<CadPlatform>;
   entities: ReadonlyArray<CadEntity>;
 }>;
 
@@ -74,6 +76,7 @@ export function toCadJsonDocument(document: CadDocument, options: CadJsonExportO
     ...(document.layouts !== undefined && document.layouts.length > 0 ? { layouts: document.layouts } : {}),
     ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
     ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
+    ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {}),
     entities: document.entities
   };
 }
@@ -121,6 +124,9 @@ export function* createCadJsonChunks(
   }
   if (nativeDocument.alignments) {
     yield `${indent}"alignments": ${JSON.stringify(nativeDocument.alignments)}${separator}`;
+  }
+  if (nativeDocument.platforms) {
+    yield `${indent}"platforms": ${JSON.stringify(nativeDocument.platforms)}${separator}`;
   }
   yield `${indent}"entities": [${newline}`;
 
@@ -181,6 +187,7 @@ export function validateCadDocument(document: CadDocument): void {
   validateLayouts(document.layouts);
   validateGeoReference(document.georeference);
   validateAlignments(document.alignments);
+  validatePlatforms(document.platforms);
   assertOneOf(document.attributeDisplay, ["normal", "on", "off"], "$.attributeDisplay");
 }
 
@@ -466,6 +473,7 @@ function fromNativeCadJsonDocument(source: Record<string, unknown>): CadDocument
     ...(source.layouts !== undefined ? { layouts: source.layouts as ReadonlyArray<CadLayout> } : {}),
     ...(source.georeference !== undefined ? { georeference: source.georeference as GeoReference } : {}),
     ...(source.alignments !== undefined ? { alignments: source.alignments as ReadonlyArray<CadAlignment> } : {}),
+    ...(source.platforms !== undefined ? { platforms: source.platforms as ReadonlyArray<CadPlatform> } : {}),
     entities: source.entities as ReadonlyArray<CadEntity>
   };
 
@@ -561,6 +569,100 @@ export function validateLayoutItem(layout: unknown): void {
 /** Confere um alinhamento avulso. */
 export function validateAlignmentItem(alignment: unknown): void {
   validateAlignments([alignment]);
+}
+
+/** Confere uma plataforma avulsa (usada pelo canal ao vivo e pela importação de SVG). */
+export function validatePlatformItem(platform: unknown): void {
+  validatePlatforms([platform]);
+}
+
+// Plataformas de terraplanagem são opcionais; se existem, contorno, cota, taludes e camadas precisam ser válidos.
+function validatePlatforms(platforms: unknown): void {
+  if (platforms === undefined) {
+    return;
+  }
+
+  if (!Array.isArray(platforms)) {
+    throw new CadIoValidationError("CAD document platforms must be an array", "$.platforms");
+  }
+
+  const ids = new Set<string>();
+
+  platforms.forEach((platform: unknown, index: number) => {
+    const path = `$.platforms[${index}]`;
+    const fail = (field: string): never => {
+      throw new CadIoValidationError("Platform is invalid", `${path}.${field}`);
+    };
+    const finite = (value: unknown, field: string): number => (typeof value === "number" && Number.isFinite(value) ? value : fail(field));
+    const record = (value: unknown, field: string): Record<string, unknown> => (isRecord(value) ? value : fail(field));
+    const list = (value: unknown, field: string): unknown[] => (Array.isArray(value) ? value : fail(field));
+    const point = (value: unknown, field: string): void => {
+      finite(record(value, field).x, `${field}.x`);
+      finite(record(value, field).y, `${field}.y`);
+    };
+    const slope = (value: unknown, field: string): void => {
+      const item = record(value, field);
+
+      if (finite(item.ratio, `${field}.ratio`) <= 0) fail(`${field}.ratio`);
+      if ((item.benchEvery === undefined) !== (item.benchWidth === undefined)) fail(`${field}.benchEvery`);
+      if (item.benchEvery !== undefined && finite(item.benchEvery, `${field}.benchEvery`) <= 0) fail(`${field}.benchEvery`);
+      if (item.benchWidth !== undefined && finite(item.benchWidth, `${field}.benchWidth`) < 0) fail(`${field}.benchWidth`);
+    };
+
+    if (!isRecord(platform)) {
+      throw new CadIoValidationError("Platform must be an object", path);
+    }
+
+    assertString(platform.id, `${path}.id`);
+    assertString(platform.name, `${path}.name`);
+    if (ids.has(platform.id)) fail("id");
+    ids.add(platform.id);
+
+    const outline = list(platform.outline, "outline");
+    if (outline.length < 3 || outline.length > 100000) fail("outline");
+    outline.forEach((value, pointIndex) => point(value, `outline[${pointIndex}]`));
+
+    const elevation = record(platform.elevation, "elevation");
+
+    if (elevation.mode === "flat") {
+      finite(elevation.elevation, "elevation.elevation");
+    } else if (elevation.mode === "tilt") {
+      finite(elevation.elevation, "elevation.elevation");
+      finite(elevation.percent, "elevation.percent");
+      finite(elevation.direction, "elevation.direction");
+    } else if (elevation.mode === "points") {
+      const points = list(elevation.points, "elevation.points");
+      if (points.length !== 3) fail("elevation.points");
+      points.forEach((raw) => {
+        const entry = record(raw, "elevation.points");
+        const vertex = finite(entry.vertex, "elevation.points.vertex");
+        if (!Number.isInteger(vertex) || vertex < 0 || vertex >= outline.length) fail("elevation.points.vertex");
+        finite(entry.elevation, "elevation.points.elevation");
+      });
+    } else {
+      fail("elevation.mode");
+    }
+
+    slope(platform.cut, "cut");
+    slope(platform.fill, "fill");
+    if (finite(platform.maxReach, "maxReach") <= 0) fail("maxReach");
+    if (finite(platform.resolution, "resolution") <= 0) fail("resolution");
+    if (platform.fillFactor !== undefined && finite(platform.fillFactor, "fillFactor") <= 0) fail("fillFactor");
+
+    const surface = record(platform.surface, "surface");
+    for (const field of ["layerIds", "breaklineLayerIds"] as const) {
+      if (surface[field] !== undefined) list(surface[field], `surface.${field}`).forEach((id) => typeof id === "string" || fail(`surface.${field}`));
+    }
+
+    const drawing = record(platform.drawing, "drawing");
+    if (finite(drawing.contourInterval, "drawing.contourInterval") < 0) fail("drawing.contourInterval");
+    if (finite(drawing.tickSpacing, "drawing.tickSpacing") <= 0) fail("drawing.tickSpacing");
+    for (const field of ["ticks", "benches", "table"]) {
+      if (typeof drawing[field] !== "boolean") fail(`drawing.${field}`);
+    }
+    if (drawing.textHeight !== undefined && finite(drawing.textHeight, "drawing.textHeight") <= 0) fail("drawing.textHeight");
+    if (drawing.tableOrigin !== undefined) point(drawing.tableOrigin, "drawing.tableOrigin");
+  });
 }
 
 /** Confere o estilo de linha de uma camada avulsa. */

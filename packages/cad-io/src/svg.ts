@@ -51,7 +51,8 @@ export function* createSvgExportChunks(
         ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {}),
         ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {}),
         ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
-        ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {})
+        ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
+        ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {})
       }))}"`
     : "";
 
