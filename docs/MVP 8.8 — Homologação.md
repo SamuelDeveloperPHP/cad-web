@@ -85,7 +85,7 @@ npm run homologacao:desenhos -- C:\desenhos --saida C:\conferencia
 
 `--unidade m` informa a unidade dos arquivos que não declaram a sua. Conferido com os 21 DWGs de
 `docs/modelos-cad`: todos abriram, sem diferença nas idas e voltas; 20 são R12 sem unidade declarada e o do hospital
-perde padrão de hachura, imagens e caracteres não latinos no PDF.
+perde padrão de hachura, imagens e caracteres não latinos no PDF. **Reconferido depois dos MVPs 6.6 a 8.9** (21 arquivos, nenhuma falha, as mesmas atenções; o do hospital, com 28 649 objetos, em ~9 s).
 
 ## Defeitos corrigidos ao montar o ambiente
 
@@ -110,4 +110,4 @@ perde padrão de hachura, imagens e caracteres não latinos no PDF.
 - Certificado autoassinado vale 825 dias; para renovar, remova os dois arquivos de `deploy/homolog/certs/` e suba
   de novo.
 - A conferência em lote não compara imagem: a comparação com o AutoCAD é visual.
-- O ambiente é de homologação: uma instância de cada serviço, sem alta disponibilidade.
+- O ambiente é de homologação: uma instância de cada serviço, sem alta disponibilidade. A API aceita várias instâncias com Redis (MVP 8.9), mas isso **não foi conferido** com o Nginx e o Docker do ambiente (só com processos reais da API sobre Postgres e Redis).
