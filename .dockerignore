@@ -5,17 +5,19 @@ dist
 **/dist
 dist-types
 **/dist-types
-*.tsbuildinfo
+# Em qualquer pasta: copiado sem o dist/, faria o tsc pular a compilacao.
+**/*.tsbuildinfo
 .git
 .github
 .vscode
 coverage
 **/coverage
-*.log
-.env
-.env.*
-!.env.example
+**/*.log
+**/.env
+**/.env.*
+!**/.env.example
 **/target
 # Copias do banco nao entram na imagem.
 backups
 **/.test-backups
+deploy/homolog/certs

@@ -80,3 +80,16 @@ test("salva em JSON e reabre o mesmo desenho; exporta SVG, DXF e PDF e importa d
   expect(pdf.subarray(0, 5).toString("latin1")).toBe("%PDF-");
   expect(pdf.length).toBeGreaterThan(500);
 });
+
+// Aberto por http://ip-do-servidor o navegador não oferece crypto.randomUUID.
+test("desenha mesmo sem crypto.randomUUID, como num acesso por HTTP", async ({ page }) => {
+  await page.addInitScript(() => {
+    delete (Crypto.prototype as { randomUUID?: unknown }).randomUUID;
+  });
+  const editor = await Editor.openBlank(page);
+
+  await editor.line({ x: 0, y: 0 }, { x: 100, y: 0 });
+  await editor.circle({ x: 50, y: 60 }, 20);
+
+  await editor.expectEntities(2);
+});

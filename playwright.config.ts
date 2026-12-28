@@ -5,7 +5,9 @@ import { defineConfig, devices } from "@playwright/test";
 const API_PORT = Number(process.env.E2E_API_PORT ?? 5391);
 const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 5392);
 const API_URL = `http://127.0.0.1:${API_PORT}`;
-const WEB_URL = `http://127.0.0.1:${WEB_PORT}/app/`;
+// E2E_BASE_URL (ex.: https://homolog.empresa.local) roda a mesma suíte contra um ambiente já no ar.
+const TARGET = process.env.E2E_BASE_URL?.replace(/\/+$/, "");
+const WEB_URL = `${TARGET ?? `http://127.0.0.1:${WEB_PORT}`}/app/`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -14,15 +16,18 @@ export default defineConfig({
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : [["list"]],
   timeout: 90_000,
   expect: { timeout: 15_000 },
-  workers: 2,
+  // No ambiente real, um de cada vez: as contas são de verdade e o login tem limite por endereço.
+  workers: TARGET ? 1 : 2,
   forbidOnly: process.env.CI !== undefined,
   use: {
     baseURL: WEB_URL,
+    // O certificado da homologação pode ser autoassinado.
+    ignoreHTTPSErrors: TARGET !== undefined,
     trace: "retain-on-failure",
     screenshot: "only-on-failure"
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
-  webServer: [
+  webServer: TARGET ? [] : [
     {
       command: "npx tsx e2e/apiServer.ts",
       url: `${API_URL}/health`,

@@ -30,10 +30,10 @@ export function CadTeamSection({ me, onChanged, onError, onNotice }: CadTeamSect
 
   const reload = useCallback(async () => {
     try {
-      setUsers((await api.listUsers()).users);
-      if (isAdmin) {
-        setInvitations((await api.listInvitations()).invitations);
-      }
+      // Juntas: em sequência, quem saísse no meio dispararia o segundo pedido já sem o token.
+      const [list, pending] = await Promise.all([api.listUsers(), isAdmin ? api.listInvitations() : null]);
+      setUsers(list.users);
+      if (pending) setInvitations(pending.invitations);
     } catch (err) {
       onError(err instanceof Error ? err.message : "Erro inesperado.");
     }

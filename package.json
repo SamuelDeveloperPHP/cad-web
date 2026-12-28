@@ -17,7 +17,8 @@
     "test": "tsc -b && npm run test --workspaces --if-present && npm run test:scripts",
     "typecheck": "tsc -b",
     "migrate:library": "vite-node scripts/migrate-library/migrate-library.mjs --",
-    "test:scripts": "vitest run --root scripts/migrate-library",
+    "test:scripts": "vitest run --root scripts",
+    "homologacao:desenhos": "vite-node scripts/homologacao/conferir-desenhos.mjs --",
     "test:e2e": "tsc -b && tsc -p e2e/tsconfig.json && playwright test",
     "test:e2e:install": "playwright install chromium"
   },

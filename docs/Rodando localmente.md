@@ -131,6 +131,10 @@ raiz, o editor em `/app` e faz **proxy de `/api`** (mesma origem, sem CORS).
 - O **primeiro build demora alguns minutos** (instala dependências e compila web
   e API).
 
+- A API em `:3333` atende só a própria máquina; de outros computadores o acesso é pelo `:8085`.
+- Para um servidor que a equipe acesse, use o ambiente com HTTPS do
+  [MVP 8.8 — Homologação](MVP%208.8%20%E2%80%94%20Homologa%C3%A7%C3%A3o.md).
+
 > **Produção:** defina um `JWT_SECRET` forte antes de subir (ex.: num arquivo
 > `.env` ao lado do `docker-compose.yml`). O valor padrão do compose é apenas um
 > placeholder.

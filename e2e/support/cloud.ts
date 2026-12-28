@@ -1,7 +1,9 @@
 // Nuvem: preparação de contas pela API e o painel usado como uma pessoa usa.
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
-export const API_URL = `http://127.0.0.1:${process.env.E2E_API_PORT ?? 5391}/api/v1`;
+// Num ambiente no ar (E2E_BASE_URL) a API responde no mesmo endereço do site, pelo Nginx.
+const TARGET = process.env.E2E_BASE_URL?.replace(/\/+$/, "");
+export const API_URL = `${TARGET ?? `http://127.0.0.1:${process.env.E2E_API_PORT ?? 5391}`}/api/v1`;
 export const PASSWORD = "senha-de-teste-123";
 
 // Cada teste cria a sua empresa: a API é uma só para a suíte inteira.

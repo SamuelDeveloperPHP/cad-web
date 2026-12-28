@@ -1,0 +1,15 @@
+# Homologacao: tudo em HTTPS; o HTTP so redireciona. ${HTTPS_PORT} e preenchido pela imagem do Nginx.
+server {
+  listen 80;
+  server_name _;
+  return 301 https://$host:${HTTPS_PORT}$request_uri;
+}
+
+server {
+  listen 443 ssl;
+  server_name _;
+  ssl_certificate /certs/cert.pem;
+  ssl_certificate_key /certs/key.pem;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  include /etc/nginx/cadweb/locations.conf;
+}
