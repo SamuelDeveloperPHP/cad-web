@@ -108,7 +108,7 @@ export interface CloudDrawingInfo {
   permissions: string[];
 }
 
-export type SurveyDialogKind = "georeference" | "import" | "surface" | "alignment" | "volumes" | "coordinates" | "surfaceVolume";
+export type SurveyDialogKind = "georeference" | "import" | "surface" | "alignment" | "volumes" | "coordinates" | "surfaceVolume" | "terrain" | "exportPoints";
 
 export type AttributeDialog =
   | Readonly<{ kind: "values"; request: AttributeValuesRequest }>
@@ -291,6 +291,9 @@ export type CadStore = Readonly<{
   notify(message: string): void;
   // Tira ids da seleção (ex.: entidades que outra pessoa bloqueou).
   deselectEntities(ids: ReadonlySet<string>): void;
+  // Camadas do levantamento de onde as cotas e declividades do terreno são lidas (vazio = todas). Estado de sessão.
+  terrainLayerIds: ReadonlyArray<string>;
+  setTerrainLayerIds(ids: ReadonlyArray<string>): void;
   surveyDialog: SurveyDialogKind | null;
   // Abre uma janela da topografia; false (com aviso) quando há um bloco em edição ou o desenho é um layout.
   openSurveyDialog(kind: SurveyDialogKind): boolean;
@@ -408,6 +411,7 @@ export function useCadStore(): CadStore {
   // Ortho (trava H/V no tracado) e visibilidade do grid. Estado de sessao, sem persistencia.
   const [orthoMode, setOrthoMode] = useState(false);
   const [gridVisible, setGridVisible] = useState(true);
+  const [terrainLayerIdsState, setTerrainLayerIds] = useState<ReadonlyArray<string>>([]);
   const [message, setMessageState] = useState<string>("");
   const messageTimeoutRef = useRef<number | null>(null);
   // O ref mantém o runCommandLine mais recente acessível dentro do prompt numérico adiado (raio do Fillet, distância do Chamfer).
@@ -683,6 +687,8 @@ export function useCadStore(): CadStore {
       precision: 3,
       // Fator mm por unidade de trabalho: converte o que o usuário digita (na unidade selecionada) para a base.
       unitScale: convertUnit(1, document.displayUnit || document.units, document.units),
+      // Só as camadas que o desenho ainda tem; se nenhuma sobrou, valem todas (não fica sem terreno em silêncio).
+      terrainLayerIds: terrainLayerIdsState.filter((id) => modelDocument.layers.some((layer) => layer.id === id)),
       setPreview,
       clearPreview: () => setPreview(null),
       selectEntities: setSelectedEntityIds,
@@ -715,7 +721,7 @@ export function useCadStore(): CadStore {
       },
       cancelCurrentTool: () => setPreview(null)
     }),
-    [activeLayoutId, applyCommand, blockEdit, document, modelDocument, orthoMode, selectedEntityIds, snapService, viewport]
+    [activeLayoutId, applyCommand, blockEdit, document, modelDocument, orthoMode, selectedEntityIds, snapService, terrainLayerIdsState, viewport]
   );
 
   const updateSnapResultFromPointer = useCallback((event: ToolPointerEvent, context: ToolContext) => {
@@ -1734,7 +1740,8 @@ export function useCadStore(): CadStore {
         alinhamento: "alignment", eixo: "alignment", alignment: "alignment", perfil: "alignment", secoes: "alignment", "seções": "alignment", greide: "alignment",
         volumes: "volumes", volume: "volumes", corte: "volumes", aterro: "volumes", bruckner: "volumes",
         volsup: "surfaceVolume", volumesuperficies: "surfaceVolume", volumeentresuperficies: "surfaceVolume", superficiesvolume: "surfaceVolume", terrenoterreno: "surfaceVolume",
-        tabela: "coordinates", tabelacoord: "coordinates", tabcoord: "coordinates", coordenadas: "coordinates", tabeladecoordenadas: "coordinates"
+        tabela: "coordinates", tabelacoord: "coordinates", tabcoord: "coordinates", coordenadas: "coordinates", tabeladecoordenadas: "coordinates",
+        terreno: "terrain", camadasterreno: "terrain", terrenodascotas: "terrain", exportarpontos: "exportPoints", pontoscsv: "exportPoints"
       };
       const surveyKind = surveyCommands[normalizedCommand];
 
@@ -1900,6 +1907,8 @@ export function useCadStore(): CadStore {
       guideSettings,
       orthoMode,
       gridVisible,
+      terrainLayerIds: terrainLayerIdsState,
+      setTerrainLayerIds,
       activeToolReferencePoint,
       activeToolAcceptsFreeText,
       canUndo: historyAvailability.canUndo,
@@ -2038,6 +2047,7 @@ export function useCadStore(): CadStore {
       toggleGrid,
       orthoMode,
       gridVisible,
+      terrainLayerIdsState,
       message,
       showMessage,
       undo,

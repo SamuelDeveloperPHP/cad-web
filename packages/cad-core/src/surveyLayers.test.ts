@@ -4,6 +4,8 @@ import {
   GenerateContoursCommand,
   ImportSurveyPointsCommand,
   alignmentPathFromEntities,
+  breaklineCandidateLayers,
+  defaultBreaklineLayerIds,
   analyzeAlignment,
   collectTerrainSource,
   coordinateRows,
@@ -407,5 +409,31 @@ describe("exportar pontos por camada", () => {
     expect(surveyPointsOfDocument(document)).toHaveLength(50);
     expect(surveyPointsOfDocument(document, undefined, [depois])).toHaveLength(25);
     expect(surveyPointsOfDocument(document, undefined, [depois]).every((point) => point.elevation === 105)).toBe(true);
+  });
+});
+
+describe("camadas candidatas a linha de quebra", () => {
+  it("lista as camadas com linhas, a LINHAS_QUEBRA primeiro, e as que valem por padrão", () => {
+    const base = twoSurveys();
+    const document: CadDocument = {
+      ...base,
+      layers: [
+        ...base.layers,
+        { id: "layer_breaklines", name: "LINHAS_QUEBRA", color: "#0ff", visible: true, locked: false, order: 8 },
+        { id: "muros", name: "MUROS", color: "#fff", visible: true, locked: false, order: 9 }
+      ],
+      entities: [
+        ...base.entities,
+        { id: "m1", type: "line", layerId: "muros", start: { x: 0, y: 0 }, end: { x: 1, y: 1 } },
+        { id: "m2", type: "polyline", layerId: "muros", points: [{ x: 0, y: 0 }, { x: 1, y: 0 }], closed: false }
+      ]
+    };
+
+    expect(breaklineCandidateLayers(document)).toEqual([
+      { id: "layer_breaklines", name: "LINHAS_QUEBRA", count: 0, isDefault: true },
+      { id: "muros", name: "MUROS", count: 2, isDefault: false }
+    ]);
+    expect(defaultBreaklineLayerIds(document)).toEqual(["layer_breaklines"]);
+    expect(defaultBreaklineLayerIds(twoSurveys())).toEqual([]);
   });
 });

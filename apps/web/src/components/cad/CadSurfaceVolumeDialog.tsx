@@ -13,6 +13,7 @@ import { loadSurfaceVolumeSettings, saveSurfaceVolumeSettings } from "../../serv
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
 import { NumberField } from "./CadNumberField";
+import { BreaklineLayerPicker } from "./CadTerrainLayerPicker";
 import { ScaleSelect } from "./CadTemplateDialog";
 
 /**
@@ -26,7 +27,11 @@ const ALL = "";
 
 const fixed = (value: number, decimals = 2): string => value.toFixed(decimals).replace(".", ",");
 
-const sourceFor = (layer: string, breaklines: boolean): SurfaceSource => ({ layerIds: layer === ALL ? [] : [layer], breaklines });
+const sourceFor = (layer: string, breaklines: boolean, breaklineLayerIds: ReadonlyArray<string> | undefined): SurfaceSource => ({
+  layerIds: layer === ALL ? [] : [layer],
+  breaklines,
+  ...(breaklines && breaklineLayerIds !== undefined ? { breaklineLayerIds } : {})
+});
 
 export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClose(): void }) {
   const document = cad.modelDocument;
@@ -39,6 +44,9 @@ export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClos
   const [compareLayer, setCompareLayer] = useState(layers[1]?.id ?? layers[0]?.id ?? ALL);
   const [baseBreaklines, setBaseBreaklines] = useState(saved.baseBreaklines);
   const [compareBreaklines, setCompareBreaklines] = useState(saved.compareBreaklines);
+  // Camadas das linhas de quebra de cada superfície; ausente = só a LINHAS_QUEBRA.
+  const [baseBreaklineLayers, setBaseBreaklineLayers] = useState<string[] | undefined>(undefined);
+  const [compareBreaklineLayers, setCompareBreaklineLayers] = useState<string[] | undefined>(undefined);
   const [useRegion, setUseRegion] = useState(region !== undefined);
   const [interval, setInterval] = useState<number | undefined>(saved.isopachInterval);
   const [plotScale, setPlotScale] = useState(saved.plotScale);
@@ -62,8 +70,10 @@ export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClos
       return;
     }
 
-    if (baseLayer === compareLayer && !(baseBreaklines !== compareBreaklines)) {
-      setError("Escolha duas superfícies diferentes: com a mesma camada o volume é zero.");
+    const sameBreaklines = baseBreaklines === compareBreaklines && (!baseBreaklines || [...(baseBreaklineLayers ?? [])].sort().join("|") === [...(compareBreaklineLayers ?? [])].sort().join("|"));
+
+    if (baseLayer === compareLayer && sameBreaklines) {
+      setError("Escolha duas superfícies diferentes: com a mesma camada e as mesmas linhas de quebra o volume é zero.");
       return;
     }
 
@@ -75,8 +85,8 @@ export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClos
     window.setTimeout(() => {
       try {
         const result = planSurfaceVolume(document, {
-          base: sourceFor(baseLayer, baseBreaklines),
-          compare: sourceFor(compareLayer, compareBreaklines),
+          base: sourceFor(baseLayer, baseBreaklines, baseBreaklineLayers),
+          compare: sourceFor(compareLayer, compareBreaklines, compareBreaklineLayers),
           baseName: nameOf(baseLayer),
           compareName: nameOf(compareLayer),
           ...(useRegion && region !== undefined ? { regionEntityId: region.id } : {}),
@@ -150,12 +160,25 @@ export function CadSurfaceVolumeDialog({ cad, onClose }: { cad: CadStore; onClos
                 </select>
               </label>
             </div>
+            {(baseLayer === ALL || compareLayer === ALL) && layers.length > 1 && (
+              <p className="cad-template-hint cad-terrain-warning" role="alert">
+                {baseLayer === ALL && compareLayer === ALL
+                  ? "As duas superfícies usam os pontos de todas as camadas juntos: escolha a camada de cada levantamento."
+                  : `A superfície "Todos os pontos" mistura os pontos de ${layers.length} camadas: escolha a camada do levantamento.`}
+              </p>
+            )}
             <label className="cad-template-check">
               <input type="checkbox" aria-label="Linhas de quebra na referência" checked={baseBreaklines} onChange={(event) => { setBaseBreaklines(event.target.checked); changed(); }} /> Linhas de quebra do desenho na referência
             </label>
+            {baseBreaklines && (
+              <BreaklineLayerPicker document={document} value={baseBreaklineLayers} legend="Linhas de quebra da referência" onChange={(next) => { setBaseBreaklineLayers(next); changed(); }} />
+            )}
             <label className="cad-template-check">
               <input type="checkbox" aria-label="Linhas de quebra na comparada" checked={compareBreaklines} onChange={(event) => { setCompareBreaklines(event.target.checked); changed(); }} /> Linhas de quebra do desenho na comparada
             </label>
+            {compareBreaklines && (
+              <BreaklineLayerPicker document={document} value={compareBreaklineLayers} legend="Linhas de quebra da comparada" onChange={(next) => { setCompareBreaklineLayers(next); changed(); }} />
+            )}
             <label className="cad-template-check">
               <input type="checkbox" aria-label="Limitar à área selecionada" disabled={region === undefined} checked={useRegion && region !== undefined} onChange={(event) => { setUseRegion(event.target.checked); changed(); }} />{" "}
               {region === undefined ? "Limitar a uma área (selecione uma polilinha fechada ou um retângulo antes de abrir)" : "Limitar à polilinha ou ao retângulo selecionado"}

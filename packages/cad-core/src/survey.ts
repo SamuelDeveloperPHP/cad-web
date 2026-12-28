@@ -652,6 +652,33 @@ export function breaklineEntityIds(document: CadDocument): string[] {
   return document.entities.filter((entity) => layers.has(entity.layerId)).map((entity) => entity.id);
 }
 
+export type BreaklineLayerInfo = Readonly<{ id: string; name: string; count: number; isDefault: boolean }>;
+
+/** Camadas que podem dar linhas de quebra (têm linhas, polilinhas, arcos ou splines), a LINHAS_QUEBRA primeiro. */
+export function breaklineCandidateLayers(document: CadDocument): BreaklineLayerInfo[] {
+  const defaults = breaklineLayerIds(document);
+  const counts = new Map<string, number>();
+
+  for (const entity of document.entities) {
+    if (BREAKLINE_TYPES.has(entity.type)) counts.set(entity.layerId, (counts.get(entity.layerId) ?? 0) + 1);
+  }
+
+  const candidates = new Set<string>([...counts.keys(), ...defaults]);
+
+  return [...candidates]
+    .flatMap((id) => {
+      const layer = document.layers.find((candidate) => candidate.id === id);
+
+      return layer === undefined ? [] : [{ id, name: layer.name, count: counts.get(id) ?? 0, isDefault: defaults.has(id) }];
+    })
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/** Camadas de linha de quebra que valem quando o terreno não escolhe outras (a LINHAS_QUEBRA do desenho). */
+export function defaultBreaklineLayerIds(document: CadDocument): string[] {
+  return [...breaklineLayerIds(document)];
+}
+
 /** Id das camadas de linha de quebra do desenho (pela camada fixa ou pelo nome). */
 function breaklineLayerIds(document: CadDocument): Set<string> {
   const name = SURVEY_LAYERS[BREAKLINE_LAYER_ID]!.name.toLowerCase();

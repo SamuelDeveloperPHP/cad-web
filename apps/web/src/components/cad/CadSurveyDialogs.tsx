@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SURVEY_LAYER_NAME,
   GenerateContoursCommand,
   ImportSurveyPointsCommand,
   SetGeoreferenceCommand,
@@ -8,7 +9,10 @@ import {
   modelToUtm,
   planContours,
   planSurveyImport,
+  resolveSurveyLayer,
   suggestContourInterval,
+  surveyPointsOfDocument,
+  terrainLayers,
   type ContourPlan,
   type GeoReference,
   type PointEntity
@@ -16,12 +20,13 @@ import {
 import { GEODETIC_DATUMS, convertUnit, type GeodeticDatum, type Point2D } from "@cad-web/cad-geometry";
 import { SURVEY_FORMAT_PRESETS, parseSurveyPoints, type SurveyColumn, type SurveyDelimiter } from "@cad-web/cad-io";
 import { useMemo, useState } from "react";
-import { readSurveyTextFile } from "../../services/surveyFiles";
+import { downloadSurveyPointsCsv, readSurveyTextFile } from "../../services/surveyFiles";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
 import { CadAlignmentDialog } from "./CadAlignmentDialog";
 import { CadCoordinateTableDialog } from "./CadCoordinateTableDialog";
 import { CadSurfaceVolumeDialog } from "./CadSurfaceVolumeDialog";
+import { BreaklineLayerPicker, TerrainLayerPicker } from "./CadTerrainLayerPicker";
 import { ScaleSelect } from "./CadTemplateDialog";
 
 /**
@@ -208,6 +213,13 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
   const [zone, setZone] = useState("23");
   const [hemisphere, setHemisphere] = useState<"N" | "S">("S");
   const [error, setError] = useState<string | null>(null);
+  // Camada de destino: vazio = PONTOS_TOPO; com pontos no desenho, o nome do arquivo sugere uma camada nova.
+  const [layerName, setLayerName] = useState("");
+  const [layerTouched, setLayerTouched] = useState(false);
+  const pointLayers = useMemo(() => terrainLayers(document).filter((layer) => layer.points > 0), [document]);
+  const target = useMemo(() => resolveSurveyLayer(document, layerName), [document, layerName]);
+  const targetLayer = document.layers.find((layer) => layer.id === target.id);
+  const targetPoints = pointLayers.find((layer) => layer.id === target.id)?.points ?? 0;
 
   const parsed = useMemo(() => {
     if (text.trim() === "") {
@@ -242,6 +254,11 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
       setText(await readSurveyTextFile(file));
       setFileName(file.name);
       setError(null);
+
+      // O desenho já tem um levantamento: o novo vai para uma camada com o nome do arquivo, salvo se a pessoa já escolheu.
+      if (!layerTouched && pointLayers.length > 0) {
+        setLayerName(file.name.replace(/\.[^.]*$/, "").replace(/[_]+/g, " ").trim().slice(0, 64));
+      }
     } catch (readError) {
       setError(readError instanceof Error ? readError.message : "Não foi possível ler o arquivo.");
     }
@@ -262,8 +279,14 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
       return;
     }
 
+    if (targetLayer?.locked === true) {
+      setError(`A camada ${target.name} está travada: destrave-a ou escolha outro nome.`);
+      return;
+    }
+
     const plan = planSurveyImport(document, parsed.points, {
       idPrefix: `pt_${crypto.randomUUID().slice(0, 8)}_`,
+      layerName,
       georeference: fallback,
       label,
       marker,
@@ -287,7 +310,7 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
       actions={(
         <>
           <button type="button" className="cad-cloud-btn" onClick={onClose}>Cancelar</button>
-          <button type="submit" className="cad-cloud-btn primary" disabled={parsed === null || parsed.points.length === 0}>
+          <button type="submit" className="cad-cloud-btn primary" disabled={parsed === null || parsed.points.length === 0 || targetLayer?.locked === true}>
             {parsed === null ? "Importar" : `Importar ${parsed.points.length} pontos`}
           </button>
         </>
@@ -302,6 +325,31 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
           <span>…ou cole as linhas aqui{fileName !== null ? ` (lido: ${fileName})` : ""}</span>
           <textarea className="cad-cloud-input" aria-label="Texto dos pontos" rows={3} value={text} placeholder="P1;7394000,5;333000,25;10,5;ARVORE" onChange={(event) => { setText(event.target.value); setFileName(null); }} />
         </label>
+
+        <label className="cad-modal-field">
+          <span>Camada de destino (um levantamento por camada)</span>
+          <input
+            className="cad-cloud-input"
+            aria-label="Camada de destino"
+            list="cad-survey-layers"
+            maxLength={64}
+            placeholder={DEFAULT_SURVEY_LAYER_NAME}
+            value={layerName}
+            onChange={(event) => { setLayerName(event.target.value); setLayerTouched(true); }}
+          />
+          <datalist id="cad-survey-layers">
+            {pointLayers.map((layer) => <option key={layer.id} value={layer.name} />)}
+          </datalist>
+        </label>
+        <div className="cad-template-hint" role="status" data-testid="survey-layer-hint">
+          {target.existing
+            ? targetPoints > 0
+              ? `A camada ${target.name} já tem ${targetPoints} ponto(s): os novos serão somados a eles. Para um levantamento separado, escolha outro nome.`
+              : `Os pontos entram na camada ${target.name}.`
+            : `Camada nova ${target.name}: o levantamento fica separado dos demais.`}
+          {targetLayer?.visible === false ? " A camada está oculta: os pontos não aparecerão na tela." : ""}
+          {targetLayer?.locked === true ? " A camada está travada." : ""}
+        </div>
 
         <div className="cad-modal-grid">
           <label className="cad-modal-field">
@@ -424,7 +472,17 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
     () => collectTerrainSource(document, cad.selectedEntityIds).vertices.length,
     [cad.selectedEntityIds, document]
   );
-  const allSource = useMemo(() => collectTerrainSource(document), [document]);
+  const [layerIds, setLayerIds] = useState<string[] | undefined>(undefined);
+  const [breaklineLayerIds, setBreaklineLayerIds] = useState<string[] | undefined>(undefined);
+  // Nome do conjunto de camadas de saída; null = o automático (o nome da camada, quando só há uma escolhida).
+  const [outputNameText, setOutputNameText] = useState<string | null>(null);
+  const terrainLayers = useMemo(
+    () => ({ ...(layerIds !== undefined ? { layerIds } : {}), ...(breaklineLayerIds !== undefined ? { breaklineLayerIds } : {}) }),
+    [breaklineLayerIds, layerIds]
+  );
+  const allSource = useMemo(() => collectTerrainSource(document, undefined, terrainLayers), [document, terrainLayers]);
+  const autoOutputName = layerIds !== undefined && layerIds.length === 1 ? document.layers.find((layer) => layer.id === layerIds[0])?.name ?? "" : "";
+  const outputName = outputNameText ?? autoOutputName;
   const range = useMemo(() => {
     const zs = allSource.vertices.map((vertex) => vertex.z);
     return zs.length === 0 ? null : { min: Math.min(...zs), max: Math.max(...zs) };
@@ -472,7 +530,7 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
     // Cede o quadro ao navegador para mostrar "Gerando…" antes do cálculo (a TIN de dezenas de milhares de pontos leva segundos).
     window.setTimeout(() => {
       try {
-        const source = collectTerrainSource(document, scope === "selected" ? cad.selectedEntityIds : undefined);
+        const source = scope === "selected" ? collectTerrainSource(document, cad.selectedEntityIds) : collectTerrainSource(document, undefined, terrainLayers);
         const tolerance = parseNumber(simplify);
         const edge = parseNumber(maxEdge);
         const angle = parseNumber(minAngle);
@@ -489,7 +547,8 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
           ...(useBoundary && boundary !== null ? { boundary } : {}),
           labels: { enabled: labelsOn, textHeight, spacing, decimals: Math.max(0, Math.min(4, Math.round(Number(decimals) || 0))), onlyMajor },
           drawTin,
-          idPrefix: `ct_${crypto.randomUUID().slice(0, 8)}_`
+          idPrefix: `ct_${crypto.randomUUID().slice(0, 8)}_`,
+          ...(outputName.trim() !== "" ? { outputName } : {})
         });
 
         if (plan.entities.length === 0) {
@@ -544,16 +603,23 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
     >
       <div className="cad-template-detail">
         <div className="cad-template-hint">
-          {allSource.vertices.length} pontos com cota no desenho{range !== null ? ` (Z de ${range.min.toFixed(2)} a ${range.max.toFixed(2)} m)` : ""}
+          {allSource.vertices.length} pontos com cota {layerIds !== undefined ? "nas camadas escolhidas" : "no desenho"}{range !== null ? ` (Z de ${range.min.toFixed(2)} a ${range.max.toFixed(2)} m)` : ""}
           {(allSource.breaklines?.length ?? 0) > 0 ? ` e ${allSource.breaklines!.length} linha(s) de quebra` : ""}.
           {allSource.vertices.length < 3 ? " Importe pontos topográficos (aba Topografia) antes de gerar." : ""}
         </div>
+        {scope === "all" && (allSource.notes ?? []).map((note) => <div key={note} className="cad-template-hint cad-terrain-warning" role="alert">{note}</div>)}
+        {scope === "all" && (
+          <>
+            <TerrainLayerPicker document={document} value={layerIds} onChange={setLayerIds} />
+            <BreaklineLayerPicker document={document} value={breaklineLayerIds} onChange={setBreaklineLayerIds} />
+          </>
+        )}
 
         <div className="cad-modal-grid">
           <label className="cad-modal-field">
             <span>Pontos usados</span>
             <select className="cad-cloud-input" aria-label="Pontos usados" value={scope} onChange={(event) => setScope(event.target.value as "all" | "selected")}>
-              <option value="all">Todos ({allSource.vertices.length})</option>
+              <option value="all">{layerIds !== undefined ? "Das camadas escolhidas" : "Todos"} ({allSource.vertices.length})</option>
               <option value="selected" disabled={selectedPoints < 3}>Selecionados ({selectedPoints})</option>
             </select>
           </label>
@@ -622,8 +688,91 @@ export function CadSurfaceDialog({ cad, onClose }: { cad: CadStore; onClose(): v
           <input type="checkbox" aria-label="Desenhar a TIN" checked={drawTin} onChange={(event) => setDrawTin(event.target.checked)} /> Desenhar também as arestas da malha de triângulos (camada TIN)
         </label>
         <label className="cad-template-check">
-          <input type="checkbox" aria-label="Substituir as curvas anteriores" checked={replace} onChange={(event) => setReplace(event.target.checked)} /> Substituir as curvas geradas antes (camadas CURVAS_*, TIN)
+          <input type="checkbox" aria-label="Substituir as curvas anteriores" checked={replace} onChange={(event) => setReplace(event.target.checked)} /> Substituir as curvas geradas antes neste conjunto (camadas CURVAS_*, TIN)
         </label>
+        <label className="cad-modal-field">
+          <span>Conjunto de camadas de saída (vazio = CURVAS_MESTRAS, CURVAS_INTERMEDIARIAS, CURVAS_COTAS, TIN)</span>
+          <input className="cad-cloud-input" aria-label="Conjunto de camadas de saída" maxLength={64} placeholder="ex.: LEV_ANTES" value={outputName} onChange={(event) => setOutputNameText(event.target.value)} />
+        </label>
+        {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
+      </div>
+    </Modal>
+  );
+}
+
+/** Camadas do levantamento de onde as cotas de nível e as declividades leem o terreno (vale para as próximas anotações). */
+export function CadTerrainLayersDialog({ cad, onClose }: { cad: CadStore; onClose(): void }) {
+  const document = cad.modelDocument;
+  const chosen = cad.terrainLayerIds.filter((id) => document.layers.some((layer) => layer.id === id));
+
+  return (
+    <Modal
+      title="Terreno das cotas e declividades"
+      className="cad-template-modal"
+      onCancel={onClose}
+      onSubmit={onClose}
+      actions={<button type="submit" className="cad-cloud-btn primary" data-autofocus>Fechar</button>}
+    >
+      <div className="cad-template-detail">
+        <p className="cad-template-hint">
+          A cota de nível e a declividade lidas do terreno usam só os pontos e as curvas das camadas marcadas, e guardam essa escolha: ao atualizar as cotas ou mover a anotação, a leitura continua no mesmo levantamento. A escolha vale para as próximas anotações desta sessão.
+        </p>
+        <TerrainLayerPicker document={document} value={chosen.length > 0 ? chosen : undefined} onChange={(next) => cad.setTerrainLayerIds(next ?? [])} legend="Camadas lidas pelas anotações" />
+      </div>
+    </Modal>
+  );
+}
+
+/** Exportar os pontos em CSV: os selecionados ou os das camadas escolhidas (um levantamento por arquivo). */
+export function CadSurveyExportDialog({ cad, onClose }: { cad: CadStore; onClose(): void }) {
+  const document = cad.modelDocument;
+  const selectedPoints = useMemo(() => document.entities.filter((entity) => entity.type === "point" && cad.selectedEntityIds.includes(entity.id)).map((entity) => entity.id), [cad.selectedEntityIds, document]);
+  const [layerIds, setLayerIds] = useState<string[] | undefined>(undefined);
+  const [scope, setScope] = useState<"layers" | "selected">(selectedPoints.length > 0 ? "selected" : "layers");
+  const [error, setError] = useState<string | null>(null);
+  const points = useMemo(
+    () => (scope === "selected" ? surveyPointsOfDocument(document, selectedPoints) : surveyPointsOfDocument(document, undefined, layerIds)),
+    [document, layerIds, scope, selectedPoints]
+  );
+  const name = layerIds !== undefined && layerIds.length === 1 ? document.layers.find((layer) => layer.id === layerIds[0])?.name : undefined;
+
+  const submit = () => {
+    if (points.length === 0) {
+      setError("Nenhum ponto com estas escolhas.");
+      return;
+    }
+
+    if (document.georeference === undefined) {
+      setError("O desenho não tem georreferência: defina-a (Topografia → Georref.) para exportar E/N reais.");
+      return;
+    }
+
+    downloadSurveyPointsCsv(points, name !== undefined && scope === "layers" ? `pontos-${name.replace(/[^A-Za-z0-9_-]+/g, "_")}.csv` : undefined);
+    onClose();
+  };
+
+  return (
+    <Modal
+      title="Exportar pontos em CSV"
+      className="cad-template-modal"
+      onCancel={onClose}
+      onSubmit={submit}
+      actions={(
+        <>
+          <button type="button" className="cad-cloud-btn" onClick={onClose}>Cancelar</button>
+          <button type="submit" className="cad-cloud-btn primary" disabled={points.length === 0}>{`Exportar ${points.length} ponto(s)`}</button>
+        </>
+      )}
+    >
+      <div className="cad-template-detail">
+        <label className="cad-modal-field">
+          <span>Pontos exportados</span>
+          <select className="cad-cloud-input" aria-label="Pontos exportados" value={scope} onChange={(event) => setScope(event.target.value as "layers" | "selected")}>
+            <option value="layers">Das camadas marcadas (ou todas)</option>
+            <option value="selected" disabled={selectedPoints.length === 0}>Selecionados ({selectedPoints.length})</option>
+          </select>
+        </label>
+        {scope === "layers" && <TerrainLayerPicker document={document} value={layerIds} onChange={setLayerIds} legend="Camadas dos pontos" hint="Nenhuma marcada: saem os pontos de todas as camadas." />}
         {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
       </div>
     </Modal>
@@ -653,6 +802,10 @@ export function CadSurveyDialogs({ cad, onImported }: { cad: CadStore; onImporte
       return <CadCoordinateTableDialog cad={cad} onClose={close} />;
     case "surfaceVolume":
       return <CadSurfaceVolumeDialog cad={cad} onClose={close} />;
+    case "terrain":
+      return <CadTerrainLayersDialog cad={cad} onClose={close} />;
+    case "exportPoints":
+      return <CadSurveyExportDialog cad={cad} onClose={close} />;
   }
 }
 

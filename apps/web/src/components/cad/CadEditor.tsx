@@ -1,4 +1,4 @@
-import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, modelToUtm, surveyPointsOfDocument, type CadDocument } from "@cad-web/cad-core";
+import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, modelToUtm, surveyPointsOfDocument, terrainLayers, type CadDocument } from "@cad-web/cad-core";
 import type { DxfUnitlessUnit } from "@cad-web/cad-io";
 import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -351,7 +351,10 @@ export function CadEditor() {
           const selected = cad.selectedEntityIds.length > 0 ? surveyPointsOfDocument(cad.modelDocument, cad.selectedEntityIds) : [];
           const points = selected.length > 0 ? selected : surveyPointsOfDocument(cad.modelDocument);
 
-          if (points.length === 0) {
+          // Vários levantamentos no desenho: a pessoa escolhe qual exportar.
+          if (selected.length === 0 && terrainLayers(cad.modelDocument).filter((layer) => layer.points > 0).length > 1) {
+            cad.openSurveyDialog("exportPoints");
+          } else if (points.length === 0) {
             window.alert("Nenhum ponto topográfico com cota no desenho. Importe pontos antes.");
           } else if (cad.modelDocument.georeference === undefined) {
             window.alert("O desenho não tem georreferência: defina-a (Topografia → Georref.) para exportar E/N reais.");
