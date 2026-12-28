@@ -95,4 +95,29 @@ describe("volume entre superfícies no desenho", () => {
     ]);
     expect(surveyPointLayers(createEmptyDocument("vazio"))).toEqual([]);
   });
+
+  it("calcula levantamentos grandes sem estourar a pilha (sem área escolhida)", () => {
+    const base = createEmptyDocument("grande");
+    const layers: CadLayer[] = [
+      ...base.layers,
+      { id: "antes", name: "ANTES", color: "#fff", visible: true, locked: false, order: 1 },
+      { id: "depois", name: "DEPOIS", color: "#fff", visible: true, locked: false, order: 2 }
+    ];
+    const entities: CadEntity[] = [];
+
+    for (let i = 0; i < 150; i++) {
+      for (let j = 0; j < 150; j++) {
+        const position = { x: i * 1000, y: j * 1000 };
+
+        entities.push({ id: `a${i}_${j}`, type: "point", layerId: "antes", position, elevation: 10 });
+        entities.push({ id: `d${i}_${j}`, type: "point", layerId: "depois", position, elevation: 11 });
+      }
+    }
+
+    const plan = planSurfaceVolume({ ...base, layers, entities }, { ...request, drawTable: true });
+
+    // 149 m × 149 m com 1 m de diferença.
+    expect(plan.report!.result.fill).toBeCloseTo(149 * 149, 3);
+    expect(plan.entities.some((entity) => entity.type === "text")).toBe(true);
+  }, 60_000);
 });

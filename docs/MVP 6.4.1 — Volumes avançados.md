@@ -58,6 +58,18 @@ Fecha os limites do MVP 6.4 para uso em produção: **correção de curvatura (P
 - `apps/web`: `earthworkForm.test.ts`, `surfaceVolumeSettings.test.ts`.
 - E2E (`e2e/volumes.spec.ts`, Chromium): volume entre dois levantamentos (40 000 m³ exatos), CSV, desenhar e desfazer; alinhamento com curvatura, duas camadas, transporte, erro de formato num limite, salvar e reabrir. Qualquer erro de console reprova.
 
+## Desempenho (medido)
+
+Levantamentos sintéticos de pontos espalhados (cota ondulada), no `vite-node`, uma máquina de desenvolvimento, tudo no mesmo fio de execução:
+
+| Pontos por superfície | Terreno × terreno (com curvas de espessura e quadro) | Alinhamento (prismoidal, curvatura e transporte) |
+| --------------------- | ----------------------------------------------------- | ------------------------------------------------ |
+| 5 000                 | 0,4 s                                                 | 0,04 s (355 m)                                   |
+| 20 000                | 1,0 s                                                 | 0,1 s (705 m)                                    |
+| 60 000                | 3,7 s                                                 | 0,5 s (1 225 m)                                  |
+
+O terreno × terreno roda no fio principal: com dezenas de milhares de pontos a tela fica parada por alguns segundos enquanto aparece "Calculando…". Esta medição achou e corrigiu um estouro de pilha na caixa do desenho (`Math.min(...lista)` com listas muito grandes), coberto por teste com 22 500 pontos por superfície.
+
 ## Limites conhecidos
 
 - **Não conferido** contra Civil 3D (ou outro software de referência) nem com dados de campo reais.
@@ -66,4 +78,5 @@ Fecha os limites do MVP 6.4 para uso em produção: **correção de curvatura (P
 - **Transporte**: só compensação longitudinal (sem transversal); as linhas automáticas em degraus são uma heurística e podem diferir da escolha de quem projeta (use as manuais); uma distância única para bota-fora e outra para jazida; sem classes de transporte nem custos (só m³ e m³·m).
 - **Talude aberto**: além da faixa máxima ou do fim do levantamento o volume continua subestimado (avisado, com o motivo, na janela, no CSV e no quadro). "Prolongar na horizontal" é uma **estimativa**, nunca dado de campo.
 - **Terreno × terreno**: cada superfície é um conjunto de pontos de camadas (um levantamento por camada) mais, se pedido, as linhas de quebra do desenho (as mesmas nas duas, quando marcadas); o resultado é desenhado, não fica guardado como objeto do documento (refazer substitui); sem divisão por material; a janela não expõe os filtros de aresta máxima e ângulo mínimo que o kernel aceita; fora da área comum às duas malhas não há volume.
+- O terreno × terreno não roda em Web Worker: levantamentos de 60 mil pontos ou mais seguram a tela por alguns segundos.
 - Testado no Chromium (headless); impressora e outros navegadores não.

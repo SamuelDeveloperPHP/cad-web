@@ -76,7 +76,13 @@ export type HaulResult = Readonly<{
 
 type RawLobe = { from: number; to: number; level: number; sign: 1 | -1; peak: number; peakStation: number; area: number };
 
-const epsilonFor = (points: ReadonlyArray<MassPoint>): number => 1e-9 * Math.max(1, ...points.map((point) => Math.abs(point.mass)));
+const epsilonFor = (points: ReadonlyArray<MassPoint>): number => {
+  let largest = 1;
+
+  for (const point of points) largest = Math.max(largest, Math.abs(point.mass));
+
+  return 1e-9 * largest;
+};
 
 function massAt(points: ReadonlyArray<MassPoint>, station: number): number {
   if (station <= points[0]!.station) return points[0]!.mass;
