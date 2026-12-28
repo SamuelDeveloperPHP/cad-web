@@ -6,7 +6,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # As branches de funcionalidade também rodam o CI, para validar antes do merge.
+    branches: [main, "feature/**"]
   pull_request:
 
 concurrency:
@@ -74,3 +75,37 @@ jobs:
             echo "::error::cad-dwg importa pacote proibido"; exit 1
           fi
           echo "Fronteiras de pacote respeitadas."
+
+  e2e:
+    name: Testes ponta a ponta
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instala dependências
+        run: npm ci --no-audit --no-fund
+
+      - name: Instala o Chromium do Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Testes ponta a ponta (app compilado, API e banco em memória)
+        run: npm run test:e2e
+
+      - name: Guarda o relatório quando falha
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
