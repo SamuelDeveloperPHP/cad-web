@@ -20,6 +20,9 @@
       "path": "packages/cad-library"
     },
     {
+      "path": "packages/cad-dwg"
+    },
+    {
       "path": "apps/web"
     },
     {

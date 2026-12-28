@@ -17,6 +17,12 @@
       "@cad-web/cad-tools": [
         "packages/cad-tools/src/index.ts"
       ],
+      "@cad-web/cad-dwg": [
+        "packages/cad-dwg/src/index.ts"
+      ],
+      "@cad-web/cad-dwg/node": [
+        "packages/cad-dwg/src/node.ts"
+      ],
       "@cad-web/cad-io": [
         "packages/cad-io/src/index.ts"
       ],
