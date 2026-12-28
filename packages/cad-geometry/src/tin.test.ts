@@ -79,19 +79,22 @@ describe("buildTin", () => {
     const vertices = randomPoints(500, 7);
     const tin = buildTin(vertices);
     let total = 0;
+    let violations = 0;
 
     for (let t = 0; t < tinTriangleCount(tin); t++) {
       const [a, b, c] = tinTriangle(tin, t);
       total += triangleArea(a, b, c);
 
-      // Nenhum outro vértice pode ficar dentro do círculo circunscrito.
+      // Nenhum outro vértice pode ficar dentro do círculo circunscrito. A conferência é contada e verificada uma
+      // vez só: um expect por par triângulo-vértice (quase 500 mil) estourava o prazo do teste.
       for (const p of vertices) {
-        if (p !== a && p !== b && p !== c) {
-          expect(circumcircleContains(a, b, c, p)).toBe(false);
+        if (p !== a && p !== b && p !== c && circumcircleContains(a, b, c, p)) {
+          violations += 1;
         }
       }
     }
 
+    expect(violations).toBe(0);
     expect(total).toBeCloseTo(hullArea(vertices, tin.hull), 3);
     // Euler: 2n − 2 − h triângulos.
     expect(tinTriangleCount(tin)).toBe(2 * vertices.length - 2 - tin.hull.length);
