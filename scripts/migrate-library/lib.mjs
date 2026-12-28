@@ -10,7 +10,7 @@ import { convertDwgToDxf } from "@cad-web/cad-dwg";
 import { loadDwgFromDisk } from "@cad-web/cad-dwg/node";
 import { LIBRARY_DISCIPLINES, blockLibraryFileName, convertDwgInputs, formatMigrationReport, migrateDxfFiles, serializeBlockLibrary } from "@cad-web/cad-library";
 
-export const USAGE = `Uso: node scripts/migrate-library/migrate-library.mjs <pasta-de-origem> --out <pasta-de-saida> [opções]
+export const USAGE = `Uso: npm run migrate:library -- <pasta-de-origem> --out <pasta-de-saida> [opções]
 
 Converte os arquivos DWG e DXF de uma pasta em bibliotecas .cadlib.json.
 Cada pasta de primeiro nível vira uma biblioteca; as subpastas viram categorias.
