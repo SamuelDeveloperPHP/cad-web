@@ -22,6 +22,7 @@ import { CadStatusBar } from "./CadStatusBar";
 import { CadTopMenu } from "./CadTopMenu";
 import { CadCloudPanel } from "./CadCloudPanel";
 import { initialAccessLink } from "../../services/accessLink";
+import { describeDrawingImport } from "../../services/importReport";
 import { CadAttributeDialogs } from "./CadBlockPanel";
 import { CadSheetDialog } from "./CadSheetDialog";
 import { CadPlotDialog } from "./CadPlotDialog";
@@ -140,7 +141,7 @@ export function CadEditor() {
   // Abre um DWG ou DXF. Sem unidade declarada no arquivo, pergunta antes e lê de novo com a resposta.
   // `chosenUnit` vale mesmo que o arquivo declare outra.
   const importDrawing = async (file: File, chosenUnit?: DxfUnitlessUnit): Promise<void> => {
-    setDxfReport({ title: `Reading ${file.name}…`, error: false, lines: [] });
+    setDxfReport({ title: `Lendo ${file.name}…`, error: false, lines: [] });
 
     try {
       const { document, report, dwg } = await readDrawingFile(file, chosenUnit);
@@ -164,20 +165,13 @@ export function CadEditor() {
         return;
       }
 
-      const skipped = Object.entries(report.skipped).map(([type, count]) => `${count} × ${type}`);
       setDxfReport({
-        title: `${dwg === null ? "DXF" : "DWG"} imported: ${file.name}`,
+        ...describeDrawingImport(file.name, report, dwg),
         error: false,
-        lines: [
-          `${report.entities} objects, ${report.blocks} blocks, ${report.layers} layers (units: ${report.sourceUnit}${report.scaleToMillimeters === 1 ? "" : `, ×${report.scaleToMillimeters} to mm`}).`,
-          ...(dwg === null ? [] : [`DWG version: AutoCAD ${dwg.release}.`, ...dwg.warnings]),
-          ...(skipped.length > 0 ? [`Ignored: ${skipped.join(", ")}.`] : []),
-          ...report.warnings
-        ],
         ...(source === null ? {} : { imported: { source, document } })
       });
     } catch (error) {
-      setDxfReport({ title: "Import failed", error: true, lines: [error instanceof Error ? error.message : "Unexpected error while reading the file."] });
+      setDxfReport({ title: "Falha na importação", error: true, lines: [error instanceof Error ? error.message : "Erro inesperado ao ler o arquivo."] });
     }
   };
 
@@ -526,7 +520,7 @@ export function CadEditor() {
         <aside className={`cad-import-report ${dxfReport.error ? "error" : ""}`} role="status" aria-live="polite">
           <div className="cad-import-report-title">
             <strong>{dxfReport.title}</strong>
-            <button type="button" onClick={() => setDxfReport(null)} aria-label="Close import report">×</button>
+            <button type="button" onClick={() => setDxfReport(null)} aria-label="Fechar o resumo">×</button>
           </div>
           {dxfReport.lines.map((line) => <p key={line}>{line}</p>)}
           {dxfReport.imported !== undefined && (

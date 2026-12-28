@@ -34,7 +34,7 @@ describe("HATCH do DXF", () => {
     expect(area(hatch)).toBeCloseTo(100, 6);
     // Y invertido: o quadrado fica acima do eixo X na tela (Y negativo no documento).
     expect(Math.min(...hatch.loops[0]!.points.map((point) => point.y))).toBeCloseTo(-10, 6);
-    expect(report.warnings.join(" ")).not.toContain("outline");
+    expect(report.warnings.join(" ")).not.toContain("contorno");
   });
 
   it("padrão ANSI31 com escala e ângulo reconhecidos na biblioteca", () => {
@@ -178,7 +178,7 @@ describe("HATCH do DXF", () => {
     const { document, report } = parseDxfDocumentWithReport(dxf([0, "HATCH"], [8, "0"], [2, "SOLID"], [70, 1]));
 
     expect(document.entities).toHaveLength(0);
-    expect(report.skipped["HATCH (without boundary)"]).toBe(1);
+    expect(report.skipped["HATCH (sem contorno)"]).toBe(1);
   });
 });
 

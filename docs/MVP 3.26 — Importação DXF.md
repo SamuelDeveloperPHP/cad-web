@@ -40,6 +40,8 @@ Ignoradas e contadas no relatório: `POINT`, `XLINE`, `RAY`, `ATTRIB`/`ATTDEF` (
 - Botão **Imp DXF** também na faixa de arquivo do ribbon: escolhe o `.dxf`, importa, **enquadra o desenho** e mostra um resumo dispensável (objetos, blocos, camadas, unidade e fator para mm, tipos ignorados e avisos). Erros aparecem no mesmo painel.
 - A importação substitui o desenho atual, como a importação de JSON e SVG (sem undo).
 
+- O resumo, os avisos e os erros da importação são em português (os nomes de tipos do DXF, como `RAY` ou `HATCH`, ficam como no arquivo). Os avisos do leitor de DWG vêm da biblioteca de terceiros em inglês e aparecem identificados assim. O texto do desenho não é traduzido.
+
 ## Arquivos
 
 - `packages/cad-io/src/dxf.ts` (leitura de grupos, seções, conversão e API `parseDxfDocument`, `parseDxfDocumentWithReport`, `decodeDxfBytes`, `DxfImportError`), `dxfColors.ts` (ACI e true color), `dxfText.ts` (códigos especiais e MTEXT), `dxfNurbs.ts` (Cox–de Boor racional). Testes: `dxf.test.ts` (23).

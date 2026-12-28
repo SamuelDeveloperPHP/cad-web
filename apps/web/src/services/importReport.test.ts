@@ -1,0 +1,30 @@
+import { parseDxfDocumentWithReport } from "@cad-web/cad-io";
+import { describe, expect, it } from "vitest";
+import { describeDrawingImport } from "./importReport";
+
+const DXF = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "0", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES",
+  "0", "LINE", "8", "0", "10", "0", "20", "0", "11", "1", "21", "0", "0", "RAY", "8", "0", "0", "ENDSEC", "0", "EOF"].join("\n");
+
+describe("resumo da importação", () => {
+  it("sai em português, com unidade, fator, ignorados e avisos", () => {
+    const { report } = parseDxfDocumentWithReport(DXF, { unitlessUnit: "m" });
+
+    expect(describeDrawingImport("casa.dxf", report, null)).toEqual({
+      title: "DXF importado: casa.dxf",
+      lines: [
+        "1 objeto, 0 blocos, 1 camada (unidade: metros, ×1.000 para mm).",
+        "Ignorados ou simplificados: 1 × RAY.",
+        "O arquivo não declara a unidade ($INSUNITS); unidade escolhida: metros."
+      ]
+    });
+  });
+
+  it("no DWG mostra a versão e identifica os avisos do leitor", () => {
+    const { report } = parseDxfDocumentWithReport(DXF);
+    const summary = describeDrawingImport("casa.dwg", report, { release: "2004-2006", warnings: ["Unsupported object"] });
+
+    expect(summary.title).toBe("DWG importado: casa.dwg");
+    expect(summary.lines).toContain("Versão do DWG: AutoCAD 2004-2006.");
+    expect(summary.lines).toContain("Aviso do leitor de DWG (em inglês): Unsupported object");
+  });
+});

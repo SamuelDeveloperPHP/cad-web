@@ -1,4 +1,4 @@
-import type { DxfUnitlessUnit } from "@cad-web/cad-io";
+import { describeDxfUnit, type DxfUnitlessUnit } from "@cad-web/cad-io";
 import { useEffect, useState } from "react";
 
 const UNIT_STORAGE_KEY = "cad-web.importUnit";
@@ -14,11 +14,6 @@ const UNITS: ReadonlyArray<Readonly<{ unit: DxfUnitlessUnit; label: string; symb
 
 // Milímetros por unidade e o nome, em português, da unidade que o arquivo declara.
 const UNIT_MM: Readonly<Record<DxfUnitlessUnit, number>> = { mm: 1, cm: 10, dm: 100, m: 1000, in: 25.4, ft: 304.8 };
-const DECLARED_NAMES: Readonly<Record<string, string>> = {
-  inches: "polegadas", feet: "pés", millimeters: "milímetros", centimeters: "centímetros", meters: "metros",
-  decimeters: "decímetros", kilometers: "quilômetros", miles: "milhas", yards: "jardas"
-};
-
 export type ImportUnitSource = Readonly<{
   file: File;
   // Tamanho do desenho nas unidades do próprio arquivo.
@@ -77,7 +72,7 @@ export function CadImportUnitDialog(props: CadImportUnitDialogProps) {
         <p>
           {declaredUnit === null
             ? `O arquivo ${file.name} não informa a unidade.`
-            : `O arquivo ${file.name} informa ${DECLARED_NAMES[declaredUnit] ?? declaredUnit}. Se o desenho foi feito em outra unidade, escolha a certa.`}{" "}
+            : `O arquivo ${file.name} informa ${describeDxfUnit(declaredUnit)}. Se o desenho foi feito em outra unidade, escolha a certa.`}{" "}
           O desenho mede {format(width)} × {format(height)} unidades.
         </p>
 
