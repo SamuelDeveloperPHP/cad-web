@@ -41,14 +41,14 @@ function parseInWorker(request: DocumentParseRequest, transfer: Transferable[]):
 }
 
 // DWG ou DXF, reconhecidos pelo conteúdo. A decodificação do texto do DXF é feita pelo importador.
-export async function parseDrawingBuffer(buffer: ArrayBuffer, documentId: string, unitlessUnit?: DxfUnitlessUnit): Promise<DrawingImportResult> {
+export async function parseDrawingBuffer(buffer: ArrayBuffer, documentId: string, forcedUnit?: DxfUnitlessUnit): Promise<DrawingImportResult> {
   if (typeof Worker === "undefined") {
     const { readDrawing } = await import("./readDrawing");
-    return readDrawing(new Uint8Array(buffer), { documentId, unitlessUnit });
+    return readDrawing(new Uint8Array(buffer), { documentId, forcedUnit });
   }
 
   // O buffer é transferido (sem cópia) para o worker.
-  const { document, report, dwg } = await parseInWorker({ kind: "drawing", buffer, documentId, unitlessUnit }, [buffer]);
+  const { document, report, dwg } = await parseInWorker({ kind: "drawing", buffer, documentId, forcedUnit }, [buffer]);
 
   if (report === null) {
     throw new Error("The drawing import worker returned no report.");

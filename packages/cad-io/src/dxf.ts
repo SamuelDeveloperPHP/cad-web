@@ -68,6 +68,8 @@ export type DxfImportReport = Readonly<{
   scaleToMillimeters: number;
   // false quando o arquivo não declara $INSUNITS: vale a unidade de `unitlessUnit`, ou milímetros.
   unitDeclared: boolean;
+  // Nome da unidade que o arquivo declara, mesmo quando outra foi imposta; null sem declaração.
+  declaredUnit: string | null;
 }>;
 
 export type DxfImportResult = Readonly<{ document: CadDocument; report: DxfImportReport }>;
@@ -77,7 +79,13 @@ export type DxfUnitlessUnit = "mm" | "cm" | "dm" | "m" | "in" | "ft";
 
 const UNITLESS_CODES: Readonly<Record<DxfUnitlessUnit, number>> = { mm: 4, cm: 5, dm: 14, m: 6, in: 1, ft: 2 };
 
-export type DxfImportOptions = Readonly<{ documentId?: string; unitlessUnit?: DxfUnitlessUnit | undefined }>;
+export type DxfImportOptions = Readonly<{
+  documentId?: string;
+  // Unidade dos arquivos que não declaram a sua.
+  unitlessUnit?: DxfUnitlessUnit | undefined;
+  // Unidade imposta, mesmo que o arquivo declare outra (desenho feito em milímetros que se diz em polegadas).
+  forcedUnit?: DxfUnitlessUnit | undefined;
+}>;
 
 // ------------------------------------------------------------------------------------------------
 // Leitura dos grupos
@@ -1680,13 +1688,17 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
 
   const unitCode = readHeaderInteger(groups, sections.get("HEADER"), "$INSUNITS") ?? 0;
   const declared = UNIT_TO_MM[unitCode];
-  const unit = declared ?? (options.unitlessUnit !== undefined ? UNIT_TO_MM[UNITLESS_CODES[options.unitlessUnit]] : undefined);
+  const unitOf = (name: DxfUnitlessUnit | undefined) => (name === undefined ? undefined : UNIT_TO_MM[UNITLESS_CODES[name]]);
+  const forced = unitOf(options.forcedUnit);
+  const unit = forced ?? declared ?? unitOf(options.unitlessUnit);
   const scale = unit?.factor ?? 1;
   const converter = new DxfConverter(scale, DISPLAY_UNIT_MM[unit?.display ?? "mm"] / scale);
 
   if (declared === undefined) {
     const reason = unitCode === 0 ? "The file does not declare its units ($INSUNITS)" : `Unknown $INSUNITS ${unitCode}`;
-    converter.warn(`${reason}; ${unit?.name ?? "millimeters"} ${options.unitlessUnit !== undefined ? "chosen" : "assumed"}.`);
+    converter.warn(`${reason}; ${unit?.name ?? "millimeters"} ${forced !== undefined || options.unitlessUnit !== undefined ? "chosen" : "assumed"}.`);
+  } else if (forced !== undefined && forced.factor !== declared.factor) {
+    converter.warn(`The file declares ${declared.name}; ${forced.name} chosen.`);
   }
 
   const tables = sections.get("TABLES");
@@ -1821,7 +1833,8 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
       warnings: converter.warningList,
       sourceUnit: unit?.name ?? "unspecified",
       scaleToMillimeters: scale,
-      unitDeclared: declared !== undefined
+      unitDeclared: declared !== undefined,
+      declaredUnit: declared?.name ?? null
     }
   };
 }

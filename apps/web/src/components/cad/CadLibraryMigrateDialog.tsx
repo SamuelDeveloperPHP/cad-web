@@ -29,6 +29,7 @@ export function LibraryMigrateDialog({ onClose }: { onClose(message: string | nu
   const [libraryName, setLibraryName] = useState("");
   const [discipline, setDiscipline] = useState<string>("");
   const [unit, setUnit] = useState<MigrationUnit | "">("");
+  const [overrideUnit, setOverrideUnit] = useState(false);
   const [replace, setReplace] = useState(true);
   const [publish, setPublish] = useState(false);
   const [visibility, setVisibility] = useState<LibraryVisibility>("tenant");
@@ -41,14 +42,15 @@ export function LibraryMigrateDialog({ onClose }: { onClose(message: string | nu
   // Mudou uma opção depois da análise: o resultado mostrado já não vale.
   useEffect(() => {
     setStale(true);
-  }, [mode, grouping, libraryName, discipline, unit]);
+  }, [mode, grouping, libraryName, discipline, unit, overrideUnit]);
 
   const options = (): MigrationOptions => ({
     mode,
     grouping,
     ...(libraryName.trim() !== "" ? { libraryName: libraryName.trim() } : {}),
     ...(discipline !== "" ? { discipline: discipline as LibraryDiscipline } : {}),
-    ...(unit !== "" ? { assumeUnit: unit } : {})
+    ...(unit !== "" ? { assumeUnit: unit } : {}),
+    ...(overrideUnit ? { forceUnit: unit === "" ? "mm" : unit } : {})
   });
 
   const pick = async (list: FileList | null): Promise<void> => {
@@ -187,6 +189,10 @@ export function LibraryMigrateDialog({ onClose }: { onClose(message: string | nu
             <option value="m">Metros</option>
             <option value="in">Polegadas</option>
           </select>
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+          <input type="checkbox" checked={overrideUnit} onChange={(event) => setOverrideUnit(event.target.checked)} />
+          Usar essa unidade também nos arquivos que declaram outra
         </label>
 
         {error !== "" && <div role="alert" style={{ color: "#f87171", fontSize: 12 }}>{error}</div>}

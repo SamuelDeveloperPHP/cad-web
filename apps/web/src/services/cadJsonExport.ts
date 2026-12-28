@@ -56,8 +56,8 @@ export async function readCadDocumentFile(file: File): Promise<CadDocument> {
 }
 
 // DWG ou DXF; a análise roda em um Worker (ver documentParser).
-export async function readDrawingFile(file: File, unitlessUnit?: DxfUnitlessUnit): Promise<DrawingImportResult> {
-  return parseDrawingBuffer(await file.arrayBuffer(), `dxf_${Date.now()}`, unitlessUnit);
+export async function readDrawingFile(file: File, forcedUnit?: DxfUnitlessUnit): Promise<DrawingImportResult> {
+  return parseDrawingBuffer(await file.arrayBuffer(), `dxf_${Date.now()}`, forcedUnit);
 }
 
 export async function readSvgDocumentFile(file: File): Promise<CadDocument> {

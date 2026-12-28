@@ -187,6 +187,25 @@ describe("unidade de arquivos sem $INSUNITS", () => {
   });
 });
 
+describe("unidade imposta na importação", () => {
+  const source = dxf({ dimStyles: standardStyle, entities: "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n230\n21\n0\n" }).replace("$INSUNITS\n70\n4", "$INSUNITS\n70\n1");
+
+  it("substitui a unidade declarada e relata a do arquivo", () => {
+    const declared = parseDxfDocumentWithReport(source);
+    const forced = parseDxfDocumentWithReport(source, { forcedUnit: "mm" });
+
+    expect(declared.document.entities[0]).toMatchObject({ end: { x: 230 * 25.4 } });
+    expect(forced.document.entities[0]).toMatchObject({ end: { x: 230 } });
+    expect(forced.report).toMatchObject({ sourceUnit: "millimeters", scaleToMillimeters: 1, unitDeclared: true, declaredUnit: "inches" });
+    expect(forced.report.warnings).toContain("The file declares inches; millimeters chosen.");
+    expect(declared.report.warnings.join(" ")).not.toContain("chosen");
+  });
+
+  it("não relata troca quando a unidade escolhida é a declarada", () => {
+    expect(parseDxfDocumentWithReport(source, { forcedUnit: "in" }).report.warnings.join(" ")).not.toContain("chosen");
+  });
+});
+
 describe("estilo de cota corrente ($DIMSTYLE)", () => {
   it("uma cota nova nasce no estilo corrente do arquivo; sem ele, no Standard", () => {
     const table = `${standardStyle}`;

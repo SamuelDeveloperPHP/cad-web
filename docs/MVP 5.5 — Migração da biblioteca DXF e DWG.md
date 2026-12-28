@@ -11,7 +11,7 @@ O DWG é um formato binário proprietário e não é lido pelo CAD-WEB. Como no 
 - `migrateDxfFiles(inputs, options)` → `{ libraries, report }`; nunca lança por causa de um arquivo: ele vira "erro" no relatório e os demais seguem. `extractLibraryBlocks` lê um DXF.
 - **Duas formas de biblioteca**: prancha com BLOCK/ENDBLK (cada bloco é um símbolo, com os aninhados como dependências) e um arquivo por símbolo (o desenho inteiro vira um bloco com o nome do arquivo; `$INSBASE` vira o ponto base). Modo `auto` | `blocks` | `file`; no auto, arquivo com blocos e objetos soltos avisa.
 - **Camadas**: a biblioteca não leva camadas; cada objeto passa a herdar a camada da inserção e leva a cor que a camada dava (branco/preto ficam "da camada/tema"). Objetos em camada oculta ou congelada não migram (avisado). Cotas viram linhas e texto. Atributos (ATTDEF) são mantidos e o bloco ganha a etiqueta `atributos`.
-- **Unidade**: o DXF com unidade declarada é convertido para mm pelo importador; arquivo sem unidade pode ser assumido em cm/m/pol (`assumeUnit`), escalando geometria e ponto base.
+- **Unidade**: o DXF com unidade declarada é convertido para mm pelo importador; arquivo sem unidade pode ser assumido em cm/m/pol (`assumeUnit`), escalando geometria e ponto base. Quando a declaração do arquivo está errada, `forceUnit` impõe a unidade a todos (`--force-unit` na linha de comando; no app, "Usar essa unidade também nos arquivos que declaram outra").
 - **Organização**: uma biblioteca por pasta de primeiro nível (ou uma só, `grouping: "single"`); subpastas viram a categoria (prancha com vários símbolos acrescenta o nome do arquivo); disciplina deduzida das palavras das pastas (elétrica/hidráulica/mecânica/civil/geral) ou forçada; etiquetas das pastas, do arquivo e do título; descrição "Migrado de <caminho>".
 - **Qualidade**: mesmo símbolo repetido em outro arquivo é descartado, nome igual com conteúdo diferente é renomeado (`NOME_2`); ids de entidade renumerados (o mesmo símbolo gera o mesmo JSON, independente de handles e da ordem de entrada); biblioteca acima de 5 000 blocos é dividida em partes; bloco inválido é isolado em vez de derrubar o lote. Ids das bibliotecas `migrada.<nome>`: migrar de novo a mesma pasta substitui em vez de duplicar.
 - `formatMigrationReport` gera o texto do relatório.
@@ -21,7 +21,7 @@ O DWG é um formato binário proprietário e não é lido pelo CAD-WEB. Como no 
 ```
 npm run build   # ou npx tsc -b (os pacotes precisam estar compilados)
 npm run migrate:library -- <pasta> --out <saida> [--mode auto|blocks|file] [--group folder|single] [--name N]
-    [--discipline eletrica|hidraulica|mecanica|civil|geral] [--unit mm|cm|m|in] [--version 1.0.0]
+    [--discipline eletrica|hidraulica|mecanica|civil|geral] [--unit mm|cm|m|in] [--force-unit mm|cm|m|in] [--version 1.0.0]
     [--oda <ODAFileConverter>] [--publish <url> [--visibility tenant|private] [--update]] [--dry-run]
 ```
 

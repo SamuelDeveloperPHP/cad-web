@@ -52,6 +52,8 @@ export type MigrationOptions = Readonly<{
   idPrefix?: string;
   // Unidade assumida para arquivos sem $INSUNITS (o padrão do DXF sem unidade é milímetro).
   assumeUnit?: MigrationUnit;
+  // Unidade imposta a todos os arquivos, mesmo aos que declaram outra (declaração errada).
+  forceUnit?: MigrationUnit;
 }>;
 
 export type MigrationFileStatus = "migrated" | "empty" | "failed" | "needs-conversion" | "ignored";
@@ -292,9 +294,9 @@ export async function convertDwgInputs(inputs: ReadonlyArray<MigrationInput>, co
 export function extractLibraryBlocks(
   source: string | Uint8Array,
   fileName: string,
-  options: Readonly<{ mode?: MigrationMode; assumeUnit?: MigrationUnit }> = {}
+  options: Readonly<{ mode?: MigrationMode; assumeUnit?: MigrationUnit; forceUnit?: MigrationUnit }> = {}
 ): FileExtraction {
-  const { document, report } = parseDxfDocumentWithReport(source);
+  const { document, report } = parseDxfDocumentWithReport(source, { forcedUnit: options.forceUnit });
   const warnings: string[] = [...report.warnings];
   const stats: Stats = { hiddenDropped: 0, dimensionsExploded: 0, unsupported: 0 };
   const layers = new Map(document.layers.map((layer) => [layer.id, layer]));
@@ -436,7 +438,8 @@ export function migrateDxfFiles(inputs: ReadonlyArray<MigrationInput>, options: 
     try {
       const extraction = extractLibraryBlocks(input.content, input.path, {
         ...(options.mode !== undefined ? { mode: options.mode } : {}),
-        ...(options.assumeUnit !== undefined ? { assumeUnit: options.assumeUnit } : {})
+        ...(options.assumeUnit !== undefined ? { assumeUnit: options.assumeUnit } : {}),
+        ...(options.forceUnit !== undefined ? { forceUnit: options.forceUnit } : {})
       });
 
       if (extraction.blocks.length === 0) {

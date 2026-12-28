@@ -1,11 +1,11 @@
-import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, modelToUtm, surveyPointsOfDocument } from "@cad-web/cad-core";
+import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, modelToUtm, surveyPointsOfDocument, type CadDocument } from "@cad-web/cad-core";
 import type { DxfUnitlessUnit } from "@cad-web/cad-io";
 import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useCadStore } from "../../state/useCadStore";
 import { LiveSync } from "../../services/liveSync";
 import { downloadAttributesCsv, downloadCadDocument, downloadSvgDocument, readCadDocumentFile, readDrawingFile, readSvgDocumentFile } from "../../services/cadJsonExport";
-import { CadImportUnitDialog } from "./CadImportUnitDialog";
+import { CadImportUnitDialog, type ImportUnitSource } from "./CadImportUnitDialog";
 import { DEFAULT_DXF_EXPORT_CHOICES, describeDxfExport, downloadBlob, exportDxfDocument, loadDxfExportChoices, storeDxfExportChoices, type DxfExportChoices } from "../../services/dxfExportService";
 import { downloadSurveyPointsCsv } from "../../services/surveyFiles";
 import { createToolKeyboardEvent } from "../../tools/toolEvents";
@@ -49,9 +49,9 @@ export function CadEditor() {
   const svgFileInputRef = useRef<HTMLInputElement | null>(null);
   const dxfFileInputRef = useRef<HTMLInputElement | null>(null);
   // Resumo da última importação DXF (o que entrou, o que foi ignorado e avisos), fechado pelo usuário.
-  const [dxfReport, setDxfReport] = useState<Readonly<{ title: string; lines: ReadonlyArray<string>; error: boolean }> | null>(null);
-  // Arquivo sem unidade declarada aguardando a resposta do usuário.
-  const [unitPrompt, setUnitPrompt] = useState<Readonly<{ file: File; width: number; height: number }> | null>(null);
+  const [dxfReport, setDxfReport] = useState<Readonly<{ title: string; lines: ReadonlyArray<string>; error: boolean; imported?: Readonly<{ source: ImportUnitSource; document: CadDocument }> }> | null>(null);
+  // Arquivo aguardando a escolha da unidade (não declarada, ou declarada errada).
+  const [unitPrompt, setUnitPrompt] = useState<ImportUnitSource | null>(null);
   const [dxfExportChoices, setDxfExportChoices] = useState<DxfExportChoices | null>(null);
   const [dxfExporting, setDxfExporting] = useState(false);
   // Janela de templates por disciplina (novo desenho, aplicar ao desenho e salvar como template).
@@ -138,21 +138,25 @@ export function CadEditor() {
   };
 
   // Abre um DWG ou DXF. Sem unidade declarada no arquivo, pergunta antes e lê de novo com a resposta.
-  const importDrawing = async (file: File, unitlessUnit?: DxfUnitlessUnit): Promise<void> => {
+  // `chosenUnit` vale mesmo que o arquivo declare outra.
+  const importDrawing = async (file: File, chosenUnit?: DxfUnitlessUnit): Promise<void> => {
     setDxfReport({ title: `Reading ${file.name}…`, error: false, lines: [] });
 
     try {
-      const { document, report, dwg } = await readDrawingFile(file, unitlessUnit);
+      const { document, report, dwg } = await readDrawingFile(file, chosenUnit);
+      // Tamanho do desenho nas unidades do próprio arquivo (o documento está em milímetros).
+      const bounds = documentBoundingBox(document);
+      const source: ImportUnitSource | null = bounds === null ? null : {
+        file,
+        width: (bounds.maxX - bounds.minX) / report.scaleToMillimeters,
+        height: (bounds.maxY - bounds.minY) / report.scaleToMillimeters,
+        declaredUnit: report.declaredUnit
+      };
 
-      if (!report.unitDeclared && unitlessUnit === undefined) {
-        // Lido em milímetros, o tamanho do desenho é numericamente o tamanho nas unidades do arquivo.
-        const bounds = documentBoundingBox(document);
-
-        if (bounds !== null) {
-          setDxfReport(null);
-          setUnitPrompt({ file, width: bounds.maxX - bounds.minX, height: bounds.maxY - bounds.minY });
-          return;
-        }
+      if (!report.unitDeclared && chosenUnit === undefined && source !== null) {
+        setDxfReport(null);
+        setUnitPrompt(source);
+        return;
       }
 
       if (!cad.importDocument(document, { zoomToFit: true })) {
@@ -169,11 +173,25 @@ export function CadEditor() {
           ...(dwg === null ? [] : [`DWG version: AutoCAD ${dwg.release}.`, ...dwg.warnings]),
           ...(skipped.length > 0 ? [`Ignored: ${skipped.join(", ")}.`] : []),
           ...report.warnings
-        ]
+        ],
+        ...(source === null ? {} : { imported: { source, document } })
       });
     } catch (error) {
       setDxfReport({ title: "Import failed", error: true, lines: [error instanceof Error ? error.message : "Unexpected error while reading the file."] });
     }
+  };
+
+  // Importar o arquivo de novo troca o desenho inteiro: avisa se algo mudou desde a importação.
+  const handleFixImportUnit = (imported: Readonly<{ source: ImportUnitSource; document: CadDocument }>) => {
+    if (cad.isBlockedByBlockEdit()) {
+      return;
+    }
+
+    if (cad.modelDocument !== imported.document && !window.confirm(`O desenho mudou depois da importação. Ler ${imported.source.file.name} de novo descarta o que está no editor. Continuar?`)) {
+      return;
+    }
+
+    setUnitPrompt(imported.source);
   };
 
   const handleOpenDxfExport = () => {
@@ -484,9 +502,7 @@ export function CadEditor() {
       />
       {unitPrompt !== null && (
         <CadImportUnitDialog
-          fileName={unitPrompt.file.name}
-          width={unitPrompt.width}
-          height={unitPrompt.height}
+          source={unitPrompt}
           onCancel={() => setUnitPrompt(null)}
           onConfirm={(unit) => {
             const { file } = unitPrompt;
@@ -512,6 +528,9 @@ export function CadEditor() {
             <button type="button" onClick={() => setDxfReport(null)} aria-label="Close import report">×</button>
           </div>
           {dxfReport.lines.map((line) => <p key={line}>{line}</p>)}
+          {dxfReport.imported !== undefined && (
+            <button type="button" className="cad-import-report-action" onClick={() => handleFixImportUnit(dxfReport.imported!)}>Corrigir unidade…</button>
+          )}
         </aside>
       )}
 

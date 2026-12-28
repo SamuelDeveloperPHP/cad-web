@@ -31,7 +31,7 @@ Três ajustes que valem também para DXF:
 
 - **Fator de escala das cotas** (`DIMLFAC`): novo campo `linearFactor` no estilo de cota, aplicado na tela, no SVG, nos DXF exportados e nos painéis (*Scale Factor*, no estilo e na cota).
 - **Cotas definidas só no cabeçalho** (R12): sem tabela `DIMSTYLE`, o estilo Standard é montado com `$DIMTXT`, `$DIMTSZ`, `$DIMASZ`, `$DIMEXO`, `$DIMEXE`, `$DIMSCALE`, `$DIMLFAC` e `$LUPREC`.
-- **Unidade**: `parseDxfDocumentWithReport(fonte, { unitlessUnit })` e `report.unitDeclared`.
+- **Unidade**: `parseDxfDocumentWithReport(fonte, { unitlessUnit, forcedUnit })`, `report.unitDeclared` e `report.declaredUnit`. `forcedUnit` vale mesmo que o arquivo declare outra.
 - **Texto de várias linhas**: as propriedades de parágrafo (`\p...;`) deixam de vazar no texto.
 
 ## Fidelidade: paredes, hachuras e cotas
@@ -47,6 +47,7 @@ Ajustes feitos depois da primeira comparação com o Autodesk Viewer (planta de 
 
 - **Importar DWG/DXF** (menu Importar e ribbon): o formato é reconhecido pelo conteúdo; a conversão roda em um Web Worker e o WebAssembly só é baixado na primeira vez que um DWG é aberto.
 - **Unidade do desenho**: arquivo sem unidade (todo R12) abre uma janela que mostra o tamanho do desenho e pergunta a unidade; a última escolha fica lembrada.
+- **Corrigir unidade**: o resumo de toda importação DWG/DXF tem o botão **Corrigir unidade…**, para arquivo que declara a unidade errada. A janela mostra a unidade declarada e o tamanho resultante em metros, e lê o arquivo de novo; se o desenho mudou depois da importação, avisa antes que as alterações serão descartadas.
 - **Biblioteca de blocos**: "Importar DWG/DXF" aceita os dois formatos; com `x.dwg` e `x.dxf` juntos, vale o DXF. Na linha de comando (`npm run migrate:library`) o ODA passou a ser opcional.
 - **Licenças**: menu Importar → "Licenças do leitor de DWG" (`/app/third-party-notices.txt`).
 - `nginx.conf` comprime o WebAssembly.
@@ -68,6 +69,6 @@ Ajustes feitos depois da primeira comparação com o Autodesk Viewer (planta de 
 - Objetos proxy viram geometria solta: não dá para editar a parede ou a porta como um objeto só, e um proxy salvo sem os gráficos não aparece.
 - Contornos de hachura degenerados (sem área) ou com brechas grandes continuam descartados.
 - Na planta comparada, o piso dos banheiros aparece azul no Autodesk e verde no editor (a cor da camada); a origem da diferença não foi apurada.
-- Arquivo que declara uma unidade errada (a planta comparada diz polegadas e foi desenhada em milímetros) é convertido pela unidade declarada: as cotas mostram os números certos, mas as coordenadas ficam 25,4 vezes maiores.
+- Arquivo que declara uma unidade errada (a planta comparada diz polegadas e foi desenhada em milímetros) é aberto pela unidade declarada até o usuário usar **Corrigir unidade…**; o editor não detecta o engano sozinho. Depois de fechar o resumo, é preciso importar o arquivo de novo para o botão voltar.
 - Padrões de hachura desconhecidos entram só como contorno; polilinhas com ajuste de curva entram pelos vértices; texto com formatação mista fica com a predominante.
 - A biblioteca ainda é nova (versão 0.x): atualizar a versão exige recompilar e rodar os testes sobre os desenhos.
