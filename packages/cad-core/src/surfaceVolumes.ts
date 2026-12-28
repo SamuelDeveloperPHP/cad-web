@@ -6,6 +6,7 @@ import {
   pointInPolygon,
   simplifyContour,
   surfaceDifferenceVertices,
+  pointsExtent,
   surfaceVolume,
   tinTriangle,
   createSurfaceLocator,
@@ -255,12 +256,7 @@ function planBounds(surface: TinSurface, region: ReadonlyArray<Point2D> | null):
     for (const id of surface.triangleIds) points.push(...tinTriangle(surface.tin, id));
   }
 
-  return {
-    minX: Math.min(...points.map((p) => p.x)),
-    maxX: Math.max(...points.map((p) => p.x)),
-    minY: Math.min(...points.map((p) => p.y)),
-    maxY: Math.max(...points.map((p) => p.y))
-  };
+  return pointsExtent(points);
 }
 
 /** Curvas de nível da diferença (comparada − referência), onde as duas superfícies existem. */

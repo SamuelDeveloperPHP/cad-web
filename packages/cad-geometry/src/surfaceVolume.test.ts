@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildTin, filterTin, type SurveyVertex } from "./tin";
-import { surfaceDifferenceVertices, surfaceVolume, triangulatePolygon } from "./surfaceVolume";
+import { pointsExtent, surfaceDifferenceVertices, surfaceVolume, triangulatePolygon } from "./surfaceVolume";
 
 const surfaceOf = (vertices: SurveyVertex[]) => filterTin(buildTin(vertices));
 const grid = (size: number, height: (x: number, y: number) => number, step = size / 2, origin = 0): SurveyVertex[] => {
@@ -94,5 +94,14 @@ describe("volume entre superfícies", () => {
     const area = triangulatePolygon(polygon).reduce((sum, [a, b, c]) => sum + Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2, 0);
 
     expect(area).toBeCloseTo(27, 9);
+  });
+});
+
+describe("caixa dos pontos", () => {
+  it("mede listas muito grandes sem estourar a pilha", () => {
+    const points = Array.from({ length: 400_000 }, (_, i) => ({ x: i, y: -(i + 1) }));
+
+    expect(pointsExtent(points)).toEqual({ minX: 0, maxX: 399_999, minY: -400_000, maxY: -1 });
+    expect(pointsExtent([])).toEqual({ minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
   });
 });

@@ -172,6 +172,23 @@ function collectTriangles(surface: TinSurface): TriangleRef[] {
   return triangles;
 }
 
+/** Caixa dos pontos, por laço (o `Math.min(...lista)` estoura a pilha com listas muito grandes). */
+export function pointsExtent(points: ReadonlyArray<Point2D>): Readonly<{ minX: number; maxX: number; minY: number; maxY: number }> {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+
+  return { minX, maxX, minY, maxY };
+}
+
 /** Volume (m³) entre a superfície `base` e a `compare`, na área em que as duas existem. */
 export function surfaceVolume(base: TinSurface, compare: TinSurface, options: SurfaceVolumeOptions = {}): SurfaceVolumeResult {
   const scale = options.areaScale ?? 1;
@@ -200,13 +217,10 @@ export function surfaceVolume(base: TinSurface, compare: TinSurface, options: Su
   const regionBox =
     options.region !== undefined && options.region.length >= 3
       ? {
-          minX: Math.min(...options.region.map((p) => p.x)),
-          maxX: Math.max(...options.region.map((p) => p.x)),
-          minY: Math.min(...options.region.map((p) => p.y)),
-          maxY: Math.max(...options.region.map((p) => p.y))
+          ...pointsExtent(options.region)
         }
       : null;
-  const regionTriangles = region?.map((triangle) => ({ polygon: counterClockwise(triangle), minX: Math.min(...triangle.map((p) => p.x)), maxX: Math.max(...triangle.map((p) => p.x)), minY: Math.min(...triangle.map((p) => p.y)), maxY: Math.max(...triangle.map((p) => p.y)) }));
+  const regionTriangles = region?.map((triangle) => ({ polygon: counterClockwise(triangle), ...pointsExtent(triangle) }));
   const seen = new Int32Array(second.length).fill(-1);
 
   const integrate = (piece: ReadonlyArray<Point2D>, dz: Plane): void => {
@@ -232,7 +246,9 @@ export function surfaceVolume(base: TinSurface, compare: TinSurface, options: Su
 
       if (area <= 0) continue;
 
-      const extreme = Math.max(...part.map((p) => Math.abs(value(p))));
+      let extreme = 0;
+
+      for (const p of part) extreme = Math.max(extreme, Math.abs(value(p)));
 
       // `value` = comparada − base: positivo é aterro (a comparada ficou acima).
       if (sign > 0) {
