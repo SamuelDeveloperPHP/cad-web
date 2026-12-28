@@ -1,4 +1,5 @@
 import {
+  alignmentCurvatureAt,
   alignmentJointDistances,
   alignmentLength,
   alignmentPointAt,
@@ -12,14 +13,18 @@ import {
   earthworkVolumes,
   flattenAlignment,
   gradeElevationAt,
+  materialBoundariesAt,
   profileElevationAt,
-  sectionAreas,
+  sectionAreaDetails,
   sectionElevationAt,
+  sectionMaterialCuts,
   validateGradeLine,
   validateEarthworkSettings,
   validateSectionTemplate,
   type AlignmentSegment,
+  type AreaMoment,
   type DesignSection,
+  type SideKind,
   type EarthworkResult,
   type EarthworkSection,
   type EarthworkSettings,
@@ -55,7 +60,15 @@ export type AlignmentSectionSettings = Readonly<{
   // Seções também nas emendas entre retas e curvas.
   atJoints: boolean;
   extraStations: ReadonlyArray<number>;
+  // Faixa máxima (m, de cada lado) a que a seção é alargada sozinha quando o talude não alcança o terreno;
+  // ausente = 200 m.
+  maxSwath?: number;
+  // Onde o levantamento termina antes do talude: `flat` prolonga o terreno na horizontal, na cota da última
+  // amostra, até a faixa máxima (valor estimado, avisado); `none` deixa a seção aberta.
+  terrainExtension?: "none" | "flat";
 }>;
+
+export const DEFAULT_MAX_SWATH = 200;
 
 export type AlignmentDrawingSettings = Readonly<{
   // Escala horizontal do perfil (denominador) e exagero vertical.
@@ -234,6 +247,10 @@ export type StationRow = Readonly<{
   difference: number | null;
 }>;
 
+// Por que um lado da seção ficou sem alcançar o terreno: o levantamento termina antes (`survey`) ou a faixa
+// máxima acabou (`swath`).
+export type OpenReason = "survey" | "swath";
+
 export type CrossSectionResult = Readonly<{
   station: number;
   terrain: ReadonlyArray<SectionPoint>;
@@ -242,6 +259,18 @@ export type CrossSectionResult = Readonly<{
   design: DesignSection | null;
   cutArea: number;
   fillArea: number;
+  // Primeiros momentos das áreas (m³, em relação ao eixo), para o centroide e a correção de curvatura.
+  cutMoment: number;
+  fillMoment: number;
+  // Corte de cada categoria de material (quando há categorias).
+  materials?: ReadonlyArray<AreaMoment>;
+  // Faixa efetivamente levantada de cada lado (m), depois do alargamento automático.
+  leftSwath: number;
+  rightSwath: number;
+  // Lados em que o talude não alcança o terreno.
+  open?: Readonly<{ left?: OpenReason; right?: OpenReason }>;
+  // Terreno prolongado além do levantamento (valor estimado).
+  estimated?: boolean;
 }>;
 
 export type AlignmentAnalysis = Readonly<{
@@ -299,56 +328,139 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
   }
 
   const { leftSwath, rightSwath } = alignment.sections;
-  const width = leftSwath + rightSwath;
+  const maxSwath = Math.max(alignment.sections.maxSwath ?? DEFAULT_MAX_SWATH, leftSwath, rightSwath);
+  const extendFlat = alignment.sections.terrainExtension === "flat";
+  const chosen = alignment.earthwork ?? DEFAULT_EARTHWORK;
+  const settingsError = validateEarthworkSettings(chosen);
+  const settings = settingsError === null ? chosen : DEFAULT_EARTHWORK;
+  const categories = settings.materials !== undefined && settings.materials.length > 0 ? settings.materials : null;
 
   const sectionAt = (station: number, ground: number | null, designElevation: number | null): CrossSectionResult => {
     const position = alignmentPointAt(alignment.segments, (station - start) * perMeter);
     const at = (offset: number): Point2D => ({ x: position.point.x - position.left.x * offset * perMeter, y: position.point.y - position.left.y * offset * perMeter });
-    const runs = sampler.along([at(-leftSwath), at(rightSwath)], [0, width]);
-    // Trecho que contém o eixo; sem ele, o mais comprido.
-    const run =
-      runs.find((candidate) => candidate[0]!.distance <= leftSwath + 1e-6 && candidate[candidate.length - 1]!.distance >= leftSwath - 1e-6) ??
-      [...runs].sort((a, b) => b[b.length - 1]!.distance - b[0]!.distance - (a[a.length - 1]!.distance - a[0]!.distance))[0] ??
-      [];
-    const terrain = run.map((sample) => ({ offset: sample.distance - leftSwath, z: sample.z }));
-    const design =
-      designElevation !== null && templateError === null && sectionElevationAt(terrain, 0) !== null
-        ? designCrossSection(terrain, designElevation, alignment.template)
-        : null;
-    const areas = design === null ? { cut: 0, fill: 0 } : sectionAreas(terrain, design.points);
+    const sample = (left: number, right: number): SectionPoint[] => {
+      const runs = sampler.along([at(-left), at(right)], [0, left + right]);
+      // Trecho que contém o eixo; sem ele, o mais comprido.
+      const run =
+        runs.find((candidate) => candidate[0]!.distance <= left + 1e-6 && candidate[candidate.length - 1]!.distance >= left - 1e-6) ??
+        [...runs].sort((a, b) => b[b.length - 1]!.distance - b[0]!.distance - (a[a.length - 1]!.distance - a[0]!.distance))[0] ??
+        [];
 
-    return { station, terrain, ground, designElevation, design, cutArea: areas.cut, fillArea: areas.fill };
+      return run.map((point) => ({ offset: point.distance - left, z: point.z }));
+    };
+    const designOf = (terrain: ReadonlyArray<SectionPoint>): DesignSection | null =>
+      designElevation !== null && templateError === null && sectionElevationAt(terrain, 0) !== null ? designCrossSection(terrain, designElevation, alignment.template) : null;
+
+    let left = leftSwath;
+    let right = rightSwath;
+    let terrain = sample(left, right);
+    let design = designOf(terrain);
+
+    // Talude que não alcança o terreno: alarga a faixa (até o máximo) enquanto o levantamento chega à borda.
+    for (let pass = 0; design !== null && pass < 12; pass++) {
+      const reachedLeft = terrain.length > 0 && terrain[0]!.offset <= -left + 1e-6;
+      const reachedRight = terrain.length > 0 && terrain[terrain.length - 1]!.offset >= right - 1e-6;
+      const widenLeft = design.leftKind === "open" && reachedLeft && left < maxSwath - 1e-6;
+      const widenRight = design.rightKind === "open" && reachedRight && right < maxSwath - 1e-6;
+
+      if (!widenLeft && !widenRight) break;
+
+      if (widenLeft) left = Math.min(maxSwath, left * 2);
+      if (widenRight) right = Math.min(maxSwath, right * 2);
+
+      terrain = sample(left, right);
+      design = designOf(terrain);
+    }
+
+    // Lado aberto: se o terreno chega à borda da faixa, faltou faixa; senão o levantamento acabou antes.
+    const reasonOf = (kind: SideKind | undefined, edge: number, swath: number): OpenReason | undefined => (kind !== "open" ? undefined : Math.abs(edge) >= swath - 1e-6 ? "swath" : "survey");
+    let estimated = false;
+
+    // O levantamento termina antes do talude: prolonga o terreno na horizontal, se o projetista pediu.
+    if (extendFlat && design !== null && terrain.length > 0) {
+      const first = terrain[0]!;
+      const last = terrain[terrain.length - 1]!;
+      const extra: SectionPoint[] = [];
+
+      if (design.leftKind === "open" && first.offset > -maxSwath + 1e-6) extra.push({ offset: -maxSwath, z: first.z });
+      if (design.rightKind === "open" && last.offset < maxSwath - 1e-6) extra.push({ offset: maxSwath, z: last.z });
+
+      if (extra.length > 0) {
+        terrain = [...extra.filter((point) => point.offset < 0), ...terrain, ...extra.filter((point) => point.offset > 0)];
+        design = designOf(terrain);
+        estimated = true;
+      }
+    }
+
+    const details = design === null ? { cut: 0, fill: 0, cutMoment: 0, fillMoment: 0 } : sectionAreaDetails(terrain, design.points);
+    const materials = design !== null && categories !== null ? sectionMaterialCuts(terrain, design.points, materialBoundariesAt(categories, station)) : undefined;
+    const leftEdge = terrain.length > 0 ? terrain[0]!.offset : 0;
+    const rightEdge = terrain.length > 0 ? terrain[terrain.length - 1]!.offset : 0;
+    const leftReason = design === null ? undefined : reasonOf(design.leftKind, leftEdge, left);
+    const rightReason = design === null ? undefined : reasonOf(design.rightKind, rightEdge, right);
+
+    return {
+      station,
+      terrain,
+      ground,
+      designElevation,
+      design,
+      cutArea: details.cut,
+      fillArea: details.fill,
+      cutMoment: details.cutMoment,
+      fillMoment: details.fillMoment,
+      ...(materials !== undefined ? { materials } : {}),
+      leftSwath: left,
+      rightSwath: right,
+      ...(leftReason !== undefined || rightReason !== undefined ? { open: { ...(leftReason !== undefined ? { left: leftReason } : {}), ...(rightReason !== undefined ? { right: rightReason } : {}) } } : {}),
+      ...(estimated ? { estimated } : {})
+    };
   };
 
   const sections: CrossSectionResult[] = [];
   let earthwork: EarthworkResult | null = null;
 
   if (options.sections !== false) {
-    const isOpen = (section: CrossSectionResult): boolean => section.design !== null && (section.design.leftKind === "open" || section.design.rightKind === "open");
+    if (settingsError !== null) warnings.push(settingsError);
 
     for (const row of rows) sections.push(sectionAt(row.station, row.ground, row.design));
 
-    const open = sections.filter(isOpen).length;
-    if (open > 0) warnings.push(`Em ${open} seção(ões) o talude não alcança o terreno: aumente a faixa levantada.`);
+    const count = (predicate: (section: CrossSectionResult) => boolean): number => sections.filter(predicate).length;
+    const byReason = (reason: OpenReason) => (section: CrossSectionResult): boolean => section.open?.left === reason || section.open?.right === reason;
+    const widened = count((section) => section.leftSwath > leftSwath + 1e-6 || section.rightSwath > rightSwath + 1e-6);
+    const openSurvey = count(byReason("survey"));
+    const openSwath = count(byReason("swath"));
+    const estimated = count((section) => section.estimated === true);
+    const fmt = (value: number): string => String(Math.round(value * 10) / 10).replace(".", ",");
 
-    const chosen = alignment.earthwork ?? DEFAULT_EARTHWORK;
-    const settingsError = validateEarthworkSettings(chosen);
-    if (settingsError !== null) warnings.push(settingsError);
-    const settings = settingsError === null ? chosen : DEFAULT_EARTHWORK;
-    const areasOf = (section: CrossSectionResult): EarthworkSection["areas"] => (section.design === null ? null : { cut: section.cutArea, fill: section.fillArea });
+    if (widened > 0) warnings.push(`Em ${widened} seção(ões) a faixa foi alargada sozinha (até ${fmt(maxSwath)} m) para o talude alcançar o terreno.`);
+    if (openSwath > 0) warnings.push(`Em ${openSwath} seção(ões) o talude não alcança o terreno nem com a faixa máxima de ${fmt(maxSwath)} m: o volume está subestimado (aumente a faixa máxima).`);
+    if (openSurvey > 0) warnings.push(`Em ${openSurvey} seção(ões) o levantamento termina antes de o talude alcançar o terreno: o volume está subestimado (amplie o levantamento ou estenda o terreno).`);
+    if (estimated > 0) warnings.push(`Em ${estimated} seção(ões) o terreno foi prolongado na horizontal além do levantamento: o volume ali é estimado.`);
+
+    const areasOf = (section: CrossSectionResult): EarthworkSection["areas"] =>
+      section.design === null
+        ? null
+        : { cut: section.cutArea, fill: section.fillArea, cutMoment: section.cutMoment, fillMoment: section.fillMoment, ...(section.materials !== undefined ? { materials: section.materials } : {}) };
+    // Curvatura do eixo no meio do trecho que termina na seção; em metros.
+    const curveAt = (previousStation: number, station: number): Readonly<{ radius: number; centerSide: -1 | 1 }> | null => {
+      const found = alignmentCurvatureAt(alignment.segments, (((previousStation + station) / 2) - start) * perMeter);
+
+      return found === null ? null : { radius: found.radius / perMeter, centerSide: found.centerSide };
+    };
 
     earthwork = earthworkVolumes(
       sections.map((section, index) => {
         const previous = sections[index - 1];
+        const curve = previous === undefined ? null : curveAt(previous.station, section.station);
+        const base = { station: section.station, areas: areasOf(section), ...(curve !== null ? { curve } : {}) };
 
-        if (settings.method !== "prismoidal" || previous === undefined || previous.design === null || section.design === null) {
-          return { station: section.station, areas: areasOf(section) };
-        }
+        if (settings.method !== "prismoidal" || previous === undefined || previous.design === null || section.design === null) return base;
 
         const station = (previous.station + section.station) / 2;
         const middle = sectionAt(station, profileElevationAt(profile, station), gradeElevationAt(grade, station));
 
-        return { station: section.station, areas: areasOf(section), middle: areasOf(middle) };
+        return { ...base, middle: areasOf(middle) };
       }),
       settings
     );
@@ -358,6 +470,10 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
       warnings.push(`${earthwork.missingLength.toFixed(2).replace(".", ",")} m do eixo ficaram sem volume (seções sem terreno ou sem greide).`);
     }
     if (earthwork.fallbacks > 0) warnings.push(`Em ${earthwork.fallbacks} trecho(s) não há seção do meio: o volume saiu pela média das áreas.`);
+    if (earthwork.curvatureSkipped > 0) warnings.push(`Em ${earthwork.curvatureSkipped} trecho(s) em curva não foi possível aplicar a correção de curvatura.`);
+    if (settings.curvature === true && sections.some((section) => section.design !== null) && !alignment.segments.some((segment) => segment.type === "arc")) {
+      warnings.push("A correção de curvatura está ligada, mas o eixo não tem trechos em arco (splines e polilinhas valem como retas).");
+    }
   }
 
   return { length, startStation: start, endStation: end, profile, rows, sections, earthwork, terrain: report, warnings: [...new Set(warnings)] };
