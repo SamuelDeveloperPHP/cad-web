@@ -93,6 +93,8 @@ export interface ToolContext {
   // Fator de conversão da unidade de trabalho para a unidade base (mm por unidade de trabalho).
   // Valores digitados são multiplicados por ele antes de virar geometria; 1 mantém o comportamento antigo.
   readonly unitScale: number;
+  // Camadas do levantamento de onde as ferramentas de anotação leem o terreno; ausente ou vazio = todas.
+  readonly terrainLayerIds?: ReadonlyArray<string>;
   // Preenchido no editor de blocos: o bloco em edição e os blocos que não podem ser inseridos nele (ciclo).
   // Preenchido ao editar um layout (espaço de papel): o que a janela nova mostra do modelo (limites e unidade).
   readonly layout?: Readonly<{ id: string; modelBounds: BoundingBox | null; modelUnits: CadDocument["units"] }> | null;

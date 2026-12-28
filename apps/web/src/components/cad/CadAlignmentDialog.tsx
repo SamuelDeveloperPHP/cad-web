@@ -37,6 +37,7 @@ import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
 import { EarthworkDetails, HaulPanel, MaterialsPanel } from "./CadEarthworkPanels";
 import { NumberField, parseText, toText } from "./CadNumberField";
+import { BreaklineLayerPicker, TerrainLayerPicker } from "./CadTerrainLayerPicker";
 import { ScaleSelect } from "./CadTemplateDialog";
 
 /**
@@ -167,7 +168,8 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
   const saved = draft !== null && alignments.some((alignment) => alignment.id === draft.id);
   const drawn = draft === null ? [] : alignmentDrawnGroups(document, draft.id);
   const selectedOutputs = outputs ?? (drawn.length > 0 ? drawn : ALIGNMENT_DRAWING_GROUPS);
-  const source = useMemo(() => collectTerrainSource(document), [document]);
+  const terrainSettings = draft?.surface;
+  const source = useMemo(() => collectTerrainSource(document, undefined, terrainSettings), [document, terrainSettings]);
   const analysis = useMemo(
     () => (draft !== null && (tab === "result" || tab === "volumes") ? analyzeAlignment(document, draft) : null),
     [document, draft, tab]
@@ -388,9 +390,12 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
         {tab === "surface" && (
           <div key={draft.id}>
             <p className="cad-template-hint">
-              {source.vertices.length} pontos com cota e {source.breaklines?.length ?? 0} linha(s) de quebra no desenho.
-              {source.vertices.length < 3 ? " Importe pontos topográficos (aba Topografia)." : ""}
+              O terreno deste alinhamento tem {source.vertices.length} pontos com cota e {source.breaklines?.length ?? 0} linha(s) de quebra.
+              {source.vertices.length < 3 ? " Importe pontos topográficos (aba Topografia) ou revise as camadas." : ""}
             </p>
+            {(source.notes ?? []).map((note) => <p key={note} className="cad-template-hint cad-terrain-warning" role="alert">{note}</p>)}
+            <TerrainLayerPicker document={document} value={draft.surface.layerIds} onChange={(layerIds) => setSurface({ layerIds: layerIds! })} />
+            <BreaklineLayerPicker document={document} value={draft.surface.breaklineLayerIds} onChange={(breaklineLayerIds) => setSurface({ breaklineLayerIds: breaklineLayerIds! })} />
             <div className="cad-modal-grid">
               <NumberField optional label="Aresta máxima (m, vazio = sem limite)" value={fromDrawing(draft.surface.maxEdgeLength)} onChange={(value) => setSurface({ maxEdgeLength: value === undefined || value <= 0 ? undefined! : toDrawing(value) })} />
               <NumberField optional label="Ângulo mínimo (°, vazio = sem limite)" value={draft.surface.minAngleDegrees} onChange={(value) => setSurface({ minAngleDegrees: value === undefined || value <= 0 ? undefined! : value })} />

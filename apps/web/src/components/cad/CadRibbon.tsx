@@ -27,6 +27,7 @@ import {
   EyeOff,
   Grip,
   Layers,
+  ListFilter,
   Lock,
   Magnet,
   Maximize,
@@ -359,6 +360,10 @@ export function CadRibbon(props: CadRibbonProps) {
               <button className={`cad-ribbon-btn ${props.activeTool === "coordTable" ? "active" : ""}`} type="button" onClick={() => props.onSurvey("coordinates")} title="Tabela de coordenadas de pontos ou vértices (TABELACOORD)">
                 <Table size={20} />
                 <span>Tabela</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("terrain")} title="Camadas do levantamento lidas pelas cotas de nível e declividades (TERRENO)">
+                <ListFilter size={20} />
+                <span>Terreno</span>
               </button>
               <button className="cad-ribbon-btn" type="button" onClick={props.onRefreshAnnotations} title="Reler o terreno e os objetos de origem das cotas, declividades e tabelas (ATUALIZARCOTAS)">
                 <RefreshCw size={20} />

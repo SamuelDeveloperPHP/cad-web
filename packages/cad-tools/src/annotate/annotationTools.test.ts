@@ -62,6 +62,24 @@ describe("LevelMarkTool", () => {
     expect(annotations(history.currentDocument)).toHaveLength(0);
   });
 
+  it("reads only the chosen survey layers and stores the choice in the mark", () => {
+    const layered: ReadonlyArray<CadEntity> = [
+      { id: "a", type: "point", layerId: "antes", position: { x: 0, y: 0 }, elevation: 100 },
+      { id: "d", type: "point", layerId: "depois", position: { x: 0, y: 0 }, elevation: 105 }
+    ];
+    const tool = new LevelMarkTool();
+    const { history, context } = setup(tool, layered);
+    const document = history.currentDocument;
+    const withLayers = { ...document, layers: [...document.layers, { id: "antes", name: "ANTES", color: "#fff", visible: true, locked: false, order: 1 }, { id: "depois", name: "DEPOIS", color: "#fff", visible: true, locked: false, order: 2 }] };
+    history.execute({ type: "t", description: "t", id: "t", execute: () => withLayers, undo: () => document });
+    (context as { terrainLayerIds?: string[] }).terrainLayerIds = ["antes"];
+
+    tool.onPointerDown(click(0, 0), context);
+    tool.onCommandInput("", context);
+
+    expect(annotations(history.currentDocument)[0]).toMatchObject({ value: { source: "terrain", elevation: 100, layerIds: ["antes"] } });
+  });
+
   it("snaps a mark picked near a contour onto it, keeping its elevation", () => {
     const tool = new LevelMarkTool();
     const contour: CadEntity = { id: "c", type: "polyline", layerId: "layer_0", closed: false, elevation: 7, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }] };

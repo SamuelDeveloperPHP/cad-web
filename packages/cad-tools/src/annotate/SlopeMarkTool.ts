@@ -6,7 +6,7 @@ import type { ToolKeyboardEvent, ToolPointerEvent } from "../contracts/ToolEvent
 import { TOOL_RESULT_NONE, type ToolResult } from "../contracts/ToolResult";
 import { parseDirectInput, userPointToWorld } from "../draw/directInput";
 import { resolveSnappedPoint } from "../snaps/ObjectSnapService";
-import { activeLayerLocked, annotationTextHeight, CONTOUR_PICK_PIXELS, parseTypedNumber, terrainSampler } from "./shared";
+import { activeLayerLocked, annotationTextHeight, CONTOUR_PICK_PIXELS, parseTypedNumber, terrainLayersOf, terrainSampler } from "./shared";
 
 export type SlopeMode = "terrain" | "view" | "manual";
 
@@ -259,7 +259,8 @@ export class SlopeMarkTool implements CadTool {
       return this.askPosition(context);
     }
 
-    const sampler = terrainSampler(context.document);
+    const layerIds = terrainLayersOf(context);
+    const sampler = terrainSampler(context.document, layerIds);
     const tolerance = CONTOUR_PICK_PIXELS / context.viewport.scale;
     const start = sampler.elevationAt(this.start, tolerance);
     const end = sampler.elevationAt(point, tolerance);
@@ -275,7 +276,7 @@ export class SlopeMarkTool implements CadTool {
     // Perto de uma curva de nível, os pontos medidos encostam na curva.
     this.start = start.point;
     this.end = end.point;
-    this.value = { source: "terrain", startElevation: start.elevation, endElevation: end.elevation };
+    this.value = { source: "terrain", startElevation: start.elevation, endElevation: end.elevation, ...(layerIds !== undefined ? { layerIds } : {}) };
     return this.askPosition(context);
   }
 

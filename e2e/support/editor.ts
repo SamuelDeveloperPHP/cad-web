@@ -87,6 +87,19 @@ export class Editor {
     if (snapping) await snap.click();
   }
 
+  /** Ponto do desenho no centro da vista (lido do cursor), para desenhar onde a pessoa está olhando. */
+  async viewCenter(): Promise<Point> {
+    const box = (await this.page.locator("canvas").first().boundingBox())!;
+
+    await this.page.mouse.move(Math.round(box.x + box.width / 2 - 3), Math.round(box.y + box.height / 2 - 3));
+    await this.page.mouse.move(Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2));
+    await expect.poll(async () => Number.isFinite((await this.pointerWorld()).x)).toBe(true);
+
+    const world = await this.pointerWorld();
+
+    return { x: Math.round(world.x), y: Math.round(world.y) };
+  }
+
   screenPoint(x: number, y: number): Point {
     if (this.mapping === null) throw new Error("chame calibrate() antes de clicar em coordenadas do desenho");
     return { x: this.mapping.originX + x * this.mapping.scale, y: this.mapping.originY - y * this.mapping.scale };

@@ -4,6 +4,7 @@ import {
   coordinateRows,
   coordinateTableContents,
   coordinateVertices,
+  terrainLayers,
   type CoordinateColumn,
   type CoordinateSource
 } from "@cad-web/cad-core";
@@ -12,6 +13,7 @@ import { useMemo, useState } from "react";
 import { downloadCoordinateTableCsv } from "../../services/surveyFiles";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { TerrainLayerPicker } from "./CadTerrainLayerPicker";
 
 type SourceKind = "vertices" | "selected" | "all";
 
@@ -43,17 +45,27 @@ export function CadCoordinateTableDialog({ cad, onClose }: { cad: CadStore; onCl
   const [terrainElevation, setTerrainElevation] = useState(false);
   const [labelVertices, setLabelVertices] = useState(true);
   const [textHeight, setTextHeight] = useState("");
+  // Camadas dos pontos da tabela e do terreno lido nos vértices; ausente = todas.
+  const [pointLayerIds, setPointLayerIds] = useState<string[] | undefined>(undefined);
+  const [vertexTerrainIds, setVertexTerrainIds] = useState<string[] | undefined>(undefined);
+  const surveyLayerCount = useMemo(() => terrainLayers(model).filter((layer) => layer.points > 0).length, [model]);
 
   const columns = kind === "vertices" ? vertexColumns : pointColumns;
   const setColumns = kind === "vertices" ? setVertexColumns : setPointColumns;
 
   const source = useMemo((): CoordinateSource | null => {
     if (kind === "vertices") {
-      return shape === null ? null : { type: "vertices", entityId: shape.id, labelPrefix: prefix, terrainElevation };
+      return shape === null
+        ? null
+        : { type: "vertices", entityId: shape.id, labelPrefix: prefix, terrainElevation, ...(terrainElevation && vertexTerrainIds !== undefined ? { terrainLayerIds: vertexTerrainIds } : {}) };
     }
 
-    return kind === "selected" ? { type: "points", entityIds: selectedPointIds } : { type: "points" };
-  }, [kind, prefix, selectedPointIds, shape, terrainElevation]);
+    if (kind === "selected") {
+      return { type: "points", entityIds: selectedPointIds };
+    }
+
+    return pointLayerIds !== undefined ? { type: "points", layerIds: pointLayerIds } : { type: "points" };
+  }, [kind, pointLayerIds, prefix, selectedPointIds, shape, terrainElevation, vertexTerrainIds]);
 
   const data = useMemo(() => (source === null ? null : coordinateRows(model, source)), [model, source]);
   const table = useMemo(
@@ -112,11 +124,15 @@ export function CadCoordinateTableDialog({ cad, onClose }: { cad: CadStore; onCl
         <label className="cad-modal-field">
           <span>Origem das linhas</span>
           <select className="cad-cloud-input" aria-label="Origem das linhas" data-autofocus value={kind} onChange={(event) => setKind(event.target.value as SourceKind)}>
-            <option value="all">Todos os pontos topográficos ({pointCount})</option>
+            <option value="all">{pointLayerIds !== undefined ? "Pontos das camadas marcadas" : `Todos os pontos topográficos (${pointCount})`}</option>
             <option value="selected" disabled={selectedPointIds.length === 0}>Pontos selecionados ({selectedPointIds.length})</option>
             <option value="vertices" disabled={shape === null}>Vértices do objeto selecionado (linha, polilinha ou retângulo)</option>
           </select>
         </label>
+
+        {kind === "all" && surveyLayerCount > 0 && (
+          <TerrainLayerPicker document={model} value={pointLayerIds} onChange={setPointLayerIds} legend="Camadas dos pontos da tabela" hint="Nenhuma marcada: entram os pontos de todas as camadas." />
+        )}
 
         <fieldset className="cad-template-options">
           <legend>Colunas</legend>
@@ -163,6 +179,10 @@ export function CadCoordinateTableDialog({ cad, onClose }: { cad: CadStore; onCl
               <input type="checkbox" checked={labelVertices && !inLayout} disabled={inLayout} onChange={(event) => setLabelVertices(event.target.checked)} /> Escrever o nome junto de cada vértice
             </label>
           </div>
+        )}
+
+        {kind === "vertices" && terrainElevation && (
+          <TerrainLayerPicker document={model} value={vertexTerrainIds} onChange={setVertexTerrainIds} legend="Camadas do terreno lidas nos vértices" />
         )}
 
         <div className="cad-template-hint" role="status">

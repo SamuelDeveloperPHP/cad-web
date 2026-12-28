@@ -35,7 +35,7 @@ import {
   type SectionTemplate
 } from "@cad-web/cad-geometry";
 import type { CadDocument, CadEntity } from "./index";
-import { analyzeTerrain, collectTerrainSource, type TerrainReport } from "./survey";
+import { analyzeTerrain, collectTerrainSource, type TerrainLayers, type TerrainReport } from "./survey";
 
 /**
  * Alinhamentos (eixos de projeto): estaqueamento, perfil longitudinal e seções transversais sobre a
@@ -46,11 +46,13 @@ import { analyzeTerrain, collectTerrainSource, type TerrainReport } from "./surv
 
 export type StationFormat = "stake" | "km";
 
-export type AlignmentSurfaceSettings = Readonly<{
+export type AlignmentSurfaceSettings = TerrainLayers & Readonly<{
   // Unidades do desenho; ângulo em graus.
   maxEdgeLength?: number;
   minAngleDegrees?: number;
   boundary?: ReadonlyArray<Point2D>;
+  // `layerIds`: camadas dos pontos do levantamento que formam o terreno (ausente = todas, como nos alinhamentos
+  // antigos). `breaklineLayerIds`: camadas cujas linhas valem como linhas de quebra (ausente = LINHAS_QUEBRA).
 }>;
 
 export type AlignmentSectionSettings = Readonly<{
@@ -295,7 +297,7 @@ export function analyzeAlignment(document: CadDocument, alignment: CadAlignment,
   const start = alignment.startStation;
   const end = start + length;
   const warnings: string[] = [];
-  const source = collectTerrainSource(document);
+  const source = collectTerrainSource(document, undefined, alignment.surface);
   const { surface, report } = analyzeTerrain(source, alignment.surface);
   const sampler = createProfileSampler(surface);
 

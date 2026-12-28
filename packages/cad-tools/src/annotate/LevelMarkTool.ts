@@ -6,7 +6,7 @@ import type { ToolKeyboardEvent, ToolPointerEvent } from "../contracts/ToolEvent
 import { TOOL_RESULT_NONE, type ToolResult } from "../contracts/ToolResult";
 import { parseDirectInput, userPointToWorld } from "../draw/directInput";
 import { resolveSnappedPoint } from "../snaps/ObjectSnapService";
-import { activeLayerLocked, annotationTextHeight, CONTOUR_PICK_PIXELS, parseTypedNumber, terrainSampler } from "./shared";
+import { activeLayerLocked, annotationTextHeight, CONTOUR_PICK_PIXELS, parseTypedNumber, terrainLayersOf, terrainSampler } from "./shared";
 
 export type LevelMarkMode = "terrain" | "manual" | "reference";
 
@@ -246,8 +246,9 @@ export class LevelMarkTool implements CadTool {
         : { position: point, value: { source: "reference", reference, ...(view !== null ? { alignmentId: view.alignmentId } : {}) } };
     }
 
-    const reading = terrainSampler(context.document).elevationAt(point, CONTOUR_PICK_PIXELS / context.viewport.scale);
-    return reading === null ? null : { position: reading.point, value: { source: "terrain", elevation: reading.elevation } };
+    const layerIds = terrainLayersOf(context);
+    const reading = terrainSampler(context.document, layerIds).elevationAt(point, CONTOUR_PICK_PIXELS / context.viewport.scale);
+    return reading === null ? null : { position: reading.point, value: { source: "terrain", elevation: reading.elevation, ...(layerIds !== undefined ? { layerIds } : {}) } };
   }
 
   private acceptPoint(point: Point2D, context: ToolContext): ToolResult {

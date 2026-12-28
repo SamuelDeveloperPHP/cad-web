@@ -43,6 +43,28 @@ describe("anotações no JSON", () => {
     expect(parseCadDocument(serializeCadDocument(document)).entities).toEqual(document.entities);
   });
 
+  it("guarda as camadas do terreno das anotações e da tabela, e recusa as inválidas", () => {
+    const layered: ReadonlyArray<AnnotationEntity> = [
+      { ...level, id: "n2", value: { source: "terrain", elevation: 100, layerIds: ["antes"] } },
+      { ...slope, id: "d2", value: { source: "terrain", startElevation: 1, endElevation: 2, layerIds: ["antes", "depois"] } },
+      { ...table, id: "t2", source: { type: "vertices", entityId: "poly", labelPrefix: "V", terrainElevation: true, terrainLayerIds: ["antes"] } },
+      { ...table, id: "t3", source: { type: "points", layerIds: ["antes"] } }
+    ];
+
+    expect(parseCadDocument(serializeCadDocument({ ...document, entities: layered })).entities).toEqual(layered);
+
+    const broken: ReadonlyArray<unknown> = [
+      { ...level, value: { source: "terrain", elevation: 1, layerIds: "antes" } },
+      { ...slope, value: { source: "terrain", startElevation: 1, endElevation: 2, layerIds: [3] } },
+      { ...table, source: { type: "vertices", entityId: "p", labelPrefix: "V", terrainElevation: true, terrainLayerIds: [1] } },
+      { ...table, source: { type: "points", layerIds: "antes" } }
+    ];
+
+    for (const entity of broken) {
+      expect(() => serializeCadDocument({ ...document, entities: [entity as AnnotationEntity] })).toThrow();
+    }
+  });
+
   it("recusa anotações incompletas", () => {
     const broken: ReadonlyArray<unknown> = [
       { ...level, kind: "outra" },

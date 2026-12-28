@@ -195,13 +195,39 @@ const SURVEY_LAYERS: Readonly<Record<string, LayerSpec>> = {
   [BREAKLINE_LAYER_ID]: { id: BREAKLINE_LAYER_ID, name: "LINHAS_QUEBRA", color: "#22d3ee", lineThickness: 1 }
 };
 
+const SET_SEPARATOR = "~";
+
+/**
+ * Camada de saída de um conjunto de curvas: a fixa (CURVAS_MESTRAS…) ou, com nome de conjunto, a do conjunto
+ * (CURVAS_MESTRAS_ANTES…). O id carrega o nome limpo do conjunto, então cada levantamento tem as suas curvas.
+ */
+export function surveyOutputLayerId(baseId: string, setName?: string): string {
+  const set = normalizeSurveyLayerName(setName);
+
+  return set === "" ? baseId : `${baseId}${SET_SEPARATOR}${layerSlug(set)}`;
+}
+
+function surveyLayerSpec(id: string, setName?: string): LayerSpec | undefined {
+  const fixed = SURVEY_LAYERS[id];
+
+  if (fixed !== undefined) {
+    return fixed;
+  }
+
+  const separator = id.indexOf(SET_SEPARATOR);
+  const base = separator < 0 ? undefined : SURVEY_LAYERS[id.slice(0, separator)];
+  const set = normalizeSurveyLayerName(setName);
+
+  return base === undefined || set === "" || surveyOutputLayerId(id.slice(0, separator), set) !== id ? undefined : { ...base, id, name: `${base.name}_${set}` };
+}
+
 /** Garante as camadas pedidas (por id ou, na falta, por nome) e devolve o desenho e o id usado de cada uma. */
-export function ensureSurveyLayers(document: CadDocument, ids: ReadonlyArray<string>): Readonly<{ document: CadDocument; layerIds: Readonly<Record<string, string>> }> {
+export function ensureSurveyLayers(document: CadDocument, ids: ReadonlyArray<string>, setName?: string): Readonly<{ document: CadDocument; layerIds: Readonly<Record<string, string>> }> {
   const layers = [...document.layers];
   const layerIds: Record<string, string> = {};
 
   for (const id of ids) {
-    const spec = SURVEY_LAYERS[id];
+    const spec = surveyLayerSpec(id, setName);
 
     if (spec === undefined) {
       continue;
@@ -233,6 +259,8 @@ export type SurveyPointInput = Readonly<{
 export type SurveyImportOptions = Readonly<{
   // Prefixo dos ids das entidades criadas.
   idPrefix: string;
+  // Camada que recebe os pontos (uma por levantamento); criada se não existir. Vazio = PONTOS_TOPO.
+  layerName?: string;
   // Georreferência a gravar quando o desenho ainda não tem uma. Sem ela e sem o desenho ter, cria-se UTM
   // genérico (SIRGAS 2000, fuso 23 Sul) com a origem no canto sudoeste dos dados, arredondado a 100 m.
   georeference?: GeoReference;
@@ -242,14 +270,73 @@ export type SurveyImportOptions = Readonly<{
   labelHeight?: number;
 }>;
 
+/** Camada que recebe os pontos de uma importação: a que já existe no desenho ou a que será criada. */
+export type SurveyLayerTarget = Readonly<{ id: string; name: string; color: string; existing: boolean }>;
+
 export type SurveyImportPlan = Readonly<{
   entities: ReadonlyArray<PointEntity>;
+  layer: SurveyLayerTarget;
   // Georreferência que o desenho passa a ter (a nova, ou a que ele já tinha).
   georeference: GeoReference;
   // true quando o desenho não tinha georreferência e a importação criou uma.
   createdGeoreference: boolean;
   bounds: Readonly<{ minEasting: number; maxEasting: number; minNorthing: number; maxNorthing: number; minElevation: number; maxElevation: number }> | null;
 }>;
+
+export const DEFAULT_SURVEY_LAYER_NAME = "PONTOS_TOPO";
+const MAX_SURVEY_LAYER_NAME = 64;
+
+// Cores das camadas de levantamento novas, uma por levantamento (a primeira é a de PONTOS_TOPO).
+const SURVEY_LAYER_COLORS: ReadonlyArray<string> = ["#38bdf8", "#f59e0b", "#22c55e", "#e879f9", "#f87171", "#a3e635", "#2dd4bf", "#fb923c"];
+
+/** Nome de camada limpo: sem espaços nas pontas, em uma linha e com no máximo 64 caracteres. */
+export function normalizeSurveyLayerName(name: string | undefined): string {
+  return (name ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_SURVEY_LAYER_NAME).trim();
+}
+
+const layerSlug = (name: string): string => {
+  const slug = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+  return slug === "" ? "levantamento" : slug;
+};
+
+/**
+ * Camada que recebe os pontos de um levantamento: a de mesmo nome (sem diferenciar caixa), a PONTOS_TOPO quando
+ * não há nome, ou uma nova com cor própria. Não altera o desenho.
+ */
+export function resolveSurveyLayer(document: CadDocument, requestedName?: string): SurveyLayerTarget {
+  const name = normalizeSurveyLayerName(requestedName);
+  const defaultSpec = SURVEY_LAYERS[SURVEY_POINTS_LAYER_ID]!;
+
+  if (name === "" || name.toLowerCase() === DEFAULT_SURVEY_LAYER_NAME.toLowerCase()) {
+    const known = document.layers.find((layer) => layer.id === SURVEY_POINTS_LAYER_ID || layer.name.toLowerCase() === DEFAULT_SURVEY_LAYER_NAME.toLowerCase());
+
+    return known !== undefined
+      ? { id: known.id, name: known.name, color: known.color, existing: true }
+      : { id: SURVEY_POINTS_LAYER_ID, name: defaultSpec.name, color: defaultSpec.color, existing: false };
+  }
+
+  const known = document.layers.find((layer) => layer.name.toLowerCase() === name.toLowerCase());
+
+  if (known !== undefined) {
+    return { id: known.id, name: known.name, color: known.color, existing: true };
+  }
+
+  const used = new Set(document.layers.map((layer) => layer.id));
+  const base = `layer_survey_${layerSlug(name)}`;
+  let id = base;
+
+  for (let attempt = 2; used.has(id); attempt += 1) {
+    id = `${base}_${attempt}`;
+  }
+
+  return { id, name, color: SURVEY_LAYER_COLORS[terrainLayers(document).length % SURVEY_LAYER_COLORS.length]!, existing: false };
+}
 
 /** Pontos UTM (metros) → entidades `point` do desenho, convertidas pela georreferência. */
 export function planSurveyImport(document: CadDocument, points: ReadonlyArray<SurveyPointInput>, options: SurveyImportOptions): SurveyImportPlan {
@@ -274,6 +361,7 @@ export function planSurveyImport(document: CadDocument, points: ReadonlyArray<Su
   const georeference: GeoReference = existing ?? (points.length === 0 ? fallback : { ...fallback, originEasting: Math.floor(minE / 100) * 100, originNorthing: Math.floor(minN / 100) * 100 });
   const working: CadDocument = { ...document, georeference };
   const entities: PointEntity[] = [];
+  const layer = resolveSurveyLayer(document, options.layerName);
 
   points.forEach((point, index) => {
     const position = utmToModel(working, point.easting, point.northing)!;
@@ -281,7 +369,7 @@ export function planSurveyImport(document: CadDocument, points: ReadonlyArray<Su
     entities.push({
       id: `${options.idPrefix}${index + 1}`,
       type: "point",
-      layerId: SURVEY_POINTS_LAYER_ID,
+      layerId: layer.id,
       position,
       elevation: point.elevation,
       ...(point.name !== undefined && point.name !== "" ? { name: point.name } : {}),
@@ -294,6 +382,7 @@ export function planSurveyImport(document: CadDocument, points: ReadonlyArray<Su
 
   return {
     entities,
+    layer,
     georeference,
     createdGeoreference: existing === undefined,
     bounds: points.length === 0 ? null : { minEasting: minE, maxEasting: maxE, minNorthing: minN, maxNorthing: maxN, minElevation: minZ, maxElevation: maxZ }
@@ -314,9 +403,12 @@ export class ImportSurveyPointsCommand implements CadCommand {
 
   execute(document: CadDocument): CadDocument {
     this.before = { layers: document.layers, ...(document.georeference !== undefined ? { georeference: document.georeference } : {}) };
-    const { document: prepared, layerIds } = ensureSurveyLayers(document, [SURVEY_POINTS_LAYER_ID]);
-    const layerId = layerIds[SURVEY_POINTS_LAYER_ID]!;
-    const entities = this.plan.entities.map((entity) => ({ ...entity, layerId }));
+    const { layer } = this.plan;
+    // A camada some no desfazer se foi criada aqui; se já existia (mesmo id), fica como estava.
+    const prepared: CadDocument = document.layers.some((candidate) => candidate.id === layer.id)
+      ? document
+      : { ...document, layers: [...document.layers, { id: layer.id, name: layer.name, color: layer.color, visible: true, locked: false, order: document.layers.length }] };
+    const entities = this.plan.entities.map((entity) => ({ ...entity, layerId: layer.id }));
 
     return { ...prepared, georeference: this.plan.georeference, entities: [...prepared.entities, ...entities] };
   }
@@ -331,12 +423,13 @@ export class ImportSurveyPointsCommand implements CadCommand {
 }
 
 /** Pontos do desenho como entradas UTM (para exportar CSV). Só os que têm cota. */
-export function surveyPointsOfDocument(document: CadDocument, entityIds?: ReadonlyArray<string>): SurveyPointInput[] {
+export function surveyPointsOfDocument(document: CadDocument, entityIds?: ReadonlyArray<string>, layerIds?: ReadonlyArray<string>): SurveyPointInput[] {
   const wanted = entityIds === undefined ? null : new Set(entityIds);
+  const layers = layerIds !== undefined && layerIds.length > 0 ? new Set(layerIds) : null;
   const result: SurveyPointInput[] = [];
 
   for (const entity of document.entities) {
-    if (entity.type !== "point" || (wanted !== null && !wanted.has(entity.id))) {
+    if (entity.type !== "point" || (wanted !== null && !wanted.has(entity.id)) || (layers !== null && !layers.has(entity.layerId))) {
       continue;
     }
 
@@ -427,18 +520,95 @@ export type TerrainSource = Readonly<{
   breaklines?: ReadonlyArray<ReadonlyArray<SurveyVertex>>;
   // Linhas da camada de quebra que ficaram de fora (no todo ou em parte) por falta de cota.
   incompleteBreaklines?: number;
+  // Quantos pontos vieram de cada camada (só os usados), da mais para a menos populosa.
+  layers?: ReadonlyArray<Readonly<{ id: string; name: string; count: number }>>;
+  // Avisos da coleta: camadas escolhidas que não existem mais e terreno que mistura camadas sem filtro.
+  notes?: ReadonlyArray<string>;
 }>;
 
-/** Pontos com cota do desenho (todos, ou só os de `entityIds`), como vértices x, y (unidades do desenho) e z (m). */
-export function collectTerrainSource(document: CadDocument, entityIds?: ReadonlyArray<string>): TerrainSource {
+/**
+ * Camadas que formam um terreno. Sem `layerIds` (ou vazio) valem os pontos de todas as camadas, como nos
+ * desenhos antigos. `breaklineLayerIds` diz em que camadas as linhas valem como linhas de quebra; ausente = só
+ * a camada LINHAS_QUEBRA, vazio = nenhuma.
+ */
+export type TerrainLayers = Readonly<{
+  layerIds?: ReadonlyArray<string>;
+  breaklineLayerIds?: ReadonlyArray<string>;
+}>;
+
+export type TerrainLayerInfo = Readonly<{
+  id: string;
+  name: string;
+  // Pontos com cota e polilinhas/splines com elevação (curvas de nível) da camada.
+  points: number;
+  lines: number;
+  visible: boolean;
+  locked: boolean;
+}>;
+
+const hasElevation = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value);
+
+/** Camadas que têm cotas (pontos ou linhas com elevação): as candidatas a levantamento, da mais para a menos populosa. */
+export function terrainLayers(document: CadDocument): TerrainLayerInfo[] {
+  const counts = new Map<string, { points: number; lines: number }>();
+
+  for (const entity of document.entities) {
+    const isPoint = entity.type === "point" && hasElevation(entity.elevation);
+    const isLine = (entity.type === "polyline" || entity.type === "spline") && hasElevation(entity.elevation);
+
+    if (!isPoint && !isLine) continue;
+
+    const entry = counts.get(entity.layerId) ?? { points: 0, lines: 0 };
+
+    if (isPoint) entry.points += 1;
+    else entry.lines += 1;
+
+    counts.set(entity.layerId, entry);
+  }
+
+  return [...counts.entries()]
+    .map(([id, count]) => {
+      const layer = document.layers.find((candidate) => candidate.id === id);
+
+      return { id, name: layer?.name ?? id, points: count.points, lines: count.lines, visible: layer?.visible ?? true, locked: layer?.locked ?? false };
+    })
+    .sort((a, b) => b.points + b.lines - (a.points + a.lines) || a.name.localeCompare(b.name));
+}
+
+/** Camadas que têm pontos com cota (as candidatas a superfície), da mais para a menos populosa. */
+export type SurveyPointLayer = Readonly<{ id: string; name: string; count: number }>;
+
+export function surveyPointLayers(document: CadDocument): SurveyPointLayer[] {
+  return terrainLayers(document)
+    .filter((layer) => layer.points > 0)
+    .map((layer) => ({ id: layer.id, name: layer.name, count: layer.points }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/** Texto curto "A (120) e B (98)" para avisos. */
+function describeLayerCounts(layers: ReadonlyArray<Readonly<{ name: string; count: number }>>): string {
+  return layers.map((layer) => `${layer.name} (${layer.count})`).join(", ");
+}
+
+/**
+ * Pontos com cota do desenho (todos, ou só os de `entityIds`), como vértices x, y (unidades do desenho) e z (m).
+ * `layers` limita os pontos às camadas escolhidas e diz quais camadas dão linhas de quebra.
+ */
+export function collectTerrainSource(document: CadDocument, entityIds?: ReadonlyArray<string>, layers?: TerrainLayers): TerrainSource {
   const wanted = entityIds === undefined ? null : new Set(entityIds);
+  const filter = layers?.layerIds !== undefined && layers.layerIds.length > 0 ? new Set(layers.layerIds) : null;
   const vertices: SurveyVertex[] = [];
   const ids: string[] = [];
-  // Todos os pontos servem para dar cota às linhas de quebra, mesmo fora da seleção.
+  const perLayer = new Map<string, number>();
+  // Os pontos das camadas escolhidas dão cota às linhas de quebra, mesmo fora da seleção.
   const allPoints: SurveyVertex[] = [];
 
   for (const entity of document.entities) {
     if (entity.type !== "point" || entity.elevation === undefined || !Number.isFinite(entity.elevation)) {
+      continue;
+    }
+
+    if (filter !== null && !filter.has(entity.layerId)) {
       continue;
     }
 
@@ -451,12 +621,28 @@ export function collectTerrainSource(document: CadDocument, entityIds?: Readonly
 
     vertices.push(vertex);
     ids.push(entity.id);
+    perLayer.set(entity.layerId, (perLayer.get(entity.layerId) ?? 0) + 1);
   }
 
   // Com seleção, valem só as linhas de quebra selecionadas.
-  const { breaklines, incomplete } = collectBreaklines(document, allPoints, wanted);
+  const { breaklines, incomplete } = collectBreaklines(document, allPoints, wanted, layers?.breaklineLayerIds);
+  const used = [...perLayer.entries()]
+    .map(([id, count]) => ({ id, name: document.layers.find((layer) => layer.id === id)?.name ?? id, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const notes: string[] = [];
 
-  return { vertices, entityIds: ids, breaklines, incompleteBreaklines: incomplete };
+  if (filter !== null) {
+    const known = new Set(document.layers.map((layer) => layer.id));
+    const gone = [...filter].filter((id) => !known.has(id));
+
+    if (gone.length > 0) {
+      notes.push(`${gone.length === 1 ? "A camada escolhida para o terreno não existe mais" : `${gone.length} camadas escolhidas para o terreno não existem mais`}: refaça a escolha das camadas.`);
+    }
+  } else if (wanted === null && used.length > 1) {
+    notes.push(`O terreno mistura pontos de ${used.length} camadas (${describeLayerCounts(used)}). Escolha a camada do levantamento para não somar superfícies diferentes.`);
+  }
+
+  return { vertices, entityIds: ids, breaklines, incompleteBreaklines: incomplete, layers: used, notes };
 }
 
 /** Ids das entidades que estão na camada de linhas de quebra (todas as que podem servir de quebra). */
@@ -464,6 +650,33 @@ export function breaklineEntityIds(document: CadDocument): string[] {
   const layers = breaklineLayerIds(document);
 
   return document.entities.filter((entity) => layers.has(entity.layerId)).map((entity) => entity.id);
+}
+
+export type BreaklineLayerInfo = Readonly<{ id: string; name: string; count: number; isDefault: boolean }>;
+
+/** Camadas que podem dar linhas de quebra (têm linhas, polilinhas, arcos ou splines), a LINHAS_QUEBRA primeiro. */
+export function breaklineCandidateLayers(document: CadDocument): BreaklineLayerInfo[] {
+  const defaults = breaklineLayerIds(document);
+  const counts = new Map<string, number>();
+
+  for (const entity of document.entities) {
+    if (BREAKLINE_TYPES.has(entity.type)) counts.set(entity.layerId, (counts.get(entity.layerId) ?? 0) + 1);
+  }
+
+  const candidates = new Set<string>([...counts.keys(), ...defaults]);
+
+  return [...candidates]
+    .flatMap((id) => {
+      const layer = document.layers.find((candidate) => candidate.id === id);
+
+      return layer === undefined ? [] : [{ id, name: layer.name, count: counts.get(id) ?? 0, isDefault: defaults.has(id) }];
+    })
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/** Camadas de linha de quebra que valem quando o terreno não escolhe outras (a LINHAS_QUEBRA do desenho). */
+export function defaultBreaklineLayerIds(document: CadDocument): string[] {
+  return [...breaklineLayerIds(document)];
 }
 
 /** Id das camadas de linha de quebra do desenho (pela camada fixa ou pelo nome). */
@@ -503,9 +716,10 @@ function breaklinePath(entity: CadEntity, tolerance: number): ReadonlyArray<Poin
 export function collectBreaklines(
   document: CadDocument,
   points: ReadonlyArray<SurveyVertex>,
-  wanted: ReadonlySet<string> | null = null
+  wanted: ReadonlySet<string> | null = null,
+  breaklineLayers?: ReadonlyArray<string>
 ): Readonly<{ breaklines: SurveyVertex[][]; incomplete: number }> {
-  const layers = breaklineLayerIds(document);
+  const layers = breaklineLayers !== undefined ? new Set(breaklineLayers) : breaklineLayerIds(document);
   const breaklines: SurveyVertex[][] = [];
   let incomplete = 0;
 
@@ -602,7 +816,7 @@ export function analyzeTerrain(source: TerrainSource, options: TerrainFilters): 
     ...(options.minAngleDegrees !== undefined ? { minAngleDegrees: options.minAngleDegrees } : {}),
     ...(options.boundary !== undefined ? { boundary: options.boundary } : {})
   });
-  const warnings: string[] = [];
+  const warnings: string[] = [...(source.notes ?? [])];
 
   if ((source.incompleteBreaklines ?? 0) > 0) warnings.push(`${source.incompleteBreaklines} linha(s) de quebra sem cota em alguma ponta (ou inteira): desenhe sobre os pontos (snap Node) ou informe a elevação.`);
   if (built.intersections > 0) warnings.push(`${built.intersections} cruzamento(s) entre linhas de quebra.`);
@@ -653,6 +867,9 @@ export type ContourPlanOptions = Readonly<{
   // Desenha as arestas da TIN numa camada à parte.
   drawTin: boolean;
   idPrefix: string;
+  // Nome do conjunto: as curvas, os rótulos e a TIN vão para camadas próprias (CURVAS_MESTRAS_<nome>…), de modo
+  // que gerar o conjunto de outro levantamento não apague este. Vazio = camadas fixas.
+  outputName?: string;
 }>;
 
 export type ContourPlan = Readonly<{
@@ -670,6 +887,8 @@ export type ContourPlan = Readonly<{
   }>;
   // Camadas que recebem as entidades (as de curvas e rótulos entram sempre; a da TIN só quando desenhada).
   usedLayers: ReadonlyArray<string>;
+  // Nome do conjunto de camadas de saída ("" = as fixas).
+  outputName?: string;
   warnings: ReadonlyArray<string>;
 }>;
 
@@ -730,6 +949,8 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
 
   const entities: CadEntity[] = [];
   const usedLayers = new Set<string>();
+  const outputName = normalizeSurveyLayerName(options.outputName);
+  const outputLayer = (baseId: string): string => surveyOutputLayerId(baseId, outputName);
   let counter = 0;
   let majorCount = 0;
   let labelCount = 0;
@@ -738,7 +959,7 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
 
   for (const line of lines) {
     const major = isMajor(line.elevation);
-    const layerId = major ? CONTOUR_MAJOR_LAYER_ID : CONTOUR_MINOR_LAYER_ID;
+    const layerId = outputLayer(major ? CONTOUR_MAJOR_LAYER_ID : CONTOUR_MINOR_LAYER_ID);
     const points = options.simplifyTolerance > 0 ? simplifyContour(line.points, line.closed, options.simplifyTolerance) : line.points;
     const shaped: ContourLine = { elevation: line.elevation, points, closed: line.closed };
     const wantsLabel = options.labels.enabled && (!options.labels.onlyMajor || major);
@@ -771,7 +992,7 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
       const text: TextEntity = {
         id: nextId("t"),
         type: "text",
-        layerId: CONTOUR_TEXT_LAYER_ID,
+        layerId: outputLayer(CONTOUR_TEXT_LAYER_ID),
         position: label.position,
         content: formatElevation(line.elevation, options.labels.decimals),
         height: options.labels.textHeight,
@@ -781,7 +1002,7 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
       };
 
       entities.push(text);
-      usedLayers.add(CONTOUR_TEXT_LAYER_ID);
+      usedLayers.add(outputLayer(CONTOUR_TEXT_LAYER_ID));
       labelCount++;
     }
   }
@@ -795,11 +1016,11 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
       const va = surface.tin.vertices[a]!;
       const vb = surface.tin.vertices[b]!;
 
-      entities.push({ id: nextId("m"), type: "line", layerId: TIN_LAYER_ID, start: { x: va.x, y: va.y }, end: { x: vb.x, y: vb.y } });
+      entities.push({ id: nextId("m"), type: "line", layerId: outputLayer(TIN_LAYER_ID), start: { x: va.x, y: va.y }, end: { x: vb.x, y: vb.y } });
     }
 
     tinEdges = edges.length;
-    usedLayers.add(TIN_LAYER_ID);
+    usedLayers.add(outputLayer(TIN_LAYER_ID));
   }
 
   if (report.duplicatePoints > 0) {
@@ -820,6 +1041,7 @@ export function planContours(document: CadDocument, source: TerrainSource, optio
       tinEdges
     },
     usedLayers: [...usedLayers],
+    ...(outputName !== "" ? { outputName } : {}),
     warnings
   };
 }
@@ -858,15 +1080,22 @@ export class GenerateContoursCommand implements CadCommand {
 
   execute(document: CadDocument): CadDocument {
     this.snapshot = { layers: document.layers, entities: document.entities };
-    const { document: prepared, layerIds } = ensureSurveyLayers(document, this.plan.usedLayers);
+    const { document: prepared, layerIds } = ensureSurveyLayers(document, this.plan.usedLayers, this.plan.outputName);
     let entities = prepared.entities;
 
     if (this.replace) {
-      const generated = new Set(GENERATED_LAYER_IDS.map((id) => layerIds[id] ?? id));
+      // Só as camadas do mesmo conjunto: o das curvas fixas, ou o do nome escolhido.
+      const set = this.plan.outputName;
+      const generated = new Set<string>();
 
-      for (const layer of prepared.layers) {
-        for (const spec of GENERATED_LAYER_IDS) {
-          if (layer.name.toLowerCase() === SURVEY_LAYERS[spec]!.name.toLowerCase()) {
+      for (const base of GENERATED_LAYER_IDS) {
+        const id = surveyOutputLayerId(base, set);
+        const spec = surveyLayerSpec(id, set);
+
+        generated.add(layerIds[id] ?? id);
+
+        for (const layer of prepared.layers) {
+          if (spec !== undefined && layer.name.toLowerCase() === spec.name.toLowerCase()) {
             generated.add(layer.id);
           }
         }

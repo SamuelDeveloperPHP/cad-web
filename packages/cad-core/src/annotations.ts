@@ -41,8 +41,9 @@ import { profileView } from "./roadwayDrawing";
 export type LevelValue =
   // Cota digitada.
   | Readonly<{ source: "manual"; elevation: number }>
-  // Cota lida do terreno (ponto, curva de nível ou TIN); relida quando a anotação muda de lugar.
-  | Readonly<{ source: "terrain"; elevation: number }>
+  // Cota lida do terreno (ponto, curva de nível ou TIN); relida quando a anotação muda de lugar. `layerIds`
+  // limita a leitura às camadas do levantamento (ausente = todas).
+  | Readonly<{ source: "terrain"; elevation: number; layerIds?: ReadonlyArray<string> }>
   // Corte ou vista: a cota sai da altura Y em relação a uma referência e acompanha a anotação. Sobre o perfil
   // de um alinhamento a referência fica vinculada a ele e é relida quando o perfil é refeito ou movido.
   | Readonly<{ source: "reference"; reference: LevelReference; alignmentId?: string }>;
@@ -67,7 +68,7 @@ export type LevelMarkEntity = BaseEntity & Readonly<{
 export type SlopeValue =
   // Cotas (m) digitadas nas duas pontas.
   | Readonly<{ source: "points"; startElevation: number; endElevation: number }>
-  | Readonly<{ source: "terrain"; startElevation: number; endElevation: number }>
+  | Readonly<{ source: "terrain"; startElevation: number; endElevation: number; layerIds?: ReadonlyArray<string> }>
   // Perfil ou corte: a declividade sai do próprio desenho (Δy/Δx, descontado o exagero vertical).
   | Readonly<{ source: "view"; verticalExaggeration: number; alignmentId?: string }>
   // Desnível por distância do início para o fim (0,02 = 2% subindo).
@@ -110,12 +111,14 @@ export type CoordinateRow = Readonly<{
 
 // De onde vêm as linhas, para "Atualizar": pontos do desenho (todos, sem a lista) ou vértices de um objeto.
 export type CoordinateSource =
-  | Readonly<{ type: "points"; entityIds?: ReadonlyArray<string> }>
+  | Readonly<{ type: "points"; entityIds?: ReadonlyArray<string>; layerIds?: ReadonlyArray<string> }>
   | Readonly<{
       type: "vertices";
       entityId: string;
       labelPrefix: string;
       terrainElevation: boolean;
+      // Camadas do levantamento de onde sai a cota do terreno (ausente = todas).
+      terrainLayerIds?: ReadonlyArray<string>;
       // Textos com o nome de cada vértice (na ordem dos vértices) e onde o vértice estava quando foram postos.
       labels?: ReadonlyArray<VertexLabelLink>;
     }>;
@@ -454,13 +457,14 @@ export type TerrainSampler = Readonly<{
  * Cota do terreno num ponto do desenho, nesta ordem: ponto topográfico no mesmo lugar, curva de nível (ou linha
  * com elevação) sob o ponto e, por fim, a superfície triangulada dos pontos e linhas de quebra.
  */
-export function createTerrainSampler(document: CadDocument): TerrainSampler {
+export function createTerrainSampler(document: CadDocument, layerIds?: ReadonlyArray<string>): TerrainSampler {
   const samePlace = convertUnit(1, "mm", document.units);
+  const only = layerIds !== undefined && layerIds.length > 0 ? new Set(layerIds) : null;
   let surface: ReturnType<typeof createSurfaceLocator> | null = null;
 
   const locator = () => {
     if (surface === null) {
-      const source = collectTerrainSource(document);
+      const source = collectTerrainSource(document, undefined, { layerIds: layerIds ?? [] });
       surface = createSurfaceLocator(filterTin(buildConstrainedTin(source.vertices, source.breaklines ?? [], { duplicateTolerance: 1e-6 }).tin));
     }
 
@@ -474,7 +478,7 @@ export function createTerrainSampler(document: CadDocument): TerrainSampler {
       let place = point;
 
       for (const entity of document.entities) {
-        if (entity.type !== "point" || entity.elevation === undefined) continue;
+        if (entity.type !== "point" || entity.elevation === undefined || (only !== null && !only.has(entity.layerId))) continue;
 
         const d = Math.hypot(entity.position.x - point.x, entity.position.y - point.y);
 
@@ -489,7 +493,7 @@ export function createTerrainSampler(document: CadDocument): TerrainSampler {
       distance = Math.max(tolerance, samePlace);
 
       for (const entity of document.entities) {
-        if ((entity.type !== "polyline" && entity.type !== "spline") || entity.elevation === undefined) continue;
+        if ((entity.type !== "polyline" && entity.type !== "spline") || entity.elevation === undefined || (only !== null && !only.has(entity.layerId))) continue;
 
         const path = entity.type === "spline" ? cachedFlattenBezierChain(entity.controlPoints) : entity.points;
         const count = entity.type === "polyline" && entity.closed ? path.length : path.length - 1;
@@ -573,7 +577,10 @@ export function coordinateRows(document: CadDocument, source: CoordinateSource):
 
   if (source.type === "points") {
     const wanted = source.entityIds === undefined ? null : new Set(source.entityIds);
-    const points = document.entities.flatMap((entity) => (entity.type === "point" && (wanted === null || wanted.has(entity.id)) ? [entity] : []));
+    const layers = source.layerIds !== undefined && source.layerIds.length > 0 ? new Set(source.layerIds) : null;
+    const points = document.entities.flatMap((entity) =>
+      entity.type === "point" && (wanted === null || wanted.has(entity.id)) && (layers === null || layers.has(entity.layerId)) ? [entity] : []
+    );
     // Ordem natural pelo nome (P2 antes de P10); sem nome, a ordem do desenho.
     const sorted = [...points].sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "pt-BR", { numeric: true }));
 
@@ -597,7 +604,7 @@ export function coordinateRows(document: CadDocument, source: CoordinateSource):
     return null;
   }
 
-  const sampler = source.terrainElevation ? createTerrainSampler(document) : null;
+  const sampler = source.terrainElevation ? createTerrainSampler(document, source.terrainLayerIds) : null;
   const own = entity.type === "polyline" ? entity.elevation : undefined;
 
   return {
@@ -659,7 +666,7 @@ export type AnnotationRefreshPlan = Readonly<{
   missing: number;
 }>;
 
-function refreshedAnnotation(entity: AnnotationEntity, model: CadDocument, sampler: () => TerrainSampler): AnnotationEntity | "missing" | null {
+function refreshedAnnotation(entity: AnnotationEntity, model: CadDocument, sampler: (layerIds?: ReadonlyArray<string>) => TerrainSampler): AnnotationEntity | "missing" | null {
   if (entity.kind === "table") {
     if (entity.source === undefined) return null;
 
@@ -694,22 +701,26 @@ function refreshedAnnotation(entity: AnnotationEntity, model: CadDocument, sampl
 
   if (entity.value.source !== "terrain") return null;
 
+  const layerIds = entity.value.layerIds;
+  const kept = layerIds !== undefined ? { layerIds } : {};
+
   if (entity.kind === "level") {
-    const reading = sampler().elevationAt(entity.position);
+    const reading = sampler(layerIds).elevationAt(entity.position);
 
     if (reading === null) return "missing";
 
-    return Math.abs(reading.elevation - entity.value.elevation) < 1e-9 ? null : { ...entity, value: { source: "terrain", elevation: reading.elevation } };
+    return Math.abs(reading.elevation - (entity.value as { elevation: number }).elevation) < 1e-9 ? null : { ...entity, value: { source: "terrain", elevation: reading.elevation, ...kept } };
   }
 
-  const start = sampler().elevationAt(entity.start);
-  const end = sampler().elevationAt(entity.end);
+  const start = sampler(layerIds).elevationAt(entity.start);
+  const end = sampler(layerIds).elevationAt(entity.end);
+  const current = entity.value as { startElevation: number; endElevation: number };
 
   if (start === null || end === null) return "missing";
 
-  return Math.abs(start.elevation - entity.value.startElevation) < 1e-9 && Math.abs(end.elevation - entity.value.endElevation) < 1e-9
+  return Math.abs(start.elevation - current.startElevation) < 1e-9 && Math.abs(end.elevation - current.endElevation) < 1e-9
     ? null
-    : { ...entity, value: { source: "terrain", startElevation: start.elevation, endElevation: end.elevation } };
+    : { ...entity, value: { source: "terrain", startElevation: start.elevation, endElevation: end.elevation, ...kept } };
 }
 
 /**
@@ -766,8 +777,19 @@ function refreshVertexLabels(
 
 /** O que mudaria ao reler o terreno e os objetos de origem. `model` é o desenho de onde vêm os dados. */
 export function planAnnotationRefresh(entities: ReadonlyArray<CadEntity>, model: CadDocument): AnnotationRefreshPlan {
-  let sampler: TerrainSampler | null = null;
-  const lazy = () => (sampler ??= createTerrainSampler(model));
+  // Um leitor por conjunto de camadas, montado na primeira vez que alguém o pede.
+  const samplers = new Map<string, TerrainSampler>();
+  const lazy = (layerIds?: ReadonlyArray<string>): TerrainSampler => {
+    const key = layerIds === undefined || layerIds.length === 0 ? "" : [...layerIds].sort().join("|");
+    let sampler = samplers.get(key);
+
+    if (sampler === undefined) {
+      sampler = createTerrainSampler(model, layerIds);
+      samplers.set(key, sampler);
+    }
+
+    return sampler;
+  };
   let byId: ReadonlyMap<EntityId, CadEntity> | null = null;
   const texts = () => (byId ??= new Map(model.entities.map((entity) => [entity.id, entity] as const)));
   const changed = new Map<EntityId, CadEntity>();

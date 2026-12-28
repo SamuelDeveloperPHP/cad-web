@@ -121,6 +121,19 @@ describe("roadway files", () => {
     expect(() => serializeCadDocument({ ...document, alignments: [{ ...alignment, sections: { ...alignment.sections, terrainExtension: "x" as never } }] })).toThrow(/terrainExtension/);
   });
 
+  it("keeps the terrain layers of the alignment and rejects invalid ones", () => {
+    const document = project();
+    const alignment = { ...document.alignments![0]!, surface: { ...document.alignments![0]!.surface, layerIds: ["layer_antes"], breaklineLayerIds: ["layer_breaklines", "outra"] } };
+
+    expect(parseCadDocument(serializeCadDocument({ ...document, alignments: [alignment] })).alignments![0]).toEqual(alignment);
+    expect(parseSvgDocument(serializeCadDocumentToSvg({ ...document, alignments: [alignment] })).alignments![0]).toEqual(alignment);
+    // Alinhamento antigo, sem camadas, continua válido e igual.
+    expect(parseCadDocument(serializeCadDocument(document)).alignments![0]!.surface.layerIds).toBeUndefined();
+
+    expect(() => serializeCadDocument({ ...document, alignments: [{ ...alignment, surface: { layerIds: "antes" as never } }] })).toThrow(/surface.layerIds/);
+    expect(() => serializeCadDocument({ ...document, alignments: [{ ...alignment, surface: { breaklineLayerIds: [1] as never } }] })).toThrow(/surface.breaklineLayerIds/);
+  });
+
   it("writes materials, curvature and haul to the earthwork spreadsheet", () => {
     const document = project();
     const earthwork = {

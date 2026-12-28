@@ -259,6 +259,10 @@ function validateAlignments(alignments: unknown): void {
     if (surface.maxEdgeLength !== undefined) finite(surface.maxEdgeLength, "surface.maxEdgeLength");
     if (surface.minAngleDegrees !== undefined) finite(surface.minAngleDegrees, "surface.minAngleDegrees");
     if (surface.boundary !== undefined) list(surface.boundary, "surface.boundary").forEach((value) => point(value, "surface.boundary"));
+    // Camadas do terreno: ausentes nos alinhamentos antigos (valem todas as camadas).
+    for (const field of ["layerIds", "breaklineLayerIds"] as const) {
+      if (surface[field] !== undefined) list(surface[field], `surface.${field}`).forEach((id) => typeof id === "string" || fail(`surface.${field}`));
+    }
 
     list(alignment.grade, "grade").forEach((value) => {
       const piv = record(value, "grade");
@@ -990,6 +994,7 @@ function validateAnnotation(entity: Record<string, unknown>, path: string): void
       assertOptionalString(value.alignmentId, `${path}.value.alignmentId`);
     } else {
       assertFiniteNumber(value.elevation, `${path}.value.elevation`);
+      assertOptionalStringArray(value.layerIds, `${path}.value.layerIds`);
     }
 
     return;
@@ -1018,6 +1023,7 @@ function validateAnnotation(entity: Record<string, unknown>, path: string): void
     } else {
       assertFiniteNumber(value.startElevation, `${path}.value.startElevation`);
       assertFiniteNumber(value.endElevation, `${path}.value.endElevation`);
+      assertOptionalStringArray(value.layerIds, `${path}.value.layerIds`);
     }
 
     return;
@@ -1074,6 +1080,7 @@ function validateAnnotation(entity: Record<string, unknown>, path: string): void
       assertString(source.entityId, `${path}.source.entityId`);
       assertOptionalString(source.labelPrefix, `${path}.source.labelPrefix`);
       assertOptionalBoolean(source.terrainElevation, `${path}.source.terrainElevation`);
+      assertOptionalStringArray(source.terrainLayerIds, `${path}.source.terrainLayerIds`);
 
       if (source.labels !== undefined) {
         if (!Array.isArray(source.labels)) {
@@ -1090,8 +1097,12 @@ function validateAnnotation(entity: Record<string, unknown>, path: string): void
           validatePoint(link.at, `${path}.source.labels[${index}].at`);
         });
       }
-    } else if (source.entityIds !== undefined && (!Array.isArray(source.entityIds) || source.entityIds.some((id: unknown) => typeof id !== "string"))) {
-      throw new CadIoValidationError("Table source entityIds must be an array of strings", `${path}.source.entityIds`);
+    } else {
+      if (source.entityIds !== undefined && (!Array.isArray(source.entityIds) || source.entityIds.some((id: unknown) => typeof id !== "string"))) {
+        throw new CadIoValidationError("Table source entityIds must be an array of strings", `${path}.source.entityIds`);
+      }
+
+      assertOptionalStringArray(source.layerIds, `${path}.source.layerIds`);
     }
   }
 }
@@ -1115,6 +1126,12 @@ function assertRequiredOneOf(value: unknown, allowed: ReadonlyArray<string>, pat
 function assertOptionalString(value: unknown, path: string): void {
   if (value !== undefined && typeof value !== "string") {
     throw new CadIoValidationError("Value must be a string", path);
+  }
+}
+
+function assertOptionalStringArray(value: unknown, path: string): void {
+  if (value !== undefined && (!Array.isArray(value) || value.some((item: unknown) => typeof item !== "string"))) {
+    throw new CadIoValidationError("Value must be an array of strings", path);
   }
 }
 
