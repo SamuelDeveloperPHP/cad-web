@@ -150,6 +150,8 @@ test("curva com espirais, superelevação e superlargura entram no desenho e vol
 test("sem curva o painel explica e o vértice vivo pode ganhar curva circular simples", async ({ page }) => {
   const editor = await Editor.openBlank(page);
   await editor.importFile("Importar JSON", "estrada.json", Buffer.from(roadDocument()));
+  // A leitura roda em Worker: o zoom só enquadra o desenho depois que as entidades chegam.
+  await editor.expectEntities(337);
 
   await editor.command("ze");
   await editor.tool("Select");
