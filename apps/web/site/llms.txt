@@ -21,10 +21,10 @@ A plataforma NÃO realiza backup de nenhum dado — nem dos dados na nuvem, nem 
 
 ## Páginas
 
-- Início: https://nexocad.com.br/
-- Entrar / criar empresa: https://nexocad.com.br/entrar
-- Termos de Uso: https://nexocad.com.br/termos
-- Política de Privacidade (LGPD): https://nexocad.com.br/privacidade
+- Início: __SITE_URL__/
+- Entrar / criar empresa: __SITE_URL__/entrar
+- Termos de Uso: __SITE_URL__/termos
+- Política de Privacidade (LGPD): __SITE_URL__/privacidade
 
 ## Contato
 

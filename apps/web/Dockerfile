@@ -7,6 +7,9 @@ FROM node:22-bookworm-slim AS builder
 WORKDIR /app
 COPY . .
 RUN npm ci
+# O endereco publico do site (canonico, sitemap, redes sociais) vem da implantacao, nao do codigo.
+ARG SITE_URL=""
+RUN find apps/web/site -type f \( -name '*.html' -o -name '*.xml' -o -name '*.txt' \) -exec sed -i "s#__SITE_URL__#${SITE_URL%/}#g" {} +
 # O SPA importa os pacotes internos (@cad-web/cad-core etc.) pela saida
 # compilada (dist/), que o .dockerignore nao copia; compila o monorepo com
 # tsc -b antes de empacotar o SPA, senao o Vite nao resolve os pacotes.

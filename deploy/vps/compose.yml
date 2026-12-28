@@ -1,0 +1,58 @@
+# VPS que já tem um Nginx atendendo outros sites: o CAD só escuta em 127.0.0.1 e o Nginx do servidor faz o HTTPS.
+# Sobreposto ao docker-compose.yml da raiz; quem o usa é deploy/vps/publicar.sh. Projeto e dados próprios.
+name: cadweb
+
+x-registro: &registro
+  restart: unless-stopped
+  # Sem limite, o registro dos contêineres cresce até encher o disco.
+  logging:
+    driver: json-file
+    options:
+      max-size: '10m'
+      max-file: '5'
+
+services:
+  db:
+    <<: *registro
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?rode deploy/vps/publicar.sh}
+    ports: !reset []
+
+  redis:
+    <<: *registro
+    ports: !reset []
+
+  api:
+    <<: *registro
+    environment:
+      DATABASE_URL: postgres://cad:${POSTGRES_PASSWORD}@db:5432/cad_web
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET ausente em deploy/vps/.env}
+      APP_URL: ${PUBLIC_URL:?PUBLIC_URL ausente em deploy/vps/.env}/app/
+      CORS_ORIGINS: ${PUBLIC_URL}
+      # Dois proxies na frente: o Nginx do servidor e o do contêiner web.
+      TRUST_PROXY: '2'
+    ports: !override
+      - '127.0.0.1:${OPS_PORT:-13333}:3333'
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3333/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  web:
+    <<: *registro
+    ports: !override
+      - '127.0.0.1:${WEB_PORT:-8480}:80'
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/app/']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    depends_on:
+      api:
+        condition: service_healthy
+
+  backup:
+    <<: *registro
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}

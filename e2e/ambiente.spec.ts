@@ -14,6 +14,12 @@ test.describe("ambiente implantado", () => {
     }
   });
 
+  test("o site aponta para o próprio endereço, e não para um domínio fixo no código", async ({ page, request }) => {
+    await page.goto(`${TARGET}/`);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", `${TARGET}/`);
+    expect(await (await request.get(`${TARGET}/sitemap.xml`)).text()).not.toContain("__SITE_URL__");
+  });
+
   test("as rotas de operação não saem pelo endereço público", async ({ request }) => {
     for (const path of ["/metrics", "/ops/errors", "/ops/backups", "/health"]) {
       expect((await request.get(`${TARGET}${path}`)).status(), path).toBe(404);

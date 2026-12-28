@@ -49,6 +49,23 @@ Import-Certificate -FilePath .\cert.pem -CertStoreLocation Cert:\LocalMachine\Ro
 
 Convites e redefinição de senha precisam do SMTP no `.env`. Liberar as portas 80 e 443 no firewall do servidor.
 
+## Numa VPS que já atende outros sites
+
+Quando o servidor já tem Nginx e certbot nas portas 80 e 443, o CAD entra atrás deles: `deploy/vps/` publica só em
+`127.0.0.1`, o Nginx do servidor ganha o site `cad-web` e o certbot faz o HTTPS. Crie o registro `A` do subdomínio
+e, no servidor:
+
+```bash
+sudo bash publicar.sh cad.suaempresa.com.br
+```
+
+O mesmo comando **atualiza** depois. Ele só cria o que é do CAD (`/opt/cad-web`, `/var/backups/cad-web`, o projeto
+`cadweb` do Docker e o site do Nginx), instala o Docker pelos pacotes do Ubuntu se faltar e para sem alterar nada
+se o domínio não apontar para o servidor ou já for de outro site. Segredos e SMTP ficam em
+`/opt/cad-web/deploy/vps/.env`. O cadastro de empresa é aberto a quem conhecer o endereço.
+
+O endereço usado no site (canônico, sitemap, redes sociais) vem de `PUBLIC_URL`, não do código.
+
 ## Conferência automática
 
 A mesma suíte ponta a ponta roda contra o ambiente no ar, mais os testes do que o Nginx e o HTTPS acrescentam
