@@ -84,6 +84,8 @@ export type PlatformGradingStats = Readonly<{
 
 export type PlatformGrading = Readonly<{
   surface: TinSurface;
+  // Parte da superfície que é projeto (plataforma e taludes), sem a faixa de células de terreno natural em volta.
+  design: TinSurface;
   // Linhas de pé (aterro) e de crista (corte) do talude, ou seja, onde ele encontra o terreno.
   daylight: ReadonlyArray<PlatformLine>;
   // Bordas das bermas (corte e aterro).
@@ -598,6 +600,7 @@ export function gradePlatform(input: PlatformGradingInput): PlatformGrading {
   // 3. Malha: toda célula com algum canto na plataforma ou no talude e os quatro cantos com cota.
   const vertexIndex = new Int32Array(total).fill(-1);
   const vertices: SurveyVertex[] = [];
+  const vertexAffected: boolean[] = [];
   const triangles: number[] = [];
   const affected = (index: number): boolean => state[index] === PLATFORM || state[index] === CUT || state[index] === FILL;
   const usable = (index: number): boolean => state[index] !== UNVISITED && state[index] !== NO_TERRAIN && Number.isFinite(elevation[index]!);
@@ -610,6 +613,7 @@ export function gradePlatform(input: PlatformGradingInput): PlatformGrading {
 
       id = vertices.length;
       vertices.push({ x: point.x, y: point.y, z: elevation[index]! });
+      vertexAffected.push(affected(index));
       vertexIndex[index] = id;
     }
 
@@ -642,6 +646,13 @@ export function gradePlatform(input: PlatformGradingInput): PlatformGrading {
 
   const tin = tinFromTriangles(vertices, triangles);
   const surface: TinSurface = { tin, triangleIds: Uint32Array.from({ length: triangles.length / 3 }, (_, index) => index) };
+  const designIds: number[] = [];
+
+  for (let t = 0; t < triangles.length / 3; t++) {
+    if (vertexAffected[triangles[t * 3]!]! && vertexAffected[triangles[t * 3 + 1]!]! && vertexAffected[triangles[t * 3 + 2]!]!) designIds.push(t);
+  }
+
+  const design: TinSurface = { tin, triangleIds: Uint32Array.from(designIds) };
   const toWorld = (vertex: IsoVertex): Point2D => ({ x: extent.minX + vertex.gx * step, y: extent.minY + vertex.gy * step });
 
   // 4. Linhas de pé e de crista: onde o campo (excesso do terreno sobre a superfície do talude) cruza zero.
@@ -719,6 +730,7 @@ export function gradePlatform(input: PlatformGradingInput): PlatformGrading {
 
   return {
     surface,
+    design,
     daylight,
     benches,
     stats: {
