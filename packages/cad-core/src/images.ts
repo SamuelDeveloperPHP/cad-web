@@ -142,6 +142,19 @@ export function imageRotation(image: ImageEntity): number {
 }
 
 /** O desenho está espelhado (determinante dos vetores negativo, considerando o Y para baixo da imagem). */
+/**
+ * Ajustes de exibição da imagem como fatores: brilho e contraste (1 = sem ajuste; 50 do AutoCAD = 1, 0 = preto/cinza
+ * liso, 100 = o dobro) e opacidade (o "fade" mistura a imagem com o fundo). Telas, SVG e PDF usam os mesmos fatores.
+ */
+export function imageAdjustments(image: ImageEntity): Readonly<{ brightness: number; contrast: number; opacity: number; neutral: boolean }> {
+  const clamp = (value: number | undefined, fallback: number) => Math.min(100, Math.max(0, value ?? fallback));
+  const brightness = clamp(image.brightness, 50) / 50;
+  const contrast = clamp(image.contrast, 50) / 50;
+  const opacity = 1 - clamp(image.fade, 0) / 100;
+
+  return { brightness, contrast, opacity, neutral: brightness === 1 && contrast === 1 && opacity === 1 };
+}
+
 export function imageIsMirrored(image: ImageEntity): boolean {
   return image.u.x * image.v.y - image.u.y * image.v.x < 0;
 }
@@ -198,10 +211,11 @@ export function createImageEntity(placement: ImagePlacement): ImageEntity {
   const pixelSize = placement.width / placement.widthPixels;
   const cos = Math.cos(placement.rotation ?? 0);
   const sin = Math.sin(placement.rotation ?? 0);
-  const u = { x: pixelSize * cos, y: pixelSize * sin };
+  // O "+ 0" troca -0 por 0 (o JSON não distingue os dois, e a ida e volta tem de devolver o mesmo valor).
+  const u = { x: pixelSize * cos + 0, y: pixelSize * sin + 0 };
   // O Y do mundo é para baixo: "para baixo na imagem" é o vetor de u girado de +90° no sentido do mundo.
-  const v = { x: -pixelSize * sin, y: pixelSize * cos };
-  const origin = { x: placement.insertion.x - v.x * placement.heightPixels, y: placement.insertion.y - v.y * placement.heightPixels };
+  const v = { x: -pixelSize * sin + 0, y: pixelSize * cos + 0 };
+  const origin = { x: placement.insertion.x - v.x * placement.heightPixels + 0, y: placement.insertion.y - v.y * placement.heightPixels + 0 };
 
   return { id: placement.id, layerId: placement.layerId, type: "image", imageId: placement.imageId, origin, u, v, width: placement.widthPixels, height: placement.heightPixels };
 }

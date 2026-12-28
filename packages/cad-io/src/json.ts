@@ -1,5 +1,5 @@
 import {
-  COORDINATE_COLUMNS, viewportOutlineIsValid, type CadAlignment, type CadPlatform, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
+  COORDINATE_COLUMNS, viewportOutlineIsValid, IMAGE_FORMATS, type CadImageDefinition, type CadAlignment, type CadPlatform, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
 
 export const CAD_IO_APPLICATION = "CAD-WEB";
 export const CAD_IO_SCHEMA_VERSION = "1.0.0";
@@ -38,6 +38,8 @@ export type CadJsonDocument = Readonly<{
   alignments?: ReadonlyArray<CadAlignment>;
   // Plataformas de terraplanagem; documentos sem nenhuma não trazem o campo.
   platforms?: ReadonlyArray<CadPlatform>;
+  // Arquivos de imagem usados pelas imagens do desenho (só a referência; os pixels ficam no repositório de arquivos).
+  images?: ReadonlyArray<CadImageDefinition>;
   entities: ReadonlyArray<CadEntity>;
 }>;
 
@@ -77,6 +79,7 @@ export function toCadJsonDocument(document: CadDocument, options: CadJsonExportO
     ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
     ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
     ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {}),
+    ...(document.images !== undefined && document.images.length > 0 ? { images: document.images } : {}),
     entities: document.entities
   };
 }
@@ -127,6 +130,9 @@ export function* createCadJsonChunks(
   }
   if (nativeDocument.platforms) {
     yield `${indent}"platforms": ${JSON.stringify(nativeDocument.platforms)}${separator}`;
+  }
+  if (nativeDocument.images) {
+    yield `${indent}"images": ${JSON.stringify(nativeDocument.images)}${separator}`;
   }
   yield `${indent}"entities": [${newline}`;
 
@@ -188,6 +194,7 @@ export function validateCadDocument(document: CadDocument): void {
   validateGeoReference(document.georeference);
   validateAlignments(document.alignments);
   validatePlatforms(document.platforms);
+  validateImageDefinitions(document.images);
   assertOneOf(document.attributeDisplay, ["normal", "on", "off"], "$.attributeDisplay");
 }
 
@@ -497,6 +504,7 @@ function fromNativeCadJsonDocument(source: Record<string, unknown>): CadDocument
     ...(source.georeference !== undefined ? { georeference: source.georeference as GeoReference } : {}),
     ...(source.alignments !== undefined ? { alignments: source.alignments as ReadonlyArray<CadAlignment> } : {}),
     ...(source.platforms !== undefined ? { platforms: source.platforms as ReadonlyArray<CadPlatform> } : {}),
+    ...(source.images !== undefined ? { images: source.images as ReadonlyArray<CadImageDefinition> } : {}),
     entities: source.entities as ReadonlyArray<CadEntity>
   };
 
@@ -597,6 +605,61 @@ export function validateAlignmentItem(alignment: unknown): void {
 /** Confere uma plataforma avulsa (usada pelo canal ao vivo e pela importação de SVG). */
 export function validatePlatformItem(platform: unknown): void {
   validatePlatforms([platform]);
+}
+
+/** Confere uma definição de imagem avulsa (usada pelo canal ao vivo). */
+export function validateImageDefinitionItem(definition: unknown): void {
+  validateImageDefinitions([definition]);
+}
+
+// Arquivos de imagem são opcionais; cada um traz id e nome, e o hash (SHA-256 em hex) só quando o arquivo existe no repositório.
+function validateImageDefinitions(images: unknown): void {
+  if (images === undefined) {
+    return;
+  }
+
+  if (!Array.isArray(images)) {
+    throw new CadIoValidationError("CAD document images must be an array", "$.images");
+  }
+
+  const ids = new Set<string>();
+
+  images.forEach((definition: unknown, index: number) => {
+    const path = `$.images[${index}]`;
+
+    if (!isRecord(definition)) {
+      throw new CadIoValidationError("Image file must be an object", path);
+    }
+
+    assertString(definition.id, `${path}.id`);
+    assertString(definition.name, `${path}.name`);
+
+    if (ids.has(definition.id)) {
+      throw new CadIoValidationError("Image file ids must be unique", `${path}.id`);
+    }
+
+    ids.add(definition.id);
+
+    if (definition.path !== undefined && typeof definition.path !== "string") {
+      throw new CadIoValidationError("Image path must be a string", `${path}.path`);
+    }
+
+    if (definition.hash !== undefined && (typeof definition.hash !== "string" || !/^[0-9a-f]{64}$/.test(definition.hash))) {
+      throw new CadIoValidationError("Image hash must be a SHA-256 in lowercase hex", `${path}.hash`);
+    }
+
+    if (definition.hash !== undefined && definition.format === undefined) {
+      throw new CadIoValidationError("Image format is required when the file is present", `${path}.format`);
+    }
+
+    assertOneOf(definition.format, IMAGE_FORMATS, `${path}.format`);
+
+    for (const field of ["bytes", "width", "height"] as const) {
+      if (definition[field] !== undefined) {
+        assertPositiveNumber(definition[field], `${path}.${field}`);
+      }
+    }
+  });
 }
 
 // Plataformas de terraplanagem são opcionais; se existem, contorno, cota, taludes e camadas precisam ser válidos.
@@ -916,6 +979,48 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
       if (!viewportOutlineIsValid(entity.clip as ReadonlyArray<{ x: number; y: number }>)) {
         throw new CadIoValidationError("Viewport clip must be a simple polygon", `${path}.clip`);
       }
+    }
+
+    return;
+  }
+
+  if (entity.type === "image") {
+    const image = entity as unknown as Record<string, unknown>;
+
+    assertString(image.imageId, `${path}.imageId`);
+    validatePoint(image.origin, `${path}.origin`);
+    validatePoint(image.u, `${path}.u`);
+    validatePoint(image.v, `${path}.v`);
+    assertPositiveNumber(image.width, `${path}.width`);
+    assertPositiveNumber(image.height, `${path}.height`);
+
+    const u = image.u as { x: number; y: number };
+    const v = image.v as { x: number; y: number };
+
+    if (Math.abs(u.x * v.y - u.y * v.x) < 1e-18) {
+      throw new CadIoValidationError("Image frame must not be degenerate", `${path}.u`);
+    }
+
+    if (image.clip !== undefined) {
+      if (!Array.isArray(image.clip) || image.clip.length < 3) {
+        throw new CadIoValidationError("Image clip must have at least 3 points", `${path}.clip`);
+      }
+
+      image.clip.forEach((point: unknown, index: number) => validatePoint(point, `${path}.clip[${index}]`));
+    }
+
+    for (const field of ["brightness", "contrast", "fade"] as const) {
+      if (image[field] !== undefined) {
+        assertFiniteNumber(image[field], `${path}.${field}`);
+
+        if ((image[field] as number) < 0 || (image[field] as number) > 100) {
+          throw new CadIoValidationError(`Image ${field} must be between 0 and 100`, `${path}.${field}`);
+        }
+      }
+    }
+
+    if (image.showFrame !== undefined && typeof image.showFrame !== "boolean") {
+      throw new CadIoValidationError("Image showFrame must be a boolean", `${path}.showFrame`);
     }
 
     return;
