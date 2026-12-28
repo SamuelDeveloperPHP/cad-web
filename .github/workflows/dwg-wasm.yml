@@ -1,0 +1,58 @@
+# Recompila o leitor de DWG (Rust → WebAssembly) a partir do código quando o pacote cad-dwg muda, e roda os testes
+# com o binário recém-gerado. O binário usado no app é o versionado em packages/cad-dwg/wasm; este fluxo garante que
+# o código e as versões travadas continuam produzindo um leitor que funciona.
+name: Leitor de DWG
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/cad-dwg/**"
+      - ".github/workflows/dwg-wasm.yml"
+  pull_request:
+    paths:
+      - "packages/cad-dwg/**"
+      - ".github/workflows/dwg-wasm.yml"
+
+jobs:
+  rebuild:
+    name: Recompila e testa o WebAssembly
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Cache do Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry
+            packages/cad-dwg/rust/target
+          key: dwg-wasm-${{ runner.os }}-${{ hashFiles('packages/cad-dwg/rust/Cargo.lock') }}
+
+      - name: Alvo WebAssembly e wasm-bindgen
+        # A versão da ferramenta tem de ser a mesma da biblioteca wasm-bindgen do Cargo.toml.
+        run: |
+          rustup target add wasm32-unknown-unknown
+          version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' packages/cad-dwg/rust/Cargo.toml)
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - name: Instala dependências
+        run: npm ci --no-audit --no-fund
+
+      - name: Recompila o leitor
+        run: npm run build:wasm --workspace @cad-web/cad-dwg
+
+      - name: Compila os pacotes e testa a leitura dos desenhos
+        run: |
+          npx tsc -b
+          npm test --workspace @cad-web/cad-dwg

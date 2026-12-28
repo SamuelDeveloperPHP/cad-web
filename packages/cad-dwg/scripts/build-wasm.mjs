@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildNotices } from "./build-notices.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = join(root, "rust", "Cargo.toml");
@@ -48,3 +49,5 @@ if (leaked !== undefined) {
   console.error(`O binário gerado contém o caminho local "${leaked}". Não o versione.`);
   process.exit(1);
 }
+
+console.log(`Avisos de terceiros: ${buildNotices()} bibliotecas.`);

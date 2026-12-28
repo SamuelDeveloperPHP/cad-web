@@ -194,7 +194,8 @@ button {
   display: flex;
 }
 
-.cad-qat-dropdown button {
+.cad-qat-dropdown button,
+.cad-qat-dropdown a {
   height: 30px;
   padding: 0 10px;
   background: transparent;
@@ -205,8 +206,18 @@ button {
   white-space: nowrap;
 }
 
+.cad-qat-dropdown a {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+  font-size: 12px;
+  opacity: 0.75;
+}
+
 .cad-qat-dropdown button:hover,
-.cad-qat-dropdown button:focus-visible {
+.cad-qat-dropdown button:focus-visible,
+.cad-qat-dropdown a:hover,
+.cad-qat-dropdown a:focus-visible {
   background: var(--cad-active-bg);
   color: var(--cad-text-strong);
   outline: none;
