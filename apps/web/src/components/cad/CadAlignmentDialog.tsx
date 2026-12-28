@@ -24,6 +24,8 @@ import {
   validateEarthworkSettings,
   validateGradeLine,
   validateSectionTemplate,
+  validateSuperelevation,
+  validateWidening,
   type EarthworkResult,
   type EarthworkSettings,
   type GradePoint,
@@ -35,6 +37,7 @@ import { useEffect, useMemo, useState } from "react";
 import { downloadBlob } from "../../services/dxfExportService";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
+import { CurvesPanel, SuperelevationPanel } from "./CadAlignmentCurves";
 import { EarthworkDetails, HaulPanel, MaterialsPanel } from "./CadEarthworkPanels";
 import { NumberField, parseText, toText } from "./CadNumberField";
 import { BreaklineLayerPicker, TerrainLayerPicker } from "./CadTerrainLayerPicker";
@@ -45,13 +48,15 @@ import { ScaleSelect } from "./CadTemplateDialog";
  * volumes calculados. A janela só reúne as escolhas; estacas, perfil, seções, volumes e desenhos são do kernel.
  */
 
-export type AlignmentTab = "path" | "surface" | "grade" | "template" | "drawing" | "result" | "volumes";
+export type AlignmentTab = "path" | "curves" | "surface" | "grade" | "template" | "super" | "drawing" | "result" | "volumes";
 
 const TABS: ReadonlyArray<readonly [AlignmentTab, string]> = [
   ["path", "Traçado"],
+  ["curves", "Curvas"],
   ["surface", "Superfície"],
   ["grade", "Greide"],
   ["template", "Seção-tipo"],
+  ["super", "Superelevação"],
   ["drawing", "Desenho"],
   ["result", "Resultado"],
   ["volumes", "Volumes"]
@@ -193,7 +198,13 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
     const d = alignment.drawing;
     if (!(d.profileScale > 0 && d.sectionScale > 0 && d.verticalExaggeration > 0 && d.sectionColumns >= 1)) return "Escalas, exagero e colunas devem ser maiores que zero.";
 
-    return validateGradeLine(alignment.grade) ?? validateSectionTemplate(alignment.template) ?? validateEarthworkSettings(alignment.earthwork ?? DEFAULT_EARTHWORK);
+    return (
+      validateGradeLine(alignment.grade) ??
+      validateSectionTemplate(alignment.template) ??
+      (alignment.superelevation === undefined ? null : validateSuperelevation(alignment.superelevation)) ??
+      (alignment.widening === undefined ? null : validateWidening(alignment.widening)) ??
+      validateEarthworkSettings(alignment.earthwork ?? DEFAULT_EARTHWORK)
+    );
   };
 
   /** Salva o alinhamento e refaz os desenhos marcados (os desmarcados são apagados); depois roda `after`. */
@@ -366,9 +377,10 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
               </label>
             </div>
             <p className="cad-template-hint">
-              Comprimento {meters(length)} m, de {station(draft.startStation)} a {station(end)}; {draft.segments.filter((segment) => segment.type === "line").length} reta(s) e{" "}
-              {draft.segments.filter((segment) => segment.type === "arc").length} curva(s).
+              Comprimento {meters(length)} m, de {station(draft.startStation)} a {station(end)}; {draft.segments.filter((segment) => segment.type === "line").length} reta(s),{" "}
+              {draft.segments.filter((segment) => segment.type === "arc").length} arco(s) e {draft.segments.filter((segment) => segment.type === "spiral").length} espiral(is) de transição.
             </p>
+            <p className="cad-template-hint">"Atualizar pelo desenho original" volta ao traçado das entidades de origem e desfaz as espirais e curvas refeitas na aba Curvas.</p>
             <div className="cad-template-modes">
               <button type="button" className="cad-cloud-btn" onClick={() => patch({ segments: reverseAlignment(draft.segments) })}>Inverter sentido</button>
               <button
@@ -384,6 +396,18 @@ export function CadAlignmentDialog({ cad, onClose, onDrawn, initialTab = "path" 
                 Atualizar pelo desenho original
               </button>
             </div>
+          </div>
+        )}
+
+        {tab === "curves" && (
+          <div key={draft.id}>
+            <CurvesPanel document={document} draft={draft} onChange={(next) => { setError(null); setDraft(next); }} />
+          </div>
+        )}
+
+        {tab === "super" && (
+          <div key={draft.id}>
+            <SuperelevationPanel document={document} draft={draft} onChange={(next) => { setError(null); setDraft(next); }} />
           </div>
         )}
 
