@@ -31,6 +31,11 @@ export interface ClusterHandlers {
   deliver(items: ReadonlyArray<ClusterOutItem>): void;
   /** Origem: o dono mandou fechar um socket desta instancia. */
   close(sessionId: string, code: number, reason: string): void;
+  /**
+   * A assinatura do Redis caiu e voltou: mensagens entre instancias podem ter se perdido, entao toda sessao que
+   * atravessa instancias e' encerrada para reconectar e receber um retrato novo.
+   */
+  busReset(): void;
   /** Uma instancia saiu do ar (aviso de encerramento ou chave de vida vencida). */
   instanceGone(instanceId: string): void;
   /** Dono: pedido das rotas REST de outra instancia. */
@@ -113,6 +118,9 @@ end
 return 0
 `;
 
+// Quanto um pedido espera a primeira conexao com o Redis antes de tratar como indisponivel.
+const START_WAIT_MS = 1_500;
+
 type ScriptedRedis = Redis & {
   rtClaim(key: string, instance: string, ttl: number, alivePrefix: string): Promise<string>;
   rtRenew(key: string, instance: string, ttl: number): Promise<number>;
@@ -139,6 +147,11 @@ export class RealtimeCluster {
   private timer: NodeJS.Timeout | undefined;
   private ticking = false;
   private stopped = false;
+  private lastErrorLog = 0;
+  private connected = false;
+  private failedAt = 0;
+  private subscribed = false;
+  private interrupted = false;
   private lastRenewOk = Date.now();
   private readonly pending = new Map<string, PendingCall>();
   private readonly outQueues = new Map<string, ClusterOutItem[]>();
@@ -166,7 +179,13 @@ export class RealtimeCluster {
     // Assinante e' uma conexao a parte (no Redis, quem assina nao envia outros comandos).
     this.subscriber = connect();
     for (const connection of [this.commands, this.subscriber]) {
-      connection.on('error', (error: Error) => this.logger?.warn({ err: error }, 'erro na conexao com o Redis do tempo real'));
+      connection.on('error', (error: Error) => {
+        // Cada tentativa de reconexao falha com o mesmo erro: avisa uma vez por meio minuto.
+        if (Date.now() - this.lastErrorLog > 30_000) {
+          this.lastErrorLog = Date.now();
+          this.logger?.warn({ err: error }, 'erro na conexao com o Redis do tempo real');
+        }
+      });
     }
   }
 
@@ -191,11 +210,35 @@ export class RealtimeCluster {
   start(): Promise<void> {
     this.started ??= (async () => {
       this.subscriber.on('message', (_channel: string, text: string) => this.receive(text));
+      // Queda e volta da assinatura: o que foi publicado nesse intervalo nao chega (o Redis nao guarda).
+      this.subscriber.on('close', () => {
+        if (this.subscribed && !this.stopped) {
+          this.interrupted = true;
+        }
+      });
+      this.subscriber.on('ready', () => {
+        if (this.interrupted && !this.stopped) {
+          this.interrupted = false;
+          this.logger?.warn('assinatura do Redis restabelecida: as sessoes entre instancias vao reconectar');
+          this.handlers?.busReset();
+        }
+      });
       await this.subscriber.subscribe(this.channel(this.instanceId), this.allChannel);
+      this.subscribed = true;
       await this.beat();
       this.timer = setInterval(() => void this.tick(), this.livenessMs);
       this.timer.unref();
-    })();
+      this.connected = true;
+      this.failedAt = 0;
+    })().catch((error: unknown) => {
+      // Redis fora do ar na partida: a proxima chamada tenta de novo, em vez de ficar presa neste erro.
+      this.started = undefined;
+      this.failedAt = Date.now();
+      this.subscriber.removeAllListeners('message');
+      this.subscriber.removeAllListeners('close');
+      this.subscriber.removeAllListeners('ready');
+      throw error;
+    });
     return this.started;
   }
 
@@ -257,15 +300,45 @@ export class RealtimeCluster {
 
   // ---------------------------------------------------------------- posse
 
+  /**
+   * Garante o Redis antes de um comando. Na primeira partida espera a conexao; depois de uma falha, ou com a conexao
+   * caida, falha na hora (e tenta reconectar ao fundo) em vez de segurar cada pedido pelo tempo limite.
+   */
+  private async ensureReady(): Promise<void> {
+    if (this.connected) {
+      if (this.commands.status !== 'ready') {
+        throw new Error('Redis indisponivel');
+      }
+      return;
+    }
+    if (this.failedAt === 0) {
+      // Partida em andamento: espera um tempo razoavel e, passando disso, trata como indisponivel (a partida segue).
+      let timer: NodeJS.Timeout | undefined;
+      const limit = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Redis indisponivel')), START_WAIT_MS);
+      });
+      try {
+        await Promise.race([this.start(), limit]);
+      } finally {
+        clearTimeout(timer);
+      }
+      return;
+    }
+    if (!this.started) {
+      this.start().catch(() => undefined);
+    }
+    throw new Error('Redis indisponivel');
+  }
+
   /** Fica com a posse do desenho (se estiver livre ou o dono sumiu) e devolve quem e' o dono. */
   async claim(drawingId: string): Promise<string> {
-    await this.start();
+    await this.ensureReady();
     return this.commands.rtClaim(this.key('own', drawingId), this.instanceId, this.ttl, `${this.prefix}alive:`);
   }
 
   /** O dono vivo do desenho, ou null se ninguem o tem aberto. */
   async ownerOf(drawingId: string): Promise<string | null> {
-    await this.start();
+    await this.ensureReady();
     const owner = await this.commands.get(this.key('own', drawingId));
     if (owner === null) {
       return null;
@@ -278,13 +351,13 @@ export class RealtimeCluster {
 
   /** Esta instancia ainda e' a dona? (conferido antes de gravar no banco, contra um dono antigo atrasado) */
   async isOwner(drawingId: string): Promise<boolean> {
-    await this.start();
+    await this.ensureReady();
     return (await this.commands.get(this.key('own', drawingId))) === this.instanceId;
   }
 
   /** Abre mao da posse (a sala esvaziou). */
   async release(drawingId: string): Promise<void> {
-    await this.start();
+    await this.ensureReady();
     await this.commands.rtRelease(this.key('own', drawingId), this.instanceId);
   }
 
@@ -352,7 +425,7 @@ export class RealtimeCluster {
 
   /** Pede ao dono que execute `method` e espera o fim; falha se o dono nao responder. */
   async call(owner: string, method: ClusterMethod, args: Record<string, unknown>): Promise<void> {
-    await this.start();
+    await this.ensureReady();
     const id = randomUUID();
     const reply = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {

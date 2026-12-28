@@ -4,6 +4,7 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Logger } from 'pino';
+import type { Store } from 'express-rate-limit';
 import { createApp } from '../app.js';
 import { createMemoryMailer, type MemoryMailer } from '../modules/mail/mailer.js';
 import type { AppDatabase } from '../db/client.js';
@@ -38,6 +39,10 @@ export interface TestAppOverrides {
   >;
   /** Liga esta instancia ao barramento Redis (varias instancias da API no mesmo teste). */
   cluster?: ClusterOptions;
+  /** Contador do limite de tentativas por limitador (Redis); so vale com `rateLimit: true`. */
+  rateLimitStore?: (name: string) => Store;
+  /** Substitui a conferencia do Redis na prontidao (padrao: o `ping` do barramento, se houver). */
+  redisCheck?: () => Promise<boolean>;
   /** Reaproveita o banco de outra instancia de teste: duas instancias da API sobre o mesmo PostgreSQL. */
   shareDatabaseWith?: TestApp;
 }
@@ -71,6 +76,12 @@ export async function makeTestApp(overrides: TestAppOverrides = {}): Promise<Tes
     ...(overrides.corsOrigins ? { corsOrigins: overrides.corsOrigins } : {}),
     ...(overrides.logger ? { logger: overrides.logger } : {}),
     ...(overrides.opsToken ? { opsToken: overrides.opsToken } : {}),
+    ...(overrides.rateLimitStore ? { rateLimitStore: overrides.rateLimitStore } : {}),
+    ...(overrides.redisCheck
+      ? { redisCheck: overrides.redisCheck }
+      : cluster
+        ? { redisCheck: () => cluster.ping() }
+        : {}),
   });
 
   const servers: Server[] = [];

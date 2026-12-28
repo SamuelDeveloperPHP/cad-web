@@ -2,6 +2,8 @@ import pino from 'pino';
 import { createApp, type AppDeps } from './app.js';
 import { createDb } from './db/client.js';
 import { env } from './env.js';
+import { RedisRateLimitStore } from './middleware/redisRateLimitStore.js';
+import { createRealtimeCluster } from './modules/realtime/cluster.js';
 import { createRealtime } from './modules/realtime/realtime.server.js';
 import { createLogMailer, createSmtpMailer, type Mailer } from './modules/mail/mailer.js';
 import { backupProblem, createAlerter, type Alerter } from './modules/observability/alerts.js';
@@ -76,16 +78,39 @@ observability = createObservability({
   onFailure: (error) => logger.warn({ err: error }, 'falha ao registrar o erro'),
 });
 
+// Com REDIS_URL, varias instancias da API dividem o tempo real (cada desenho tem uma instancia dona) e o limite de
+// tentativas; sem ele, tudo fica na memoria desta instancia.
+const redisKeyPrefix = env.redisKeyPrefix ?? 'cadweb:';
+const cluster = env.redisUrl
+  ? createRealtimeCluster({
+      redisUrl: env.redisUrl,
+      keyPrefix: `${redisKeyPrefix}rt:`,
+      logger,
+      ...(env.instanceId ? { instanceId: env.instanceId } : {}),
+    })
+  : undefined;
+const rateLimitStores: RedisRateLimitStore[] = [];
+
 // Colaboracao em tempo real (presenca, cursores e bloqueios) no mesmo processo da API.
 const realtime = createRealtime({
   db,
   jwtSecret,
   logger,
+  ...(cluster ? { cluster } : {}),
   ...(env.corsOrigins ? { allowedOrigins: env.corsOrigins } : {}),
   ...(env.trustProxy !== undefined ? { trustProxy: env.trustProxy } : {}),
 });
 
 const deps: AppDeps = { db, jwtSecret, rateLimit: true, logger, mailer, appUrl, realtime, observability };
+if (env.redisUrl && cluster) {
+  const redisUrl = env.redisUrl;
+  deps.redisCheck = () => cluster.ping();
+  deps.rateLimitStore = (name) => {
+    const store = new RedisRateLimitStore({ redisUrl, keyPrefix: redisKeyPrefix, name, logger });
+    rateLimitStores.push(store);
+    return store;
+  };
+}
 if (env.opsToken) deps.opsToken = env.opsToken;
 if (env.trustProxy !== undefined) deps.trustProxy = env.trustProxy;
 if (env.corsOrigins) {
@@ -123,13 +148,29 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
   });
 }
 
-// Encerra o servidor e o pool de conexoes de forma ordenada ao receber sinal.
+// Encerra o servidor e o pool de conexoes de forma ordenada ao receber sinal: o tempo real grava os desenhos ao vivo
+// e devolve as posses ao Redis ANTES do banco fechar (as pessoas reconectam em outra instancia sem perder nada).
+let shuttingDown = false;
 function shutdown(): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
   logger.info('encerrando o backend...');
-  void realtime.close();
-  server.close(() => {
-    void pool.end();
-  });
+  // Se algo travar, o orquestrador mataria o processo de qualquer jeito; aqui sai um pouco antes, registrando.
+  const force = setTimeout(() => {
+    logger.error('encerramento demorou demais; saindo');
+    process.exit(1);
+  }, 20_000);
+  force.unref();
+  void realtime
+    .close()
+    .catch((error: unknown) => logger.error({ err: error }, 'falha ao encerrar o tempo real'))
+    .then(() => Promise.all(rateLimitStores.map((store) => store.shutdown())))
+    .finally(() => {
+      server.close(() => {
+        void pool.end();
+      });
+      server.closeIdleConnections();
+    });
 }
 
 process.on('SIGTERM', shutdown);

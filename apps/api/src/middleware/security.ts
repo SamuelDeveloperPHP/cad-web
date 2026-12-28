@@ -1,6 +1,6 @@
 import cors from 'cors';
 import type { RequestHandler } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { rateLimit, type Store } from 'express-rate-limit';
 import { forbidden } from '../errors.js';
 
 /**
@@ -26,11 +26,15 @@ export function buildCors(origins: readonly string[] | undefined): RequestHandle
   });
 }
 
-/** Limita as tentativas nas rotas de autenticacao para conter forca bruta. */
-export function authRateLimiter(): RequestHandler {
+/**
+ * Limita as tentativas nas rotas de autenticacao para conter forca bruta. Com varias instancias da API, `store`
+ * (Redis) faz o contador valer por cliente e nao por instancia.
+ */
+export function authRateLimiter(store?: Store): RequestHandler {
   return rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 50,
+    ...(store ? { store } : {}),
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: {

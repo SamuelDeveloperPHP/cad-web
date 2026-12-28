@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { Redis } from 'ioredis';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { drawings } from '../../db/schema.js';
@@ -399,6 +400,56 @@ describe.skipIf(!REDIS_AVAILABLE)('tempo real com varias instancias da API (Redi
     const late = await join(1, admin, 'cli-b-000017');
     expect(ids(late.snapshot.document).sort()).toEqual(['de-a', 'de-b']);
   });
+
+  it('a assinatura do Redis cai e volta: as sessoes que atravessam instancias reconectam e nada fica preso', async () => {
+    await spawnInstance('inst-b');
+    const editor = await addUserAndLogin(instances[0]!.ctx.app, admin, 'ed@acme.com', 'member');
+    const a = await join(0, admin, 'cli-a-000019');
+    const b = await join(1, editor.token, 'cli-b-000019');
+    await a.client.next('peer-joined');
+
+    // Derruba so as conexoes de assinatura (como um reinicio do Redis ou um corte de rede curto).
+    const killer = new Redis(redis.url);
+    try {
+      await killer.call('CLIENT', 'KILL', 'TYPE', 'pubsub');
+    } finally {
+      killer.disconnect();
+    }
+    // Quem estava ligado a B (sala da dona) e' mandado reconectar; quem esta na propria dona segue.
+    expect(await b.client.closed()).toBe(1012);
+    expect((await a.client.next('peer-left')).sessionId).toBe(b.welcome.you.sessionId);
+    expect(a.client.closeCode).toBeNull();
+
+    // Depois de reconectar, o canal volta a funcionar nos dois sentidos.
+    const again = await join(1, editor.token, 'cli-b-000020');
+    await a.client.next('peer-joined');
+    again.client.send({ t: 'op', ref: 1, delta: insert(line('apos-queda')) });
+    expect(await again.client.next('ack')).toEqual({ t: 'ack', ref: 1, rev: 1 });
+    expect(await a.client.next('remote-op')).toMatchObject({ rev: 1 });
+  });
+
+  it('o Redis responde ao ping da prontidao e uma instancia sem Redis atendivel diz que nao', async () => {
+    expect(await instances[0]!.ctx.cluster!.ping()).toBe(true);
+    const res = await request(instances[0]!.ctx.app).get('/health/ready');
+    expect(res.body).toEqual({ status: 'ready', redis: 'up' });
+  });
+
+  it('sem Redis nao ha edicao sem dono: a pessoa e mandada tentar de novo e o REST segue', async () => {
+    const down = await makeTestApp({
+      shareDatabaseWith: instances[0]!.ctx,
+      realtime: { flushDebounceMs: 60_000, flushMaxWaitMs: 60_000, heartbeatMs: 60_000 },
+      cluster: { redisUrl: 'redis://127.0.0.1:1', instanceId: 'inst-sem-redis', keyPrefix: prefix },
+    });
+    instances.push({ ctx: down, wsUrl: (await down.listen()).wsUrl, alive: true });
+    const client = await connect(instances.length - 1, admin, 'cli-x-000021');
+    const error = await client.next('error');
+    expect(error.code).toBe('unavailable');
+    expect(await client.closed()).toBe(1013);
+    // O servico de REST nao depende do Redis, e a prontidao avisa sem tirar a instancia do ar.
+    const read = await request(down.app).get(`/api/v1/drawings/${drawingId}`).set('Authorization', `Bearer ${admin}`);
+    expect(read.status).toBe(200);
+    expect((await request(down.app).get('/health/ready')).body).toEqual({ status: 'degraded', redis: 'down' });
+  }, 20_000);
 
   it('o limite de sessoes por pessoa vale na dona, mesmo com as sessoes vindo de instancias diferentes', async () => {
     await spawnInstance('inst-b');

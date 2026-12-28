@@ -21,6 +21,7 @@ import {
   type LayerViolation,
 } from '../rbac/layerRules.js';
 import { loadRestrictions } from '../disciplines/disciplines.service.js';
+import { unavailable } from '../../errors.js';
 import { LiveRooms, type LiveRoom } from './liveRooms.js';
 import type { ClusterHandlers, ClusterMethod, ClusterOutItem, RealtimeCluster } from './cluster.js';
 import { RemoteSocket } from './remoteSocket.js';
@@ -431,7 +432,15 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
     const roomKey = roomKeyFor(user.tenantId, message.drawingId);
     if (cluster) {
       // So depois de autenticar: quem nao tem acesso ao desenho nao move a posse de nada.
-      const owner = await cluster.claim(message.drawingId);
+      let owner: string;
+      try {
+        owner = await cluster.claim(message.drawingId);
+      } catch (error) {
+        // Sem o Redis nao ha como saber quem manda no desenho: recusa (nunca edita sem dono) e a pessoa tenta de novo.
+        logger?.warn({ err: error, drawingId: message.drawingId }, 'tempo real indisponivel: Redis nao respondeu');
+        fail(connection, CLOSE_MOVED, 'unavailable', 'Tempo real temporariamente indisponivel; reconectando');
+        return;
+      }
       if (owner !== cluster.instanceId) {
         if (connection.ws instanceof RemoteSocket) {
           // Pedido repassado a uma instancia que deixou de ser a dona no meio do caminho: a pessoa reconecta.
@@ -920,7 +929,15 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       await local();
       return;
     }
-    const owner = await cluster.ownerOf(drawingId);
+    let owner: string | null;
+    try {
+      owner = await cluster.ownerOf(drawingId);
+    } catch (error) {
+      // Sem o Redis nao ha como saber, mas tambem nao ha sala viva em lugar nenhum por muito tempo (cada instancia
+      // abre mao das suas posses ao perder o Redis): o REST segue pelo banco em vez de falhar.
+      logger?.warn({ err: error, drawingId }, 'Redis nao respondeu ao consultar a dona do desenho; seguindo pelo banco');
+      return;
+    }
     if (owner === null) {
       return;
     }
@@ -928,7 +945,13 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       await local();
       return;
     }
-    await cluster.call(owner, method, args);
+    try {
+      await cluster.call(owner, method, args);
+    } catch (error) {
+      // A dona existe mas nao respondeu: seguir poderia ler ou gravar por cima de edicoes ao vivo ainda nao gravadas.
+      logger?.error({ err: error, drawingId, owner, method }, 'a instancia dona do desenho nao respondeu');
+      throw unavailable('O desenho esta em uso em outro servidor que nao respondeu; tente de novo em instantes.');
+    }
   }
 
   // ------------------------------------------------- mensagens entre instancias
@@ -974,6 +997,16 @@ export function createRealtime(options: RealtimeOptions): RealtimeHub {
       const connection = connections.get(sessionId);
       if (connection && !(connection.ws instanceof RemoteSocket)) {
         connection.ws.close(code, reason);
+      }
+    },
+    busReset(): void {
+      for (const connection of [...connections.values()]) {
+        if (connection.forwardTo !== undefined) {
+          connection.ws.close(CLOSE_RESTART, 'bus-reset');
+        } else if (connection.ws instanceof RemoteSocket) {
+          connection.ws.markClosed();
+          dropConnection(connection);
+        }
       }
     },
     instanceGone(instanceId): void {

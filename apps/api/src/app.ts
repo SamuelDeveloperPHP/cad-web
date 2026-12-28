@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import type { Logger } from 'pino';
+import type { Store } from 'express-rate-limit';
 import { createHealthRouter } from './routes/health.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
 import { accountRoutes } from './modules/account/account.routes.js';
@@ -56,6 +57,10 @@ export interface AppDeps {
   opsToken?: string;
   /** Quantos proxies ha na frente (para o limite por endereco valer por cliente). */
   trustProxy?: number;
+  /** Contador do limite de tentativas por limitador (Redis, com varias instancias); ausente = memoria. */
+  rateLimitStore?: (name: string) => Store;
+  /** O Redis do tempo real responde? Entra na prontidao como aviso (a API segue atendendo sem ele). */
+  redisCheck?: () => Promise<boolean>;
 }
 
 /**
@@ -89,7 +94,7 @@ export function createApp(deps: AppDeps): Express {
   app.use(buildCors(deps.corsOrigins));
 
   // Saude (liveness/readiness), sem versionamento.
-  app.use('/health', createHealthRouter(deps.db));
+  app.use('/health', createHealthRouter(deps.db, deps.redisCheck));
 
   // Operacao (metricas, erros e backups), so com a chave configurada.
   if (deps.opsToken) app.use(opsRoutes({ db: deps.db, metrics, token: deps.opsToken }));
@@ -98,13 +103,16 @@ export function createApp(deps: AppDeps): Express {
 
   // Rotas publicas de autenticacao (com rate limit).
   if (deps.rateLimit ?? true) {
-    v1.use('/auth', authRateLimiter(), authRoutes(deps), recoveryRoutes(deps));
+    v1.use('/auth', authRateLimiter(deps.rateLimitStore?.('auth')), authRoutes(deps), recoveryRoutes(deps));
   } else {
     v1.use('/auth', authRoutes(deps), recoveryRoutes(deps));
   }
 
   // Publica: o editor pode falhar antes de alguem entrar.
-  v1.use('/client-errors', clientErrorRoutes({ errors, rateLimit: deps.rateLimit ?? true }));
+  v1.use(
+    '/client-errors',
+    clientErrorRoutes({ errors, rateLimit: deps.rateLimit ?? true, ...(deps.rateLimitStore ? { rateLimitStore: deps.rateLimitStore('client-errors') } : {}) }),
+  );
 
   // Rotas protegidas: exigem um token valido (autenticacao aplicada uma vez).
   const secure = express.Router();
