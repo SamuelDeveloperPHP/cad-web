@@ -1,8 +1,7 @@
 import { createEmptyDocument, type BlockReferenceEntity, type CadDocument, type CadEntity, type CadLayer } from "@cad-web/cad-core";
 import { serializeCadDocumentToDxf, serializeCadDocumentToDxfModern } from "@cad-web/cad-io";
 import { describe, expect, it } from "vitest";
-import {
-  detectDiscipline,
+import { convertDwgInputs, detectDiscipline,
   extractLibraryBlocks,
   formatMigrationReport,
   migrateDxfFiles,
@@ -14,8 +13,7 @@ import {
   serializeBlockLibrary,
   symbol,
   validateBlockLibrary,
-  type BlockLibrary
-} from "./index";
+  type BlockLibrary } from "./index";
 
 const layer = (id: string, name: string, color: string, extra: Partial<CadLayer> = {}): CadLayer => ({ id, name, color, visible: true, locked: false, order: 1, ...extra });
 
@@ -281,4 +279,31 @@ describe("migração em lote", () => {
     expect(result.libraries.map((library) => library.name)).toEqual(["Civil (parte 1)", "Civil (parte 2)"]);
     expect(new Set(result.libraries.map((library: BlockLibrary) => library.id)).size).toBe(2);
   }, 120_000);
+});
+
+describe("DWG na migração", () => {
+  const dwg = new Uint8Array([65, 67, 49, 48, 51, 50]);
+
+  it("o DWG é convertido pelo leitor injetado e mantém o nome no relatório", async () => {
+    const inputs = await convertDwgInputs([{ path: "Elétrica/tomada.dwg", content: dwg }], async () => new TextEncoder().encode(single(symbol("T").line(0, 0, 5, 0).build().entities)));
+    const result = migrateDxfFiles(inputs);
+
+    expect(result.report.files[0]).toMatchObject({ path: "Elétrica/tomada.dwg", status: "migrated" });
+  });
+
+  it("com um DXF de mesmo nome ao lado, o DWG não é convertido; uma falha vira erro do arquivo", async () => {
+    let calls = 0;
+    const inputs = await convertDwgInputs(
+      [{ path: "a/x.dwg", content: dwg }, { path: "a/x.dxf", content: single([]) }, { path: "a/y.dwg", content: dwg }],
+      async () => {
+        calls += 1;
+        throw new Error("arquivo danificado");
+      }
+    );
+    const result = migrateDxfFiles(inputs);
+
+    expect(calls).toBe(1);
+    expect(inputs.map((input) => input.path)).toEqual(["a/x.dxf", "a/y.dwg"]);
+    expect(result.report.files.find((file) => file.path === "a/y.dwg")).toMatchObject({ status: "failed", message: "arquivo danificado" });
+  });
 });

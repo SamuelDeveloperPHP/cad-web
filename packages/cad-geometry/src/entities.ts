@@ -69,6 +69,7 @@ export function getEntityBoundingBox(entity: GeometryEntity): BoundingBox {
         extensionOvershoot: entity.style?.extensionOvershoot ?? 3,
         precision: entity.style?.precision ?? 2,
         unitSuffix: entity.style?.unitSuffix ?? " mm",
+        linearFactor: entity.style?.linearFactor,
       };
 
       if (entity.dimensionType === "linear") {

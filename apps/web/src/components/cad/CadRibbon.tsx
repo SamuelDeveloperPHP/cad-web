@@ -199,7 +199,7 @@ export function CadRibbon(props: CadRibbonProps) {
   const importActions: ReadonlyArray<RibbonAction> = [
     { label: "JSON", icon: Download, onSelect: props.onImport, title: "Importar JSON" },
     { label: "SVG", icon: Download, onSelect: props.onImportSvg, title: "Importar SVG" },
-    { label: "DXF", icon: Download, onSelect: props.onImportDxf, title: "Importar DXF (ASCII, R12 e 2000+)" }
+    { label: "DWG/DXF", icon: Download, onSelect: props.onImportDxf, title: "Importar DWG (AutoCAD) ou DXF (ASCII, R12 e 2000+)" }
   ];
   const exportActions: ReadonlyArray<RibbonAction> = [
     { label: "JSON", icon: Upload, onSelect: props.onExport, title: "Exportar JSON" },

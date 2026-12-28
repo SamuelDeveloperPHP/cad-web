@@ -1,0 +1,60 @@
+# MVP 5.9 — Abertura de DWG (versão completa)
+
+O editor e a migração da biblioteca de blocos abrem arquivos **DWG** direto, no próprio navegador, sem ODA File Converter e sem enviar o desenho a servidor algum. A gravação continua sendo em DXF, SVG, PDF e no JSON nativo.
+
+## Como funciona
+
+```
+DWG ──(cad-dwg: acadrust em WebAssembly)──▶ DXF em memória ──(cad-io: importador)──▶ documento
+```
+
+O leitor é o [`acadrust`](https://github.com/hakanaktt/acadrust) 0.7.0 (MPL-2.0, usado sem modificações, versão travada). Foi escolhido depois de comparar três opções com os 21 desenhos de `docs/modelos-cad`:
+
+| Opção | Resultado |
+| --- | --- |
+| cadkit (WASM pronto) | abriu 1 de 21 (exige R14 ou mais novo) |
+| LibreDWG 0.15 | abriu 21, mas perde a cor própria dos objetos em R12; licença GPL |
+| acadrust 0.7.0 | abriu 21, com cores; mesma quantidade de objetos do LibreDWG |
+
+## Pacote `packages/cad-dwg`
+
+- `src/index.ts`: `convertDwgToDxf(bytes)` (DXF, versão do AutoCAD e avisos), `readDwgVersion`, `isDwg`, `initDwg`. Uma falha fatal num arquivo danificado vira `DwgConversionError` e a instância do WebAssembly é recriada, para não afetar o arquivo seguinte.
+- `src/node.ts`: `loadDwgFromDisk()` para testes e linha de comando.
+- `rust/`: a ponte em Rust (`Cargo.lock` versionado). Em DWG R12 ou anterior, as variáveis de cota do cabeçalho são copiadas para os estilos, porque a biblioteca só lê os nomes deles.
+- `wasm/`: **binário versionado** (4,5 MB; 1,5 MB comprimido). Instalar, testar e publicar o app não exige Rust.
+- `npm run build:wasm --workspace @cad-web/cad-dwg` recompila (rustup com o alvo `wasm32-unknown-unknown` e `wasm-bindgen-cli` na versão do `Cargo.toml`). O script remove os caminhos da máquina que compila, falha se algum sobrar e gera os avisos de licença.
+- O kernel (`cad-geometry`, `cad-core`, `cad-io`, `cad-renderer`, `cad-tools`, `cad-library`) não importa o `cad-dwg`; quem junta os dois é o app e a ferramenta de linha de comando (checado no CI).
+
+## Importador DXF (`cad-io`)
+
+Três ajustes que valem também para DXF:
+
+- **Fator de escala das cotas** (`DIMLFAC`): novo campo `linearFactor` no estilo de cota, aplicado na tela, no SVG, nos DXF exportados e nos painéis (*Scale Factor*, no estilo e na cota).
+- **Cotas definidas só no cabeçalho** (R12): sem tabela `DIMSTYLE`, o estilo Standard é montado com `$DIMTXT`, `$DIMTSZ`, `$DIMASZ`, `$DIMEXO`, `$DIMEXE`, `$DIMSCALE`, `$DIMLFAC` e `$LUPREC`.
+- **Unidade**: `parseDxfDocumentWithReport(fonte, { unitlessUnit })` e `report.unitDeclared`.
+- **Texto de várias linhas**: as propriedades de parágrafo (`\p...;`) deixam de vazar no texto.
+
+## App (`apps/web`)
+
+- **Importar DWG/DXF** (menu Importar e ribbon): o formato é reconhecido pelo conteúdo; a conversão roda em um Web Worker e o WebAssembly só é baixado na primeira vez que um DWG é aberto.
+- **Unidade do desenho**: arquivo sem unidade (todo R12) abre uma janela que mostra o tamanho do desenho e pergunta a unidade; a última escolha fica lembrada.
+- **Biblioteca de blocos**: "Importar DWG/DXF" aceita os dois formatos; com `x.dwg` e `x.dxf` juntos, vale o DXF. Na linha de comando (`npm run migrate:library`) o ODA passou a ser opcional.
+- **Licenças**: menu Importar → "Licenças do leitor de DWG" (`/app/third-party-notices.txt`).
+- `nginx.conf` comprime o WebAssembly.
+
+## Testes
+
+- `cad-dwg`: os 21 desenhos de exemplo abrem e passam pelo importador (no do hospital, ficam de fora só 5 imagens e 992 objetos invisíveis); variáveis de cota do R12; arquivo que não é DWG; arquivo corrompido seguido de um bom.
+- `cad-io`: `DIMLFAC`, cotas do cabeçalho, unidade indicada, `\p...;`.
+- `cad-library` e `scripts/migrate-library`: DWG convertido, DXF ao lado do DWG, falha por arquivo.
+- No navegador (desenvolvimento e build de produção): DES-04, DES-11 e o desenho do hospital no editor; DES-16 na janela da biblioteca.
+- `.github/workflows/dwg-wasm.yml` recompila o leitor a partir do código quando o pacote muda.
+
+## Limites conhecidos
+
+- **Não conferido no AutoCAD.** A comparação foi com o LibreDWG e por inspeção na tela; o responsável técnico deve conferir os desenhos que importam.
+- Testado com arquivos **R11/R12** e **2007**. As demais versões que o `acadrust` declara ler não foram testadas com arquivos reais; anteriores ao R11 provavelmente não abrem.
+- Só leitura: o app não grava DWG (exporte em DXF).
+- Imagens raster e outros objetos que o importador DXF não lê continuam de fora; o relatório da importação lista o que foi ignorado.
+- Padrões de hachura desconhecidos entram só como contorno; polilinhas com ajuste de curva entram pelos vértices; texto com formatação mista fica com a predominante.
+- A biblioteca ainda é nova (versão 0.x): atualizar a versão exige recompilar e rodar os testes sobre os desenhos.

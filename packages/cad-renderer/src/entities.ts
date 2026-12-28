@@ -36,6 +36,7 @@ export function renderDimensionEntity(
     extensionOvershoot: resolvedStyle.extensionOvershoot ?? 3,
     precision: resolvedStyle.precision ?? 2,
     unitSuffix: resolvedStyle.unitSuffix ?? " mm",
+    linearFactor: resolvedStyle.linearFactor,
     arrowType: resolvedStyle.arrowType ?? "tick",
   };
 

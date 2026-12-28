@@ -175,6 +175,8 @@ export interface DimensionStyle {
   precision: number;
   unitSuffix: string;
   arrowType: DimensionArrowType;
+  // Multiplica o valor exibido das cotas lineares, de raio e de diâmetro (DIMLFAC do AutoCAD); ausente = 1.
+  linearFactor?: number;
   color?: string;
   textColor?: string;
   lineColor?: string;

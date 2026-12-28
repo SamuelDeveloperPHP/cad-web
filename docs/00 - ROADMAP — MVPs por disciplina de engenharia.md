@@ -45,6 +45,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 5.4 | Exportação DXF                | Escrita de DXF 2000 com as mesmas entidades; garante round trip com AutoCAD                         | cad-io                                      |
 | 5.5 | Migração dos blocos existentes | Script que converte a biblioteca DXF/DWG atual da empresa em bibliotecas JSON; DWG exige conversão prévia para DXF (ODA File Converter ou equivalente) | cad-io, api-express                         |
 | 5.6 ✅ | Templates por disciplina      | Documento inicial com layers, cores, line types e estilos de cota padronizados por disciplina (normas ABNT NBR 8403, 10067, 13142) | cad-core, cad-io, web-ui                    |
+| 5.9 ✅ | Abertura de DWG | Leitura de DWG no navegador (acadrust em WebAssembly), sem serviço externo, no editor e na migração da biblioteca; gravação em DWG fica fora | cad-dwg (pacote novo), cad-io, web-ui |
 
 ## Fase 3 — Civil e terraplanagem
 
@@ -92,7 +93,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 
 ## Riscos e decisões pendentes
 
-1. **DWG**: formato proprietário. A recomendação é converter DWG para DXF na entrada (ODA File Converter, gratuito para uso interno) e tratar DXF como formato de intercâmbio oficial. Suporte nativo a DWG fica fora do roadmap.
+1. **DWG**: formato proprietário. A leitura é feita no navegador pelo acadrust (MVP 5.9); o DXF continua sendo o formato de intercâmbio oficial, e a gravação em DWG fica fora do roadmap. A fidelidade precisa ser conferida no AutoCAD pelo responsável técnico.
 2. **Performance com hachuras e blocos**: exige cache de geometria expandida por bloco e culling por bounding box; medir no Performance Lab a cada MVP das fases 2 e 3.
 3. **Schema JSON**: entidades novas (Text, Hatch, Block, Spline, Ellipse) exigem incremento da versão do schema e migração; nunca quebrar arquivos salvos.
 4. **Rust + WebAssembly**: só considerar após a Fase 3, se TIN e volumes ficarem lentos em TypeScript.

@@ -1,6 +1,7 @@
 import { extractBlockAttributes, type CadDocument } from "@cad-web/cad-core";
-import { parseDxfBuffer, parseJsonDocument } from "./documentParser";
-import { encodeDxfBytes, parseSvgDocument, serializeBlockAttributesToCsv, serializeCadDocument, serializeCadDocumentToDxf, serializeCadDocumentToSvg, type DxfImportResult } from "@cad-web/cad-io";
+import { parseDrawingBuffer, parseJsonDocument } from "./documentParser";
+import type { DrawingImportResult } from "./readDrawing";
+import { encodeDxfBytes, parseSvgDocument, serializeBlockAttributesToCsv, serializeCadDocument, serializeCadDocumentToDxf, serializeCadDocumentToSvg, type DxfUnitlessUnit } from "@cad-web/cad-io";
 
 export function downloadCadDocument(document: CadDocument): void {
   const blob = new Blob([serializeCadDocument(document)], {
@@ -54,9 +55,9 @@ export async function readCadDocumentFile(file: File): Promise<CadDocument> {
   return parseJsonDocument(await file.text());
 }
 
-// A análise do DXF roda em um Worker (ver documentParser).
-export async function readDxfDocumentFile(file: File): Promise<DxfImportResult> {
-  return parseDxfBuffer(await file.arrayBuffer(), `dxf_${Date.now()}`);
+// DWG ou DXF; a análise roda em um Worker (ver documentParser).
+export async function readDrawingFile(file: File, unitlessUnit?: DxfUnitlessUnit): Promise<DrawingImportResult> {
+  return parseDrawingBuffer(await file.arrayBuffer(), `dxf_${Date.now()}`, unitlessUnit);
 }
 
 export async function readSvgDocumentFile(file: File): Promise<CadDocument> {

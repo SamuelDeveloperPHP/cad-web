@@ -126,9 +126,16 @@ export function parseMtext(source: string): ParsedMtext {
       continue;
     }
 
-    if (code === "P" || code === "p") {
+    // \P quebra o parágrafo; \p...; só define as propriedades dele (recuos, tabulações, alinhamento).
+    if (code === "P") {
       result += "\n";
       index += 2;
+      continue;
+    }
+
+    if (code === "p") {
+      const end = source.indexOf(";", index);
+      index = end === -1 ? source.length : end + 1;
       continue;
     }
 

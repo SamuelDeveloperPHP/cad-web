@@ -1,9 +1,11 @@
-import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, modelToUtm, surveyPointsOfDocument } from "@cad-web/cad-core";
+import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, modelToUtm, surveyPointsOfDocument } from "@cad-web/cad-core";
+import type { DxfUnitlessUnit } from "@cad-web/cad-io";
 import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useCadStore } from "../../state/useCadStore";
 import { LiveSync } from "../../services/liveSync";
-import { downloadAttributesCsv, downloadCadDocument, downloadSvgDocument, readCadDocumentFile, readDxfDocumentFile, readSvgDocumentFile } from "../../services/cadJsonExport";
+import { downloadAttributesCsv, downloadCadDocument, downloadSvgDocument, readCadDocumentFile, readDrawingFile, readSvgDocumentFile } from "../../services/cadJsonExport";
+import { CadImportUnitDialog } from "./CadImportUnitDialog";
 import { DEFAULT_DXF_EXPORT_CHOICES, describeDxfExport, downloadBlob, exportDxfDocument, loadDxfExportChoices, storeDxfExportChoices, type DxfExportChoices } from "../../services/dxfExportService";
 import { downloadSurveyPointsCsv } from "../../services/surveyFiles";
 import { createToolKeyboardEvent } from "../../tools/toolEvents";
@@ -48,6 +50,8 @@ export function CadEditor() {
   const dxfFileInputRef = useRef<HTMLInputElement | null>(null);
   // Resumo da última importação DXF (o que entrou, o que foi ignorado e avisos), fechado pelo usuário.
   const [dxfReport, setDxfReport] = useState<Readonly<{ title: string; lines: ReadonlyArray<string>; error: boolean }> | null>(null);
+  // Arquivo sem unidade declarada aguardando a resposta do usuário.
+  const [unitPrompt, setUnitPrompt] = useState<Readonly<{ file: File; width: number; height: number }> | null>(null);
   const [dxfExportChoices, setDxfExportChoices] = useState<DxfExportChoices | null>(null);
   const [dxfExporting, setDxfExporting] = useState(false);
   // Janela de templates por disciplina (novo desenho, aplicar ao desenho e salvar como template).
@@ -130,6 +134,45 @@ export function CadEditor() {
   const handleImportDxfClick = () => {
     if (!cad.isBlockedByBlockEdit()) {
       dxfFileInputRef.current?.click();
+    }
+  };
+
+  // Abre um DWG ou DXF. Sem unidade declarada no arquivo, pergunta antes e lê de novo com a resposta.
+  const importDrawing = async (file: File, unitlessUnit?: DxfUnitlessUnit): Promise<void> => {
+    setDxfReport({ title: `Reading ${file.name}…`, error: false, lines: [] });
+
+    try {
+      const { document, report, dwg } = await readDrawingFile(file, unitlessUnit);
+
+      if (!report.unitDeclared && unitlessUnit === undefined) {
+        // Lido em milímetros, o tamanho do desenho é numericamente o tamanho nas unidades do arquivo.
+        const bounds = documentBoundingBox(document);
+
+        if (bounds !== null) {
+          setDxfReport(null);
+          setUnitPrompt({ file, width: bounds.maxX - bounds.minX, height: bounds.maxY - bounds.minY });
+          return;
+        }
+      }
+
+      if (!cad.importDocument(document, { zoomToFit: true })) {
+        setDxfReport(null);
+        return;
+      }
+
+      const skipped = Object.entries(report.skipped).map(([type, count]) => `${count} × ${type}`);
+      setDxfReport({
+        title: `${dwg === null ? "DXF" : "DWG"} imported: ${file.name}`,
+        error: false,
+        lines: [
+          `${report.entities} objects, ${report.blocks} blocks, ${report.layers} layers (units: ${report.sourceUnit}${report.scaleToMillimeters === 1 ? "" : `, ×${report.scaleToMillimeters} to mm`}).`,
+          ...(dwg === null ? [] : [`DWG version: AutoCAD ${dwg.release}.`, ...dwg.warnings]),
+          ...(skipped.length > 0 ? [`Ignored: ${skipped.join(", ")}.`] : []),
+          ...report.warnings
+        ]
+      });
+    } catch (error) {
+      setDxfReport({ title: "Import failed", error: true, lines: [error instanceof Error ? error.message : "Unexpected error while reading the file."] });
     }
   };
 
@@ -428,36 +471,29 @@ export function CadEditor() {
         ref={dxfFileInputRef}
         className="hidden-input"
         type="file"
-        accept=".dxf,image/vnd.dxf,application/dxf"
+        accept=".dwg,.dxf,image/vnd.dwg,image/vnd.dxf,application/acad,application/dxf"
         onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
 
-          if (file === undefined) {
-            return;
+          if (file !== undefined) {
+            void importDrawing(file);
           }
-
-          readDxfDocumentFile(file)
-            .then(({ document, report }) => {
-              if (!cad.importDocument(document, { zoomToFit: true })) {
-                return;
-              }
-              const skipped = Object.entries(report.skipped).map(([type, count]) => `${count} × ${type}`);
-              setDxfReport({
-                title: `DXF imported: ${file.name}`,
-                error: false,
-                lines: [
-                  `${report.entities} objects, ${report.blocks} blocks, ${report.layers} layers (units: ${report.sourceUnit}${report.scaleToMillimeters === 1 ? "" : `, ×${report.scaleToMillimeters} to mm`}).`,
-                  ...(skipped.length > 0 ? [`Ignored: ${skipped.join(", ")}.`] : []),
-                  ...report.warnings
-                ]
-              });
-            })
-            .catch((error: unknown) => {
-              setDxfReport({ title: "DXF import failed", error: true, lines: [error instanceof Error ? error.message : "Unexpected error while reading the file."] });
-            });
         }}
       />
+      {unitPrompt !== null && (
+        <CadImportUnitDialog
+          fileName={unitPrompt.file.name}
+          width={unitPrompt.width}
+          height={unitPrompt.height}
+          onCancel={() => setUnitPrompt(null)}
+          onConfirm={(unit) => {
+            const { file } = unitPrompt;
+            setUnitPrompt(null);
+            void importDrawing(file, unit);
+          }}
+        />
+      )}
       {dxfExportChoices !== null && (
         <CadDxfExportDialog
           initialChoices={dxfExportChoices}

@@ -67,4 +67,10 @@ jobs:
           if grep -rnE 'from "(react|react-dom|@cad-web/cad-tools|@cad-web/cad-renderer)"' packages/cad-library/src; then
             echo "::error::cad-library importa pacote proibido"; exit 1
           fi
+          if grep -rnE 'from "@cad-web/cad-dwg' packages/cad-geometry/src packages/cad-core/src packages/cad-io/src packages/cad-renderer/src packages/cad-tools/src packages/cad-library/src; then
+            echo "::error::um pacote do kernel importa cad-dwg"; exit 1
+          fi
+          if grep -rnE 'from "(react|react-dom|@cad-web/cad-tools|@cad-web/cad-renderer|@cad-web/cad-core)"' packages/cad-dwg/src; then
+            echo "::error::cad-dwg importa pacote proibido"; exit 1
+          fi
           echo "Fronteiras de pacote respeitadas."

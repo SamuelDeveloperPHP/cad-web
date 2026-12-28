@@ -70,6 +70,7 @@ export function buildDimensionExport(document: CadDocument, entity: DimensionEnt
     extensionOvershoot: resolved.extensionOvershoot ?? 3,
     precision: resolved.precision ?? 2,
     unitSuffix: resolved.unitSuffix ?? " mm",
+    linearFactor: resolved.linearFactor,
     arrowType: resolved.arrowType ?? "tick"
   } as const;
   const displayUnit = document.displayUnit || document.units;

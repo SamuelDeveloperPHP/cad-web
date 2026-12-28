@@ -794,7 +794,7 @@ function prepareDimensions(document: CadDocument): DimensionExport {
       precision: resolved.precision ?? 2,
       unitSuffix: resolved.unitSuffix ?? " mm",
       arrowType: resolved.arrowType ?? "tick",
-      linearFactor,
+      linearFactor: linearFactor * (resolved.linearFactor ?? 1),
       lineColor: resolved.lineColor || resolved.color,
       textColor: resolved.textColor || resolved.lineColor || resolved.color
     };

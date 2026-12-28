@@ -1,21 +1,22 @@
 import type { CadDocument, CadEntity } from "@cad-web/cad-core";
-import { parseCadDocument, parseDxfDocumentWithReport, type DxfImportReport } from "@cad-web/cad-io";
+import { parseCadDocument, type DxfImportReport, type DxfUnitlessUnit } from "@cad-web/cad-io";
+import { readDrawing, type DwgSummary } from "../services/readDrawing";
 
 /**
- * Worker que interpreta documentos fora da thread principal: DXF importado e JSON recarregado do IndexedDB. A
+ * Worker que interpreta documentos fora da thread principal: DWG ou DXF importado e JSON recarregado do IndexedDB. A
  * análise de arquivos de dezenas de MB levava segundos de tarefa contínua e congelava a interface. O worker só
- * chama o cad-io (sem DOM, sem React).
+ * chama o cad-dwg e o cad-io (sem DOM, sem React).
  *
  * O resultado volta em partes: um cabeçalho (documento sem entidades, mais o relatório do DXF) e lotes de entidades.
  * Uma única mensagem com milhões de objetos levaria centenas de milissegundos para ser desserializada na thread
  * principal; em lotes, cada desserialização é curta e a interface respira entre elas.
  */
 export type DocumentParseRequest = Readonly<
-  | { kind: "dxf"; buffer: ArrayBuffer; documentId: string }
+  | { kind: "drawing"; buffer: ArrayBuffer; documentId: string; unitlessUnit?: DxfUnitlessUnit | undefined }
   | { kind: "json"; source: string }
 >;
 export type DocumentParseResponse = Readonly<
-  | { kind: "header"; document: CadDocument; report: DxfImportReport | null }
+  | { kind: "header"; document: CadDocument; report: DxfImportReport | null; dwg: DwgSummary | null }
   | { kind: "entities"; entities: ReadonlyArray<CadEntity> }
   | { kind: "done" }
   | { kind: "error"; message: string }
@@ -29,21 +30,23 @@ const scope = self as unknown as {
   postMessage: (message: DocumentParseResponse) => void;
 };
 
-scope.onmessage = (event) => {
+scope.onmessage = async (event) => {
   try {
     const request = event.data;
     let document: CadDocument;
     let report: DxfImportReport | null = null;
+    let dwg: DwgSummary | null = null;
 
-    if (request.kind === "dxf") {
-      const result = parseDxfDocumentWithReport(new Uint8Array(request.buffer), { documentId: request.documentId });
+    if (request.kind === "drawing") {
+      const result = await readDrawing(new Uint8Array(request.buffer), { documentId: request.documentId, unitlessUnit: request.unitlessUnit });
       document = result.document;
       report = result.report;
+      dwg = result.dwg;
     } else {
       document = parseCadDocument(request.source);
     }
 
-    scope.postMessage({ kind: "header", document: { ...document, entities: [] }, report });
+    scope.postMessage({ kind: "header", document: { ...document, entities: [] }, report, dwg });
 
     for (let start = 0; start < document.entities.length; start += ENTITIES_PER_MESSAGE) {
       scope.postMessage({ kind: "entities", entities: document.entities.slice(start, start + ENTITIES_PER_MESSAGE) });

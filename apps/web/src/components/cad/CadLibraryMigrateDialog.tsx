@@ -15,9 +15,9 @@ const STATUS_LABEL: Readonly<Record<MigrationFileReport["status"], string>> = {
 };
 
 /**
- * Janela "Importar DXF": migra arquivos DXF (vários, ou uma pasta inteira) da biblioteca antiga da empresa para
- * bibliotecas JSON. Primeiro analisa e mostra o que será criado e o que deu problema; só então o usuário adiciona às
- * suas bibliotecas (e, se quiser, publica na nuvem). DWG precisa ser convertido para DXF antes.
+ * Janela "Importar DWG/DXF": migra arquivos DWG e DXF (vários, ou uma pasta inteira) da biblioteca antiga da empresa
+ * para bibliotecas JSON. Primeiro analisa e mostra o que será criado e o que deu problema; só então o usuário adiciona
+ * às suas bibliotecas (e, se quiser, publica na nuvem).
  */
 export function LibraryMigrateDialog({ onClose }: { onClose(message: string | null, firstLibraryId?: string): void }) {
   const cloud = useCloudLibraries();
@@ -124,7 +124,7 @@ export function LibraryMigrateDialog({ onClose }: { onClose(message: string | nu
 
   return (
     <Modal
-      title="Importar DXF para a biblioteca"
+      title="Importar DWG/DXF para a biblioteca"
       onCancel={() => onClose(null)}
       onSubmit={() => (result !== null && !stale ? void add() : void analyze())}
       actions={
@@ -137,7 +137,7 @@ export function LibraryMigrateDialog({ onClose }: { onClose(message: string | nu
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0, maxHeight: "70vh", overflow: "auto" }}>
         <div style={{ fontSize: 12, opacity: 0.8 }}>
-          Escolha arquivos DXF ou uma pasta inteira. Cada pasta de primeiro nível vira uma biblioteca e as subpastas viram categorias. Arquivos DWG precisam ser convertidos para DXF antes (ODA File Converter ou AutoCAD).
+          Escolha arquivos DWG ou DXF, ou uma pasta inteira. Cada pasta de primeiro nível vira uma biblioteca e as subpastas viram categorias. Se houver um .dwg e um .dxf com o mesmo nome, vale o DXF.
         </div>
 
         <div className="cad-library-toolbar">

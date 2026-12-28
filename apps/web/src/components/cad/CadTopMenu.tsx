@@ -78,7 +78,8 @@ export function CadTopMenu(props: CadTopMenuProps) {
           <div className="cad-qat-dropdown" role="menu">
             <button type="button" role="menuitem" onClick={props.onOpen}>Importar JSON</button>
             <button type="button" role="menuitem" onClick={props.onImportSvg}>Importar SVG</button>
-            <button type="button" role="menuitem" onClick={props.onImportDxf}>Importar DXF</button>
+            <button type="button" role="menuitem" onClick={props.onImportDxf}>Importar DWG/DXF</button>
+            <a role="menuitem" href={`${import.meta.env.BASE_URL}third-party-notices.txt`} target="_blank" rel="noreferrer">Licenças do leitor de DWG</a>
           </div>
         </div>
         <div className="cad-qat-menu">

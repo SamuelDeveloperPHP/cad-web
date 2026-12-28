@@ -31,3 +31,10 @@ describe("parseMtext (formatação em linha)", () => {
     expect(parseMtext("\\U+00B0").content).toBe("°");
   });
 });
+
+describe("propriedades de parágrafo do MTEXT", () => {
+  it("\\p...; some sem quebrar a linha; só \\P quebra", () => {
+    expect(parseMtext("\\pxt0;Planta 1/200").content).toBe("Planta 1/200");
+    expect(parseMtext("Nota\\P\\pxqc,i-3,l3,t3;Item").content).toBe("Nota\nItem");
+  });
+});
