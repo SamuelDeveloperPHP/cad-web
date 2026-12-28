@@ -30,7 +30,7 @@ export type CoordinateTableSpec = Readonly<{
 export class CoordinateTableTool implements CadTool {
   readonly id = "coordTable";
   readonly name = "Tabela de coordenadas";
-  readonly aliases: ReadonlyArray<string> = [];
+  readonly aliases: ReadonlyArray<string> = ["coordtable"];
 
   private preset: CoordinateTableSpec | null = null;
   private spec: CoordinateTableSpec | null = null;
@@ -123,15 +123,18 @@ export class CoordinateTableTool implements CadTool {
 
     if (activeLayerLocked(context)) return { type: "error", message: "[Tabela] A camada ativa está travada." };
 
-    const entity = this.entity(context, `table_${crypto.randomUUID()}`, position, this.spec);
+    let entity = this.entity(context, `table_${crypto.randomUUID()}`, position, this.spec);
     const labels = this.spec.vertexLabels;
-    const commands: CadCommand[] = [new CreateEntityCommand(entity)];
+    const texts = labels !== undefined && !context.layout
+      ? vertexLabelTexts(labels.positions, labels.labels, entity.textHeight, entity.layerId, () => `text_${crypto.randomUUID()}`)
+      : [];
 
-    if (labels !== undefined && !context.layout) {
-      for (const text of vertexLabelTexts(labels.positions, labels.labels, entity.textHeight, entity.layerId, () => `text_${crypto.randomUUID()}`)) {
-        commands.push(new CreateEntityCommand(text));
-      }
+    // A tabela guarda os rótulos que criou, para o "Atualizar" levá-los junto com os vértices.
+    if (texts.length > 0 && entity.source?.type === "vertices") {
+      entity = { ...entity, source: { ...entity.source, labels: texts.map((text, index) => ({ id: text.id, at: labels!.positions[index]! })) } };
     }
+
+    const commands: CadCommand[] = [new CreateEntityCommand(entity), ...texts.map((text) => new CreateEntityCommand(text))];
 
     context.executeCommand(commands.length === 1 ? commands[0]! : new CompositeCommand(commands, "Creates a coordinate table."));
     context.clearPreview();

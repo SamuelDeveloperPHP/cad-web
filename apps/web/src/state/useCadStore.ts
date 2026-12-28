@@ -727,7 +727,13 @@ export function useCadStore(): CadStore {
     if (result.type === "cancel" || result.type === "complete") {
       setPreview(null);
     }
-  }, []);
+
+    // A tabela de coordenadas é posicionada uma vez e devolve o controle à seleção.
+    if (result.type === "complete" && activeTool === "coordTable") {
+      setActiveToolState("select");
+      setSnapResult(null);
+    }
+  }, [activeTool]);
 
   const undo = useCallback(() => {
     try {
@@ -1542,12 +1548,12 @@ export function useCadStore(): CadStore {
       return;
     }
 
-    if (plan.entities.length > 0 && !executeModelCommand(new RefreshAnnotationsCommand(plan.entities))) {
+    if (plan.entities.length > 0 && !executeModelCommand(new RefreshAnnotationsCommand(plan.entities, plan.added, plan.removed))) {
       return;
     }
 
     const missing = plan.missing > 0 ? ` ${plan.missing} sem terreno ou objeto de origem (mantidas como estavam).` : "";
-    showMessage(`${plan.entities.length} de ${plan.checked} anotação(ões) atualizada(s).${missing}`);
+    showMessage(`${plan.updated} de ${plan.checked} anotação(ões) atualizada(s).${missing}`);
   }, [activeHistory, executeModelCommand, isBlockedByBlockEdit, showMessage]);
 
   const openAttributeEditor = useCallback((entityId: string) => {

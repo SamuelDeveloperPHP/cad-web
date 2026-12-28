@@ -32,7 +32,7 @@ const OPTIONS: Readonly<Record<string, string>> = {
 export class SlopeMarkTool implements CadTool {
   readonly id = "slopeMark";
   readonly name = "Declividade";
-  readonly aliases = ["declividade", "decl", "inclinacao", "inclinação"];
+  readonly aliases = ["slopemark", "declividade", "decl", "inclinacao", "inclinação"];
 
   private mode: SlopeMode = "terrain";
   private format: SlopeFormat = "percent";

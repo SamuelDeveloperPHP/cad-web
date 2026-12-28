@@ -23,6 +23,7 @@ import {
   slopeMarkText,
   stretchEntity,
   translateDocumentToUtm,
+  vertexLabelTexts,
   withTerrainFollow,
   type CadDocument,
   type CadEntity,
@@ -141,6 +142,71 @@ describe("terreno", () => {
     expect(slopeMarkText(history.currentDocument.entities.find((entity) => entity.id === "s1") as SlopeMarkEntity)).not.toBe("i = 2,00%");
     history.undo();
     expect(history.currentDocument.entities.find((entity) => entity.id === "s1")).toBe(changed.entities.find((entity) => entity.id === "s1"));
+  });
+});
+
+describe("rótulos de vértice da tabela", () => {
+  const square: CadEntity = { id: "q", type: "polyline", layerId: "layer_0", closed: true, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }] };
+
+  const withTable = (): CadDocument => {
+    const source = { type: "vertices" as const, entityId: "q", labelPrefix: "V", terrainElevation: false };
+    const data = coordinateRows({ ...terrain(), entities: [square] }, source)!;
+    const texts = vertexLabelTexts(data.positions, data.rows.map((row) => row.label), 1, "layer_0", (index) => `t${index + 1}`);
+    const table: CoordinateTableEntity = {
+      id: "t", type: "annotation", kind: "table", layerId: "layer_0", position: { x: 0, y: 0 }, textHeight: 1, title: "V",
+      columns: ["point"], rows: data.rows, georeferenced: false, decimals: 2, closed: true,
+      source: { ...source, labels: texts.map((text, index) => ({ id: text.id, at: data.positions[index]! })) }
+    };
+
+    return { ...terrain(), entities: [square, table, ...texts] };
+  };
+  const reshape = (document: CadDocument, points: ReadonlyArray<{ x: number; y: number }>): CadDocument => ({
+    ...document,
+    entities: document.entities.map((entity) => (entity.id === "q" ? ({ ...entity, points } as CadEntity) : entity))
+  });
+  const textAt = (document: CadDocument, id: string) => {
+    const entity = document.entities.find((candidate) => candidate.id === id);
+    return entity?.type === "text" ? entity.position : null;
+  };
+
+  it("não mexe em nada sem mudança, nem no rótulo ajustado à mão", () => {
+    const document = withTable();
+    const adjusted = { ...document, entities: document.entities.map((entity) => (entity.id === "t1" ? ({ ...entity, position: { x: -5, y: -5 } } as CadEntity) : entity)) };
+
+    expect(planAnnotationRefresh(adjusted.entities, adjusted)).toMatchObject({ entities: [], added: [], removed: [], updated: 0 });
+  });
+
+  it("leva o rótulo do vértice movido, cria o do vértice novo e desfaz tudo de uma vez", () => {
+    const changed = reshape(withTable(), [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 10 }, { x: 5, y: 15 }, { x: 0, y: 10 }]);
+    const plan = planAnnotationRefresh(changed.entities, changed);
+    const history = new CommandHistory(changed);
+    history.execute(new RefreshAnnotationsCommand(plan.entities, plan.added, plan.removed));
+    const after = history.currentDocument;
+
+    expect(plan.updated).toBe(1);
+    expect(textAt(after, "t1")).toEqual(textAt(changed, "t1"));
+    expect(textAt(after, "t3")!.x).toBeGreaterThan(20);
+    expect(plan.added).toHaveLength(1);
+    expect(after.entities).toHaveLength(changed.entities.length + 1);
+    expect(planAnnotationRefresh(after.entities, after).updated).toBe(0);
+    history.undo();
+    expect(history.currentDocument.entities).toEqual(changed.entities);
+  });
+
+  it("remove o rótulo do vértice que saiu e o devolve no desfazer; apagado continua apagado", () => {
+    const changed = reshape(withTable(), [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }]);
+    const plan = planAnnotationRefresh(changed.entities, changed);
+    const history = new CommandHistory(changed);
+    history.execute(new RefreshAnnotationsCommand(plan.entities, plan.added, plan.removed));
+
+    expect(plan.removed).toEqual(["t4"]);
+    expect(textAt(history.currentDocument, "t4")).toBeNull();
+    history.undo();
+    expect(history.currentDocument.entities).toEqual(changed.entities);
+
+    const erased = reshape(withTable(), [{ x: 0, y: 0 }, { x: 12, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]);
+    const without = { ...erased, entities: erased.entities.filter((entity) => entity.id !== "t2") };
+    expect(planAnnotationRefresh(without.entities, without).added).toEqual([]);
   });
 });
 

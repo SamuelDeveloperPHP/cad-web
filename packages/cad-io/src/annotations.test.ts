@@ -33,7 +33,7 @@ const table: AnnotationEntity = {
     { label: "=V3", easting: 500100, northing: 7400050 }
   ],
   georeferenced: true, decimals: 3, closed: true,
-  source: { type: "vertices", entityId: "poly", labelPrefix: "V", terrainElevation: false }
+  source: { type: "vertices", entityId: "poly", labelPrefix: "V", terrainElevation: false, labels: [{ id: "rotulo", at: { x: 0, y: 0 } }] }
 };
 
 const document: CadDocument = { ...createEmptyDocument("annotations"), entities: [level, slope, table] };
@@ -53,6 +53,7 @@ describe("anotações no JSON", () => {
       { ...table, columns: ["peso"] },
       { ...table, rows: [{ label: "1", easting: Number.NaN, northing: 0 }] },
       { ...table, rowsPerBlock: 1.5 },
+      { ...table, source: { ...table.source, labels: [{ at: { x: 0, y: 0 } }] } },
       { ...table, decimals: 30 }
     ];
 

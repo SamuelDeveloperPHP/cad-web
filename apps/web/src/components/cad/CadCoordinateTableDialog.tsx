@@ -120,11 +120,13 @@ export function CadCoordinateTableDialog({ cad, onClose }: { cad: CadStore; onCl
 
         <fieldset className="cad-template-options">
           <legend>Colunas</legend>
-          {COORDINATE_COLUMNS.map((column) => (
-            <label key={column} className="cad-template-check">
-              <input type="checkbox" checked={columns.includes(column)} onChange={() => toggle(column)} /> {coordinateColumnSpec(column, table.georeferenced).header}
-            </label>
-          ))}
+          <div className="cad-coordinate-columns">
+            {COORDINATE_COLUMNS.map((column) => (
+              <label key={column} className="cad-template-check">
+                <input type="checkbox" checked={columns.includes(column)} onChange={() => toggle(column)} /> {coordinateColumnSpec(column, table.georeferenced).header}
+              </label>
+            ))}
+          </div>
         </fieldset>
 
         <div className="cad-modal-grid">

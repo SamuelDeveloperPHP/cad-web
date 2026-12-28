@@ -109,7 +109,16 @@ export type CoordinateRow = Readonly<{
 // De onde vêm as linhas, para "Atualizar": pontos do desenho (todos, sem a lista) ou vértices de um objeto.
 export type CoordinateSource =
   | Readonly<{ type: "points"; entityIds?: ReadonlyArray<string> }>
-  | Readonly<{ type: "vertices"; entityId: string; labelPrefix: string; terrainElevation: boolean }>;
+  | Readonly<{
+      type: "vertices";
+      entityId: string;
+      labelPrefix: string;
+      terrainElevation: boolean;
+      // Textos com o nome de cada vértice (na ordem dos vértices) e onde o vértice estava quando foram postos.
+      labels?: ReadonlyArray<VertexLabelLink>;
+    }>;
+
+export type VertexLabelLink = Readonly<{ id: string; at: Point2D }>;
 
 export type CoordinateTableEntity = BaseEntity & Readonly<{
   type: "annotation";
@@ -624,8 +633,13 @@ export function vertexLabelTexts(
 // ------------------------------------------------------------------------------------------------
 
 export type AnnotationRefreshPlan = Readonly<{
-  // Anotações com o valor novo (só as que mudaram).
-  entities: ReadonlyArray<AnnotationEntity>;
+  // Anotações com o valor novo (só as que mudaram) e os rótulos de vértice que acompanham as tabelas.
+  entities: ReadonlyArray<CadEntity>;
+  // Rótulos de vértices novos e os de vértices que deixaram de existir.
+  added: ReadonlyArray<CadEntity>;
+  removed: ReadonlyArray<EntityId>;
+  // Quantas anotações mudaram.
+  updated: number;
   checked: number;
   // Sem terreno no lugar, ou sem os objetos de origem: ficam com o valor anterior.
   missing: number;
@@ -664,11 +678,68 @@ function refreshedAnnotation(entity: AnnotationEntity, model: CadDocument, sampl
     : { ...entity, value: { source: "terrain", startElevation: start.elevation, endElevation: end.elevation } };
 }
 
+/**
+ * Leva os rótulos de vértice junto com a tabela. Só o rótulo de um vértice que mudou de lugar volta ao lado dele
+ * (os ajustes feitos à mão nos outros ficam); rótulo apagado continua apagado.
+ */
+function refreshVertexLabels(
+  table: CoordinateTableEntity,
+  model: CadDocument,
+  texts: () => ReadonlyMap<EntityId, CadEntity>
+): Readonly<{ table: CoordinateTableEntity; moved: CadEntity[]; added: CadEntity[]; removed: EntityId[] }> | null {
+  const source = table.source;
+
+  if (source?.type !== "vertices" || source.labels === undefined) return null;
+
+  const links = source.labels;
+  const data = coordinateRows(model, source);
+
+  if (data === null || data.rows.length === 0) return null;
+
+  const names = data.rows.map((row) => row.label);
+  const placed = vertexLabelTexts(data.positions, names, table.textHeight, table.layerId, (index) => links[index]?.id ?? `${table.id}_label_${index + 1}`);
+  const moved: CadEntity[] = [];
+  const added: CadEntity[] = [];
+  const next: VertexLabelLink[] = data.positions.map((position, index) => {
+    const link = links[index];
+    const target = placed[index]!;
+
+    if (link === undefined) {
+      if (!texts().has(target.id)) added.push(target);
+      return { id: target.id, at: position };
+    }
+
+    if (Math.hypot(link.at.x - position.x, link.at.y - position.y) <= 1e-6) return link;
+
+    const current = texts().get(link.id);
+
+    if (current?.type === "text" && target.type === "text") {
+      moved.push({
+        ...current,
+        position: target.position,
+        content: target.content,
+        horizontalAlign: target.horizontalAlign ?? "center",
+        verticalAlign: target.verticalAlign ?? "middle"
+      });
+    }
+
+    return { id: link.id, at: position };
+  });
+  const removed = links.slice(data.positions.length).map((link) => link.id).filter((id) => texts().has(id));
+
+  return { table: { ...table, source: { ...source, labels: next } }, moved, added, removed };
+}
+
 /** O que mudaria ao reler o terreno e os objetos de origem. `model` é o desenho de onde vêm os dados. */
 export function planAnnotationRefresh(entities: ReadonlyArray<CadEntity>, model: CadDocument): AnnotationRefreshPlan {
   let sampler: TerrainSampler | null = null;
   const lazy = () => (sampler ??= createTerrainSampler(model));
-  const updated: AnnotationEntity[] = [];
+  let byId: ReadonlyMap<EntityId, CadEntity> | null = null;
+  const texts = () => (byId ??= new Map(model.entities.map((entity) => [entity.id, entity] as const)));
+  const changed = new Map<EntityId, CadEntity>();
+  const added = new Map<EntityId, CadEntity>();
+  const removed = new Set<EntityId>();
+  let updated = 0;
   let checked = 0;
   let missing = 0;
 
@@ -678,11 +749,32 @@ export function planAnnotationRefresh(entities: ReadonlyArray<CadEntity>, model:
     checked += 1;
     const result = refreshedAnnotation(entity, model, lazy);
 
-    if (result === "missing") missing += 1;
-    else if (result !== null) updated.push(result);
+    if (result === "missing") {
+      missing += 1;
+      continue;
+    }
+
+    let next: AnnotationEntity = result ?? entity;
+    const labels = next.kind === "table" ? refreshVertexLabels(next, model, texts) : null;
+    let labelsChanged = false;
+
+    if (labels !== null) {
+      labelsChanged = labels.moved.length + labels.added.length + labels.removed.length > 0
+        || JSON.stringify(labels.table.source) !== JSON.stringify((next as CoordinateTableEntity).source);
+
+      if (labelsChanged) next = labels.table;
+      for (const text of labels.moved) changed.set(text.id, text);
+      for (const text of labels.added) added.set(text.id, text);
+      for (const id of labels.removed) removed.add(id);
+    }
+
+    if (result !== null || labelsChanged) {
+      changed.set(next.id, next);
+      updated += 1;
+    }
   }
 
-  return { entities: updated, checked, missing };
+  return { entities: [...changed.values()], added: [...added.values()], removed: [...removed], updated, checked, missing };
 }
 
 /** Troca entidades (do modelo e dos layouts) pelas versões dadas, pelo id. */
@@ -702,8 +794,13 @@ export class RefreshAnnotationsCommand implements CadCommand {
   readonly type = "RefreshAnnotationsCommand";
   readonly description = "Updates level, slope and coordinate annotations.";
   private previous: ReadonlyMap<EntityId, CadEntity> = new Map();
+  private dropped: ReadonlyArray<Readonly<{ entity: CadEntity; index: number }>> = [];
 
-  constructor(readonly updates: ReadonlyArray<AnnotationEntity>) {}
+  constructor(
+    readonly updates: ReadonlyArray<CadEntity>,
+    readonly added: ReadonlyArray<CadEntity> = [],
+    readonly removed: ReadonlyArray<EntityId> = []
+  ) {}
 
   get id(): string {
     return `cmd_refresh_annotations_${this.updates[0]?.id ?? "empty"}`;
@@ -714,11 +811,27 @@ export class RefreshAnnotationsCommand implements CadCommand {
     const all = [...document.entities, ...(document.layouts ?? []).flatMap((layout) => layout.entities)];
     this.previous = new Map(all.flatMap((entity) => (next.has(entity.id) ? [[entity.id, entity] as const] : [])));
 
-    return replaceById(document, next);
+    const replaced = replaceById(document, next);
+
+    if (this.added.length === 0 && this.removed.length === 0) return replaced;
+
+    const gone = new Set(this.removed);
+    this.dropped = replaced.entities.flatMap((entity, index) => (gone.has(entity.id) ? [{ entity, index }] : []));
+
+    return { ...replaced, entities: [...replaced.entities.filter((entity) => !gone.has(entity.id)), ...this.added] };
   }
 
   undo(document: CadDocument): CadDocument {
-    return replaceById(document, this.previous);
+    const restored = replaceById(document, this.previous);
+
+    if (this.added.length === 0 && this.removed.length === 0) return restored;
+
+    const created = new Set(this.added.map((entity) => entity.id));
+    const entities = restored.entities.filter((entity) => !created.has(entity.id));
+
+    for (const { entity, index } of this.dropped) entities.splice(index, 0, entity);
+
+    return { ...restored, entities };
   }
 }
 

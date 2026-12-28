@@ -31,7 +31,7 @@ const OPTIONS: Readonly<Record<string, string>> = {
 export class LevelMarkTool implements CadTool {
   readonly id = "levelMark";
   readonly name = "Cota de nível";
-  readonly aliases = ["cotanivel", "cotadenivel", "nivel", "nível", "cn"];
+  readonly aliases = ["levelmark", "cotanivel", "cotadenivel", "nivel", "nível", "cn"];
 
   // Preferências que valem de uma inserção para outra.
   private symbol: LevelSymbol = "plan";

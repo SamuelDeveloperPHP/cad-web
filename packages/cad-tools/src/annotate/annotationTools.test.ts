@@ -5,6 +5,7 @@ import type { CadTool } from "../contracts/CadTool";
 import type { ToolContext } from "../contracts/ToolContext";
 import type { ToolPointerEvent } from "../contracts/ToolEvent";
 import { ExplodeTool } from "../modify/ExplodeTool";
+import { ToolRegistry } from "../registry/ToolRegistry";
 import { findNearestEntityId } from "../selection/hitTesting";
 import { ObjectSnapService } from "../snaps/ObjectSnapService";
 import { CoordinateTableTool } from "./CoordinateTableTool";
@@ -191,6 +192,7 @@ describe("CoordinateTableTool", () => {
       table: { title: "T", columns: ["point"], rows: [{ label: "V1", easting: 0, northing: 0 }], georeferenced: false, decimals: 3, closed: false },
       vertexLabels: { positions: [{ x: 1, y: 1 }], labels: ["V1"] }
     });
+    // Sem origem em um objeto, não há o que vincular.
     const { history, context } = setup(tool);
 
     tool.onCommandInput("10,20", context);
@@ -199,11 +201,37 @@ describe("CoordinateTableTool", () => {
     expect(history.currentDocument.entities).toHaveLength(0);
   });
 
+  it("links the vertex labels to the table", () => {
+    const tool = new CoordinateTableTool();
+    tool.presetTable({
+      table: {
+        title: "T", columns: ["point"], rows: [{ label: "V1", easting: 0, northing: 0 }], georeferenced: false, decimals: 3, closed: false,
+        source: { type: "vertices", entityId: "poly", labelPrefix: "V", terrainElevation: false }
+      },
+      vertexLabels: { positions: [{ x: 1, y: 1 }], labels: ["V1"] }
+    });
+    const { history, context } = setup(tool);
+
+    tool.onCommandInput("10,20", context);
+    const [table, text] = history.currentDocument.entities;
+    expect(table).toMatchObject({ source: { labels: [{ id: text!.id, at: { x: 1, y: 1 } }] } });
+  });
+
   it("warns when there are no points", () => {
     const tool = new CoordinateTableTool();
     const { messages } = setup(tool);
 
     expect(messages.at(-1)).toContain("Não há pontos");
+  });
+});
+
+describe("anotações no registro de ferramentas", () => {
+  // O registro procura em minúsculas: o app ativa as ferramentas pelo id.
+  it.each([new LevelMarkTool(), new SlopeMarkTool(), new CoordinateTableTool()])("acha $id pelo id", (tool) => {
+    const registry = new ToolRegistry();
+    registry.register(tool);
+
+    expect(registry.resolve(tool.id)).toBe(tool);
   });
 });
 

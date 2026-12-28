@@ -1025,6 +1025,22 @@ function validateAnnotation(entity: Record<string, unknown>, path: string): void
       assertString(source.entityId, `${path}.source.entityId`);
       assertOptionalString(source.labelPrefix, `${path}.source.labelPrefix`);
       assertOptionalBoolean(source.terrainElevation, `${path}.source.terrainElevation`);
+
+      if (source.labels !== undefined) {
+        if (!Array.isArray(source.labels)) {
+          throw new CadIoValidationError("Table source labels must be an array", `${path}.source.labels`);
+        }
+
+        source.labels.forEach((item: unknown, index: number) => {
+          const link = assertRecord(item, `${path}.source.labels[${index}]`);
+
+          if (typeof link.id !== "string") {
+            throw new CadIoValidationError("Table label id must be a string", `${path}.source.labels[${index}].id`);
+          }
+
+          validatePoint(link.at, `${path}.source.labels[${index}].at`);
+        });
+      }
     } else if (source.entityIds !== undefined && (!Array.isArray(source.entityIds) || source.entityIds.some((id: unknown) => typeof id !== "string"))) {
       throw new CadIoValidationError("Table source entityIds must be an array of strings", `${path}.source.entityIds`);
     }
