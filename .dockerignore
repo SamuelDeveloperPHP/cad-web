@@ -16,3 +16,6 @@ coverage
 .env.*
 !.env.example
 **/target
+# Copias do banco nao entram na imagem.
+backups
+**/.test-backups

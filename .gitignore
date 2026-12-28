@@ -8,6 +8,9 @@ dist-types/
 !.env.example
 
 storage/
+# Copias do banco (contem os dados dos clientes): nunca versionar.
+backups/
+.test-backups/
 vendor/
 
 # Testes ponta a ponta (Playwright)

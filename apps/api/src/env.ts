@@ -15,6 +15,16 @@ export interface AppEnv {
   readonly corsOrigins: readonly string[] | undefined;
   /** Nivel de log do pino (trace, debug, info, warn, error, fatal). */
   readonly logLevel: string;
+  /** Chave das rotas de operacao (/metrics e /ops); ausente as desliga. */
+  readonly opsToken: string | undefined;
+  /** E-mail de quem hospeda, avisado de erros novos e de backup com problema. */
+  readonly opsEmail: string | undefined;
+  /** Confere o backup de hora em hora (ligado onde o servico de backup roda). */
+  readonly backupMonitor: boolean;
+  /** Proxies na frente da API (Nginx = 1). */
+  readonly trustProxy: number | undefined;
+  /** Versao implantada, anotada nos erros registrados. */
+  readonly release: string | undefined;
   /** Endereco publico do editor (base dos links dos e-mails). */
   readonly appUrl: string | undefined;
   /** smtp envia de verdade; log so registra no log. Padrao: smtp se SMTP_HOST existir. */
@@ -59,7 +69,22 @@ export function loadEnv(): AppEnv {
   }
   const mailTransport = transportRaw ?? (process.env.SMTP_HOST ? 'smtp' : 'log');
 
+  const trustRaw = process.env.TRUST_PROXY || undefined;
+  const trustProxy = trustRaw === undefined ? undefined : Number.parseInt(trustRaw, 10);
+  if (trustProxy !== undefined && (Number.isNaN(trustProxy) || trustProxy < 0)) {
+    throw new Error(`TRUST_PROXY invalido: "${trustRaw}" (numero de proxies)`);
+  }
+  const opsToken = process.env.OPS_TOKEN || undefined;
+  if (opsToken !== undefined && opsToken.length < 16) {
+    throw new Error('OPS_TOKEN muito curto (use ao menos 16 caracteres)');
+  }
+
   return {
+    opsToken,
+    opsEmail: process.env.OPS_EMAIL || undefined,
+    backupMonitor: process.env.BACKUP_MONITOR === '1',
+    trustProxy,
+    release: process.env.APP_RELEASE || undefined,
     port,
     nodeEnv,
     databaseUrl: process.env.DATABASE_URL,

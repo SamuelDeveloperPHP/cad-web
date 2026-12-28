@@ -5,6 +5,11 @@
 const RAW_BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://127.0.0.1:3333";
 const API_BASE = RAW_BASE.replace(/\/+$/, "");
 
+/** Endereço completo de uma rota da API (para chamadas feitas fora deste módulo). */
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
 // Endereço do canal de tempo real (WebSocket) da API; com VITE_API_URL vazio usa a mesma origem da página.
 export function realtimeUrl(): string {
   const base = API_BASE === "" ? window.location.origin : API_BASE;

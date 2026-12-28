@@ -78,7 +78,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 8.4 | Integração do app com a API   | Login, abrir/salvar desenho remoto, seletor de branch, commit pela UI; `localStorage` vira cache     | web-ui, api-express                         |
 | 8.5 ✅ | Permissões por disciplina     | Papéis (desenhista, projetista, coordenador, revisor, admin, cliente) e permissões por projeto e layer | api-express, web-ui                         |
 | 8.6 ✅ | Testes end-to-end             | Playwright cobrindo fluxos críticos: desenhar, cotar, salvar, reabrir, exportar, commit e merge      | web-ui, cad-reviewer                        |
-| 8.7 | Observabilidade e backup      | Logs estruturados, métricas, rastreamento de erros, backup automático do PostgreSQL e do storage     | api-express                                 |
+| 8.7 ✅ | Observabilidade e backup      | Logs estruturados, métricas, rastreamento de erros, backup automático do PostgreSQL e do storage     | api-express                                 |
 | 8.8 | Homologação                   | Ambiente de homologação em Docker/Nginx; roteiro de aceite por disciplina com desenhos reais da empresa | api-express, web-ui, mvp-planner            |
 | 9.0 ✅ | Colaboração em tempo real     | Presença, cursores e bloqueio de entidades por usuário via WebSockets                                 | api-express, web-ui                         |
 | 9.1 ✅ | Sincronização ao vivo         | Alterações do desenho em tempo real entre usuários: deltas sequenciados no servidor, fila offline, desfazer próprio | api-express, cad-core, web-ui               |

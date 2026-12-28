@@ -45,10 +45,18 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       MAIL_FROM: ${MAIL_FROM:-NexoCAD <nao-responda@localhost>}
+      # Operacao: sem OPS_TOKEN, /metrics e /ops nao existem. OPS_EMAIL recebe avisos de erro novo e de backup.
+      OPS_TOKEN: ${OPS_TOKEN:-}
+      OPS_EMAIL: ${OPS_EMAIL:-}
+      APP_RELEASE: ${APP_RELEASE:-}
+      BACKUP_MONITOR: '1'
+      # O Nginx do servico web e o unico proxy: o limite por endereco passa a valer por cliente.
+      TRUST_PROXY: '1'
     # Aplica as migrations e so entao sobe o servidor.
     command: sh -c "node dist/db/migrate.js && node dist/server.js"
+    # So na propria maquina: de fora, a API e acessada pelo Nginx (porta 8085), que nao publica /metrics nem /ops.
     ports:
-      - '3333:3333'
+      - '127.0.0.1:3333:3333'
     depends_on:
       db:
         condition: service_healthy
@@ -62,6 +70,34 @@ services:
       - '8085:80'
     depends_on:
       - api
+
+  # Copia diaria do banco, restaurada num banco temporario para conferir. E protecao de quem hospeda: leve a pasta
+  # para outro disco ou outra maquina (uma copia no mesmo disco nao sobrevive a perda dele).
+  backup:
+    image: postgres:16-alpine
+    environment:
+      PGHOST: db
+      PGUSER: cad
+      PGPASSWORD: cad
+      PGDATABASE: cad_web
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_VERIFY: ${BACKUP_VERIFY:-1}
+    entrypoint: ['sh', '/scripts/backup.sh']
+    restart: unless-stopped
+    volumes:
+      - ./deploy/backup:/scripts:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    healthcheck:
+      # Saudavel enquanto houver uma copia das ultimas 36 horas.
+      test: ['CMD-SHELL', 'find /backups -name "*.dump" -mmin -2160 | grep -q .']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5m
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   pgdata:
