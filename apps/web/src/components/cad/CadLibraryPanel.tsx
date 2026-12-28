@@ -256,7 +256,7 @@ export function CadLibraryPanel({ cad }: { cad: CadStore }) {
           <Upload size={14} /> Importar
         </button>
         <button type="button" className="cad-cloud-btn" title="Migrar arquivos DXF (ou uma pasta) da biblioteca antiga para bibliotecas do CAD-WEB" data-testid="library-migrate-button" onClick={() => setMigrating(true)}>
-          <FileInput size={14} /> Importar DXF
+          <FileInput size={14} /> Importar DWG/DXF
         </button>
         <input
           ref={fileInput}

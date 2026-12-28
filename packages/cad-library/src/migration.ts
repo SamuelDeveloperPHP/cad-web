@@ -29,7 +29,14 @@ export type MigrationInput = Readonly<{
   // Caminho relativo do arquivo dentro da pasta migrada (separadores "/" ou "\\"); as pastas viram categorias.
   path: string;
   content: string | Uint8Array;
+  // O conteúdo já é DXF, ainda que o caminho termine em .dwg (ver convertDwgInputs).
+  format?: "dxf";
+  // Falha ao preparar o arquivo: ele entra no relatório como erro, com esta mensagem.
+  error?: string;
 }>;
+
+// Converte o conteúdo de um DWG em DXF. É injetado por quem chama: este pacote não depende do leitor de DWG.
+export type DwgConverter = (content: Uint8Array) => Promise<Uint8Array>;
 
 export type MigrationOptions = Readonly<{
   mode?: MigrationMode;
@@ -249,6 +256,36 @@ type FileExtraction = Readonly<{
 }>;
 
 /**
+ * Prepara os DWG para a migração, convertendo cada um em DXF (o caminho continua com .dwg, para o relatório e a
+ * descrição dos blocos). Quando existe `x.dxf` ao lado de `x.dwg`, vale o DXF original e o DWG sai da lista.
+ */
+export async function convertDwgInputs(inputs: ReadonlyArray<MigrationInput>, convert: DwgConverter): Promise<MigrationInput[]> {
+  const key = (path: string): string => normalizeMigrationPath(path).toLowerCase();
+  const dxfPaths = new Set(inputs.filter((input) => extensionOf(key(input.path)) === "dxf").map((input) => key(input.path)));
+  const prepared: MigrationInput[] = [];
+
+  // Um arquivo por vez: a conversão é síncrona no WebAssembly e usa bastante memória.
+  for (const input of inputs) {
+    if (extensionOf(key(input.path)) !== "dwg" || input.format === "dxf" || typeof input.content === "string" || input.content.length === 0) {
+      prepared.push(input);
+      continue;
+    }
+
+    if (dxfPaths.has(key(input.path).replace(/dwg$/, "dxf"))) {
+      continue;
+    }
+
+    try {
+      prepared.push({ path: input.path, content: await convert(input.content), format: "dxf" });
+    } catch (error) {
+      prepared.push({ ...input, error: error instanceof Error ? error.message : "Não foi possível ler o DWG." });
+    }
+  }
+
+  return prepared;
+}
+
+/**
  * Blocos de biblioteca de um DXF já lido. `chosen` força o modo; em "auto" um arquivo sem blocos é um símbolo só.
  * Cada resultado leva as definições aninhadas de que depende, já com camadas e ids normalizados.
  */
@@ -367,7 +404,7 @@ function categoryOf(candidate: Candidate, multiBlockFile: boolean): string {
 
 /**
  * Converte os arquivos em bibliotecas. Nunca lança por causa de um arquivo ruim: ele entra no relatório como "failed"
- * e os demais seguem. DWG não é lido aqui: aparece como "needs-conversion" (converta para DXF antes).
+ * e os demais seguem. Os DWG precisam passar antes por convertDwgInputs; sem isso aparecem como "needs-conversion".
  */
 export function migrateDxfFiles(inputs: ReadonlyArray<MigrationInput>, options: MigrationOptions = {}): MigrationResult {
   const grouping = options.grouping ?? "folder";
@@ -378,12 +415,17 @@ export function migrateDxfFiles(inputs: ReadonlyArray<MigrationInput>, options: 
   for (const input of sorted) {
     const extension = extensionOf(input.path);
 
-    if (extension === "dwg") {
-      fileReports.push({ path: input.path, status: "needs-conversion", blocks: 0, message: "DWG precisa ser convertido para DXF antes (ODA File Converter ou o AutoCAD).", warnings: [] });
+    if (input.error !== undefined) {
+      fileReports.push({ path: input.path, status: "failed", blocks: 0, message: input.error, warnings: [] });
       continue;
     }
 
-    if (extension !== "dxf") {
+    if (extension === "dwg" && input.format !== "dxf") {
+      fileReports.push({ path: input.path, status: "needs-conversion", blocks: 0, message: "DWG não convertido para DXF.", warnings: [] });
+      continue;
+    }
+
+    if (extension !== "dxf" && input.format !== "dxf") {
       fileReports.push({ path: input.path, status: "ignored", blocks: 0, message: "Não é um arquivo DXF.", warnings: [] });
       continue;
     }

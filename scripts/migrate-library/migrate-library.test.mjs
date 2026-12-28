@@ -86,14 +86,17 @@ describe("migração de pastas", () => {
     assert.equal(await run([empty, "--out", out], io()), 1);
   });
 
-  it("DWG sem conversor fica pendente no relatório e o resto é migrado", async () => {
-    const src = await tree({ "Mecânica/a.dxf": single(2), "Mecânica/b.dwg": "AC1032" });
+  it("lê o DWG direto e um DWG ilegível vira erro no relatório", async () => {
+    const drawing = await readFile(new URL("../../docs/modelos-cad/DES-16.DWG", import.meta.url));
+    const src = await tree({ "Mecânica/real.dwg": drawing, "Mecânica/quebrado.dwg": "AC1032" });
     const out = join(root, "out-dwg");
 
-    assert.equal(await run([src, "--out", out], io()), 0);
+    // Código 3: houve arquivo com erro, mas o que pôde ser migrado foi gravado.
+    assert.equal(await run([src, "--out", out, "--unit", "m"], io()), 3);
     const report = JSON.parse(await readFile(join(out, "relatorio-migracao.json"), "utf8"));
-    assert.equal(report.totals.needsConversion, 1);
-    assert.match(await readFile(join(out, "relatorio-migracao.txt"), "utf8"), /\[converter\] Mecânica\/b\.dwg/);
+    assert.equal(report.totals.migrated, 1);
+    assert.equal(report.totals.failed, 1);
+    assert.match(await readFile(join(out, "relatorio-migracao.txt"), "utf8"), /\[erro\] Mecânica\/quebrado\.dwg/);
   });
 
   it.skipIf(process.platform === "win32")("converte os DWG com o conversor informado e migra o resultado", async () => {
@@ -121,16 +124,16 @@ done
     assert.equal(window.definition.entities[0].end.x, 9);
   });
 
-  it("um DWG que o conversor não gerou continua pendente", async () => {
+  it("um DWG que o ODA não gerou passa ao leitor embutido", async () => {
     const src = await tree({ "x/a.dwg": "AC1032", "x/b.dxf": single(1) });
     const fake = join(root, "fake-oda-nada.sh");
     await writeFile(fake, "#!/bin/sh\nexit 0\n");
     await chmod(fake, 0o755);
     const out = join(root, "out-oda-nada");
 
-    assert.equal(await run([src, "--out", out, "--oda", fake], io()), 0);
+    assert.equal(await run([src, "--out", out, "--oda", fake], io()), 3);
     const report = JSON.parse(await readFile(join(out, "relatorio-migracao.json"), "utf8"));
-    assert.equal(report.totals.needsConversion, 1);
+    assert.equal(report.totals.failed, 1);
   });
 
   it("falha clara quando o conversor termina com erro", async () => {

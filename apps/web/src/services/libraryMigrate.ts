@@ -1,4 +1,4 @@
-import { migrateDxfFiles, type MigrationInput, type MigrationOptions, type MigrationResult } from "@cad-web/cad-library";
+import { convertDwgInputs, migrateDxfFiles, type MigrationInput, type MigrationOptions, type MigrationResult } from "@cad-web/cad-library";
 import type { LibraryMigrateRequest, LibraryMigrateResponse } from "../workers/libraryMigrate.worker";
 
 /** Lê os arquivos escolhidos; "Pasta/Sub/x.dxf" perde o nome da pasta escolhida, para as subpastas virarem bibliotecas. */
@@ -18,7 +18,9 @@ export async function readMigrationFiles(files: ReadonlyArray<File>): Promise<Mi
 /** Roda a migração em um Worker (sem Worker, na thread principal, com o mesmo resultado). */
 export function runLibraryMigration(inputs: ReadonlyArray<MigrationInput>, options: MigrationOptions): Promise<MigrationResult> {
   if (typeof Worker === "undefined") {
-    return Promise.resolve(migrateDxfFiles(inputs, options));
+    return import("@cad-web/cad-dwg")
+      .then(({ convertDwgToDxf }) => convertDwgInputs(inputs, async (content) => (await convertDwgToDxf(content)).dxf))
+      .then((prepared) => migrateDxfFiles(prepared, options));
   }
 
   return new Promise((resolve, reject) => {

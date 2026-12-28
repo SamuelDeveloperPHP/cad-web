@@ -6,11 +6,13 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, extname, join, relative, resolve, sep } from "node:path";
-import { LIBRARY_DISCIPLINES, blockLibraryFileName, formatMigrationReport, migrateDxfFiles, serializeBlockLibrary } from "@cad-web/cad-library";
+import { convertDwgToDxf } from "@cad-web/cad-dwg";
+import { loadDwgFromDisk } from "@cad-web/cad-dwg/node";
+import { LIBRARY_DISCIPLINES, blockLibraryFileName, convertDwgInputs, formatMigrationReport, migrateDxfFiles, serializeBlockLibrary } from "@cad-web/cad-library";
 
 export const USAGE = `Uso: node scripts/migrate-library/migrate-library.mjs <pasta-de-origem> --out <pasta-de-saida> [opções]
 
-Converte os arquivos DXF (e DWG, via conversor) de uma pasta em bibliotecas .cadlib.json.
+Converte os arquivos DWG e DXF de uma pasta em bibliotecas .cadlib.json.
 Cada pasta de primeiro nível vira uma biblioteca; as subpastas viram categorias.
 
 Opções:
@@ -21,7 +23,8 @@ Opções:
   --discipline <id>    ${LIBRARY_DISCIPLINES.map((item) => item.id).join(" | ")} (padrão: deduzida das pastas)
   --unit <un>          mm | cm | m | in — unidade dos arquivos sem unidade declarada (padrão: mm)
   --version <texto>    versão das bibliotecas (padrão 1.0.0)
-  --oda <caminho>      ODA File Converter para converter os DWG em DXF (ou defina ODA_FILE_CONVERTER)
+  --oda <caminho>      opcional: converte os DWG com o ODA File Converter em vez do leitor embutido
+                       (ou defina ODA_FILE_CONVERTER)
   --publish <url>      publica na nuvem do CAD-WEB (ex.: https://app.suaempresa.com); credenciais em
                        CADWEB_TOKEN ou CADWEB_EMAIL + CADWEB_PASSWORD
   --visibility <v>     tenant (padrão: toda a empresa) | private (só quem publica)
@@ -142,8 +145,8 @@ export async function convertDwgFiles(odaPath, sourceRoot, env = process.env) {
 }
 
 /**
- * Lê os arquivos para a migração. DWG só entra se o conversor foi informado e produziu o DXF equivalente;
- * se existir `x.dxf` ao lado de `x.dwg`, vale o DXF original.
+ * Lê os arquivos para a migração. Com o ODA File Converter informado, o DWG entra pelo DXF que ele produzir; os
+ * demais DWG entram como estão, para o leitor embutido. Se existir `x.dxf` ao lado de `x.dwg`, vale o DXF original.
  */
 export async function loadInputs(sourceRoot, { oda, env = process.env, log = () => undefined } = {}) {
   const files = await collectFiles(sourceRoot);
@@ -182,8 +185,7 @@ export async function loadInputs(sourceRoot, { oda, env = process.env, log = () 
       // Mantém o nome do DWG nos caminhos do relatório e na descrição dos blocos.
       inputs.push({ path: asDxf, content: new Uint8Array(await readFile(result.absolute)) });
     } else {
-      // Sem conversão: a migração registra o DWG como pendente.
-      inputs.push({ path: file.path, content: new Uint8Array() });
+      inputs.push({ path: file.path, content: new Uint8Array(await readFile(file.absolute)) });
     }
   }
 
@@ -297,8 +299,14 @@ export async function run(argv, { env = process.env, log = console.log, error = 
     }
 
     log(`Lendo ${inputs.length} arquivo(s)...`);
+
+    if (inputs.some((input) => input.path.toLowerCase().endsWith(".dwg"))) {
+      await loadDwgFromDisk();
+    }
+
+    const prepared = await convertDwgInputs(inputs, async (content) => (await convertDwgToDxf(content)).dxf);
     const result = migrateDxfFiles(
-      inputs.filter((input) => input.content.length > 0 || input.path.toLowerCase().endsWith(".dwg")),
+      prepared.filter((input) => input.content.length > 0 || input.path.toLowerCase().endsWith(".dwg")),
       {
         ...(options.mode !== undefined ? { mode: options.mode } : {}),
         ...(options.group !== undefined ? { grouping: options.group } : {}),

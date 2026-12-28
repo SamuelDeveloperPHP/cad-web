@@ -19,6 +19,9 @@
       "path": "../../packages/cad-core"
     },
     {
+      "path": "../../packages/cad-dwg"
+    },
+    {
       "path": "../../packages/cad-geometry"
     },
     {
