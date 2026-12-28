@@ -48,5 +48,6 @@ export * from "./crossSection";
 export * from "./earthwork";
 export * from "./massHaul";
 export * from "./surfaceVolume";
+export * from "./platform";
 export * from "./annotation";
 export * from "./snapTracking";
