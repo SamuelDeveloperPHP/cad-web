@@ -459,6 +459,13 @@ export function collectTerrainSource(document: CadDocument, entityIds?: Readonly
   return { vertices, entityIds: ids, breaklines, incompleteBreaklines: incomplete };
 }
 
+/** Ids das entidades que estão na camada de linhas de quebra (todas as que podem servir de quebra). */
+export function breaklineEntityIds(document: CadDocument): string[] {
+  const layers = breaklineLayerIds(document);
+
+  return document.entities.filter((entity) => layers.has(entity.layerId)).map((entity) => entity.id);
+}
+
 /** Id das camadas de linha de quebra do desenho (pela camada fixa ou pelo nome). */
 function breaklineLayerIds(document: CadDocument): Set<string> {
   const name = SURVEY_LAYERS[BREAKLINE_LAYER_ID]!.name.toLowerCase();

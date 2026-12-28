@@ -75,20 +75,29 @@ export function serializeSectionAreasToCsv(alignment: CadAlignment, analysis: Al
 export function serializeEarthworkToCsv(alignment: CadAlignment, analysis: AlignmentAnalysis): string {
   const settings = alignment.earthwork ?? DEFAULT_EARTHWORK;
   const earthwork = analysis.earthwork;
-  const rows = [
-    ["Alinhamento", "Estaca", "Distância (m)", "Área de corte (m²)", "Área de aterro (m²)", "Comprimento do trecho (m)", "Método", "Volume de corte (m³)", "Volume de aterro (m³)", "Corte acumulado (m³)", "Aterro acumulado (m³)", "Ordenada de massa (m³)", "Observação"]
-  ];
+  const materials = settings.materials ?? [];
+  const curvature = settings.curvature === true;
+  const header = ["Alinhamento", "Estaca", "Distância (m)", "Área de corte (m²)", "Área de aterro (m²)", "Comprimento do trecho (m)", "Método", "Volume de corte (m³)", "Volume de aterro (m³)", "Corte acumulado (m³)", "Aterro acumulado (m³)", "Ordenada de massa (m³)"];
+
+  if (materials.length > 0) header.push(...materials.map((material) => `Corte ${material.name} (m³)`));
+  if (curvature) header.push("Correção de curvatura no corte (m³)", "Correção de curvatura no aterro (m³)");
+
+  header.push("Observação");
+
+  const rows = [header];
 
   if (earthwork === null) return csv(rows);
+
+  const reasonText = (reason: "survey" | "swath" | undefined): string | null => (reason === undefined ? null : reason === "survey" ? "levantamento termina antes do talude" : "faixa máxima insuficiente");
 
   earthwork.rows.forEach((row, index) => {
     const section = analysis.sections[index];
     const notes = [
       ...(row.areas === null ? ["sem projeto"] : []),
-      ...(section?.design != null && (section.design.leftKind === "open" || section.design.rightKind === "open") ? ["talude não alcança o terreno"] : [])
+      ...[reasonText(section?.open?.left), reasonText(section?.open?.right)].flatMap((text, side) => (text === null ? [] : [`talude ${side === 0 ? "esquerdo" : "direito"}: ${text}`])),
+      ...(section?.estimated === true ? ["terreno prolongado além do levantamento (estimado)"] : [])
     ];
-
-    rows.push([
+    const line = [
       cell(alignment.name),
       formatStation(row.station, alignment.stationFormat, alignment.stationInterval),
       value(row.station),
@@ -100,9 +109,14 @@ export function serializeEarthworkToCsv(alignment: CadAlignment, analysis: Align
       value(row.interval?.fill ?? null, 2),
       value(row.cutTotal, 2),
       value(row.fillTotal, 2),
-      value(row.mass, 2),
-      notes.join(", ")
-    ]);
+      value(row.mass, 2)
+    ];
+
+    if (materials.length > 0) materials.forEach((_, m) => line.push(value(row.interval?.materials?.[m] ?? null, 2)));
+    if (curvature) line.push(value(row.interval?.curvature?.cut ?? null, 2), value(row.interval?.curvature?.fill ?? null, 2));
+
+    line.push(notes.join(", "));
+    rows.push(line);
   });
 
   const { totals } = earthwork;
@@ -112,17 +126,66 @@ export function serializeEarthworkToCsv(alignment: CadAlignment, analysis: Align
     ["Volume de corte (m³)", totals.cut],
     ["Volume de aterro (m³)", totals.fill],
     ["Aterro homogeneizado (m³)", totals.adjustedFill],
-    ["Saldo corte - aterro (m³)", totals.balance],
+    ["Saldo corte aproveitável - aterro (m³)", totals.balance],
     ["Bota-fora (m³)", totals.waste],
     ["Bota-fora solto (m³)", totals.looseWaste],
     ["Empréstimo (m³)", totals.borrow],
     ["Empréstimo solto (m³)", totals.looseBorrow],
     ["Corte solto (m³)", totals.looseCut],
-    ["Comprimento sem volume (m)", earthwork.missingLength]
+    ["Comprimento sem volume (m)", earthwork.missingLength],
+    ...(materials.length > 0 ? ([["Corte sem aproveitamento (m³)", totals.unusable]] as const) : []),
+    ...(curvature ? ([["Correção de curvatura no corte (m³)", totals.curvatureCut], ["Correção de curvatura no aterro (m³)", totals.curvatureFill]] as const) : [])
   ];
 
   rows.push([], ["Resumo"]);
   for (const [name, number] of summary) rows.push([name, value(number, 2)]);
+
+  if (totals.materials.length > 0) {
+    rows.push([], ["Materiais", "Aproveitável", "Homogeneização", "Empolamento (%)", "Corte (m³)", "Corte solto (m³)"]);
+    for (const material of totals.materials) rows.push([cell(material.name), material.reusable ? "sim" : "não", value(material.homogenization, 3), value(material.swell, 1), value(material.cut, 2), value(material.loose, 2)]);
+  }
+
+  const haul = earthwork.haul;
+
+  if (haul !== null) {
+    const haulSettings = settings.haul;
+
+    rows.push([], ["Distribuição do transporte (diagrama de massas)"]);
+    rows.push(["Estaca inicial", "Estaca final", "Ordenada da linha (m³)", "Sentido", "Volume (m³)", "DMT (m)", "Momento (m³·m)", "Além do transporte livre (m³·m)", "Compensado"]);
+
+    for (const lobe of haul.lobes) {
+      rows.push([
+        formatStation(lobe.from, alignment.stationFormat, alignment.stationInterval),
+        formatStation(lobe.to, alignment.stationFormat, alignment.stationInterval),
+        value(lobe.level, 2),
+        lobe.direction === "forward" ? "avante (corte → aterro)" : "ré (aterro ← corte)",
+        value(lobe.volume, 2),
+        value(lobe.dmt, 1),
+        value(lobe.moment, 1),
+        value(lobe.overhaul, 1),
+        lobe.economic ? "sim" : "não (DMT acima do máximo)"
+      ]);
+    }
+
+    const totalsRows: ReadonlyArray<readonly [string, number]> = [
+      ["Transporte livre (m)", haulSettings?.freeHaul ?? 0],
+      ["Distância ao bota-fora (m)", haulSettings?.wasteDistance ?? 0],
+      ["Distância à jazida de empréstimo (m)", haulSettings?.borrowDistance ?? 0],
+      ["DMT máxima para compensar (m, 0 = sem limite)", haulSettings?.maxHaul ?? 0],
+      ["Volume compensado longitudinalmente (m³)", haul.compensated],
+      ["DMT média da compensação (m)", haul.averageDmt],
+      ["Momento da compensação (m³·m)", haul.compensatedMoment],
+      ["Bota-fora a transportar (m³)", haul.wasteVolume],
+      ["Momento do bota-fora (m³·m)", haul.wasteMoment],
+      ["Empréstimo a transportar (m³)", haul.borrowVolume],
+      ["Momento do empréstimo (m³·m)", haul.borrowMoment],
+      ["Momento total de transporte (m³·m)", haul.totalMoment],
+      ["Momento além do transporte livre (m³·m)", haul.overhaulMoment]
+    ];
+
+    rows.push([]);
+    for (const [name, number] of totalsRows) rows.push([name, value(number, 2)]);
+  }
 
   return csv(rows);
 }

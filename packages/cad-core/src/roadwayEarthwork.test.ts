@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignmentPathFromEntities, analyzeAlignment, createAlignment, createEmptyDocument, type CadAlignment, type CadDocument, type CadEntity } from "./index";
+import { alignmentPathFromEntities, analyzeAlignment, createAlignment, planAlignmentDrawing, createEmptyDocument, type CadAlignment, type CadDocument, type CadEntity } from "./index";
 
 // Terreno plano (cota 100) de 500 m × 500 m com pontos a cada 50 m; desenho em mm. O eixo é dado à parte.
 function flatTerrain(axis: CadEntity, extent = 250000): CadDocument {
@@ -184,5 +184,43 @@ describe("materiais e transporte no alinhamento", () => {
     expect(haul.wasteVolume).toBeGreaterThan(0);
     expect(haul.wasteMoment).toBeCloseTo(haul.wasteVolume * 1000, 6);
     expect(analyzeAlignment(document, cutAlignment()).earthwork!.haul).toBeNull();
+  });
+});
+
+describe("quadro de volumes com transporte", () => {
+  it("desenha as linhas de compensação, os materiais e a correção no quadro", () => {
+    const document = flatTerrain(lineAxis(200000));
+    const alignment = alignmentOver(document, {
+      grade: [
+        { station: 0, elevation: 98, curveLength: 0 },
+        { station: 100, elevation: 98, curveLength: 0 },
+        { station: 100.01, elevation: 102, curveLength: 0 },
+        { station: 200, elevation: 102, curveLength: 0 }
+      ],
+      template: { leftWidth: 5, rightWidth: 5, crossSlope: 0, cutSlope: 1, fillSlope: 1, benchHeight: 0, benchWidth: 0 },
+      earthwork: {
+        method: "average",
+        homogenization: 1,
+        swell: 0,
+        curvature: true,
+        materials: [
+          { id: "solo", name: "Solo", reusable: true },
+          { id: "rocha", name: "Rocha", reusable: false, boundary: { kind: "depth", points: [{ station: 0, value: 1.5 }] } }
+        ],
+        haul: { freeHaul: 40, wasteDistance: 600, borrowDistance: 900, maxHaul: 0 }
+      }
+    });
+    const analysis = analyzeAlignment(document, alignment);
+    const drawing = planAlignmentDrawing(document, alignment, ["volumes"]);
+    const entities = drawing.groups.volumes ?? [];
+    const layerOf = (name: string) => drawing.layers.find((layer) => layer.name === name)?.id;
+    const texts = entities.flatMap((entity) => (entity.type === "text" ? [entity.content] : []));
+
+    expect(analysis.earthwork!.haul!.lobes.length).toBeGreaterThan(0);
+    expect(entities.some((entity) => entity.layerId === layerOf("VOLUME_TRANSPORTE"))).toBe(true);
+    expect(texts.some((text) => /DMT/.test(text))).toBe(true);
+    expect(texts.some((text) => /Correção de curvatura \(Pappus\)/.test(text))).toBe(true);
+    expect(texts.some((text) => /Rocha: .* \(não reaproveitável\)/.test(text))).toBe(true);
+    expect(texts.some((text) => /Transporte: compensação longitudinal/.test(text))).toBe(true);
   });
 });

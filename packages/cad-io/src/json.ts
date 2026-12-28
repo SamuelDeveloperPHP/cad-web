@@ -277,6 +277,8 @@ function validateAlignments(alignments: unknown): void {
     finite(sections.rightSwath, "sections.rightSwath");
     if (typeof sections.atJoints !== "boolean") fail("sections.atJoints");
     list(sections.extraStations, "sections.extraStations").forEach((value) => finite(value, "sections.extraStations"));
+    if (sections.maxSwath !== undefined && finite(sections.maxSwath, "sections.maxSwath") <= 0) fail("sections.maxSwath");
+    if (sections.terrainExtension !== undefined && sections.terrainExtension !== "none" && sections.terrainExtension !== "flat") fail("sections.terrainExtension");
 
     const drawing = record(alignment.drawing, "drawing");
     for (const field of ["profileScale", "verticalExaggeration", "sectionScale", "sectionColumns"]) {
@@ -292,6 +294,43 @@ function validateAlignments(alignments: unknown): void {
       if (earthwork.method !== "average" && earthwork.method !== "prismoidal") fail("earthwork.method");
       if (finite(earthwork.homogenization, "earthwork.homogenization") <= 0) fail("earthwork.homogenization");
       if (finite(earthwork.swell, "earthwork.swell") < 0) fail("earthwork.swell");
+      if (earthwork.curvature !== undefined && typeof earthwork.curvature !== "boolean") fail("earthwork.curvature");
+
+      if (earthwork.materials !== undefined) {
+        list(earthwork.materials, "earthwork.materials").forEach((raw, index) => {
+          const material = record(raw, `earthwork.materials[${index}]`);
+          const where = `earthwork.materials[${index}]`;
+          if (typeof material.id !== "string" || material.id === "") fail(`${where}.id`);
+          if (typeof material.name !== "string" || material.name.trim() === "") fail(`${where}.name`);
+          if (typeof material.reusable !== "boolean") fail(`${where}.reusable`);
+          if (material.homogenization !== undefined && finite(material.homogenization, `${where}.homogenization`) <= 0) fail(`${where}.homogenization`);
+          if (material.swell !== undefined && finite(material.swell, `${where}.swell`) < 0) fail(`${where}.swell`);
+
+          if (material.boundary !== undefined) {
+            const boundary = record(material.boundary, `${where}.boundary`);
+            if (boundary.kind !== "elevation" && boundary.kind !== "depth") fail(`${where}.boundary.kind`);
+            list(boundary.points, `${where}.boundary.points`).forEach((raw, pointIndex) => {
+              const entry = record(raw, `${where}.boundary.points[${pointIndex}]`);
+              finite(entry.station, `${where}.boundary.points.station`);
+              if (finite(entry.value, `${where}.boundary.points.value`) < 0 && boundary.kind === "depth") fail(`${where}.boundary.points.value`);
+            });
+          }
+        });
+      }
+
+      if (earthwork.haul !== undefined) {
+        const haul = record(earthwork.haul, "earthwork.haul");
+        for (const field of ["freeHaul", "wasteDistance", "borrowDistance", "maxHaul"]) {
+          if (finite(haul[field], `earthwork.haul.${field}`) < 0) fail(`earthwork.haul.${field}`);
+        }
+        if (haul.levels !== undefined) {
+          list(haul.levels, "earthwork.haul.levels").forEach((raw) => {
+            const level = record(raw, "earthwork.haul.levels");
+            finite(level.from, "earthwork.haul.levels.from");
+            finite(level.ordinate, "earthwork.haul.levels.ordinate");
+          });
+        }
+      }
     }
   });
 }
