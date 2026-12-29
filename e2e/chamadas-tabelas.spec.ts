@@ -4,7 +4,7 @@
 import { expect, test } from "./support/fixtures.js";
 import { Editor, type ExportedDocument } from "./support/editor.js";
 
-type Annotation = Readonly<{ id: string; type: string; kind: string } & Record<string, unknown>>;
+type Annotation = ExportedDocument["entities"][number] & Readonly<{ kind: string }>;
 type Cell = Readonly<{ text: string; align?: string; bold?: boolean }>;
 type GridTable = Annotation & Readonly<{ cells: ReadonlyArray<ReadonlyArray<Cell>>; merges: ReadonlyArray<{ row: number; col: number; rowSpan: number; colSpan: number }>; titleRow: boolean; headerRow: boolean; columnWidths: number[]; rowHeights: number[] }>;
 type Leader = Annotation & Readonly<{ roots: ReadonlyArray<{ joint: { x: number; y: number }; lines: ReadonlyArray<ReadonlyArray<{ x: number; y: number }>> }>; content: { kind: string; text?: string }; leaderType: string; arrowType: string }>;
