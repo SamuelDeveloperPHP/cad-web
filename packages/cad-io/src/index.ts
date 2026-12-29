@@ -2,6 +2,7 @@ import { extractBlockAttributes, type CadDocument } from "@cad-web/cad-core";
 import { convertUnit } from "@cad-web/cad-geometry";
 
 export * from "./json";
+export * from "./xrefFile";
 export * from "./svg";
 export * from "./dxf";
 export * from "./dxfUnitNames";

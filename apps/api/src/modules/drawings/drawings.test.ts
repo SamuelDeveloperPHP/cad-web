@@ -93,4 +93,34 @@ describe('drawings', () => {
       .send({ document: { hackeado: true } });
     expect(saveB.status).toBe(404);
   });
+  it('revisao: devolve so os metadados, muda ao salvar e respeita empresa e projeto privado', async () => {
+    const created = await request(ctx.app)
+      .post(`/api/v1/projects/${projectId}/drawings`)
+      .set('Authorization', auth())
+      .send({ name: 'Estrutura', document: { v: 1 } });
+    const id = created.body.drawing.id as string;
+
+    const first = await request(ctx.app).get(`/api/v1/drawings/${id}/revision`).set('Authorization', auth());
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ id, name: 'Estrutura', projectId, role: expect.any(String) });
+    expect(first.body).not.toHaveProperty('document');
+    expect(typeof first.body.updatedAt).toBe('string');
+
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    await request(ctx.app).put(`/api/v1/drawings/${id}`).set('Authorization', auth()).send({ document: { v: 2 } });
+    const second = await request(ctx.app).get(`/api/v1/drawings/${id}/revision`).set('Authorization', auth());
+    expect(new Date(second.body.updatedAt).getTime()).toBeGreaterThan(new Date(first.body.updatedAt).getTime());
+
+    const tokenB = await registerAndLogin(ctx.app, 'Beta Eng', 'admin@beta.com');
+    const other = await request(ctx.app).get(`/api/v1/drawings/${id}/revision`).set('Authorization', `Bearer ${tokenB}`);
+    expect(other.status).toBe(404);
+
+    const anonymous = await request(ctx.app).get(`/api/v1/drawings/${id}/revision`);
+    expect(anonymous.status).toBe(401);
+
+    const missing = await request(ctx.app)
+      .get('/api/v1/drawings/00000000-0000-0000-0000-000000000000/revision')
+      .set('Authorization', auth());
+    expect(missing.status).toBe(404);
+  });
 });

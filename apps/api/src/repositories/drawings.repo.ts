@@ -76,6 +76,26 @@ export async function findDrawing(
   return rows[0];
 }
 
+/** Metadados de um desenho (sem o documento), isolado por tenant; usado para saber se ele mudou. */
+export async function findDrawingMeta(
+  db: AppDatabase,
+  tenantId: string,
+  id: string,
+): Promise<DrawingMeta | undefined> {
+  const rows = await db
+    .select({
+      id: drawings.id,
+      projectId: drawings.projectId,
+      name: drawings.name,
+      createdAt: drawings.createdAt,
+      updatedAt: drawings.updatedAt,
+    })
+    .from(drawings)
+    .where(and(eq(drawings.id, id), eq(drawings.tenantId, tenantId)))
+    .limit(1);
+  return rows[0];
+}
+
 /** Campos alteraveis de um desenho num PUT. */
 export interface UpdateDrawingPatch {
   name?: string;

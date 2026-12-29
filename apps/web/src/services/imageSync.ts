@@ -1,4 +1,5 @@
 import { storeVerifiedImageFile, hasImageFile, readImageFile } from "./imageFiles";
+import { hasXrefFile, readXrefFileBytes, storeVerifiedXrefFile } from "./xrefFiles";
 import { downloadCloudImage, listCloudImages, uploadCloudImage, ImageCloudError } from "./imageCloud";
 
 /**
@@ -249,11 +250,38 @@ export class ImageSync {
   }
 }
 
-/** O sincronizador do app (arquivos no IndexedDB e nuvem pela API). */
-export const imageSync = new ImageSync({
+const cloudImageDeps: ImageSyncDeps = {
   hasLocal: hasImageFile,
   readLocal: async (hash) => (await readImageFile(hash))?.bytes ?? null,
   storeLocal: storeVerifiedImageFile,
+  listCloud: async (drawingId) => (await listCloudImages(drawingId)).map((item) => item.hash),
+  upload: async (drawingId, hash, bytes) => {
+    await uploadCloudImage(drawingId, hash, bytes);
+  },
+  download: downloadCloudImage,
+  schedule: (action, delayMs) => {
+    const handle = window.setTimeout(action, delayMs);
+
+    return () => window.clearTimeout(handle);
+  }
+};
+
+/** O sincronizador do app (arquivos no IndexedDB e nuvem pela API). */
+export const imageSync = new ImageSync(cloudImageDeps);
+
+/** Outro sincronizador igual (um por desenho de origem de referência externa, só para baixar as imagens dela). */
+export function createCloudImageSync(): ImageSync {
+  return new ImageSync(cloudImageDeps);
+}
+
+/**
+ * O sincronizador dos arquivos de referência externa: o mesmo mecanismo das imagens (as referências por arquivo de um
+ * desenho da nuvem sobem pelos editores e descem para quem as usa), com os arquivos do `xrefFiles`.
+ */
+export const xrefFileSync = new ImageSync({
+  hasLocal: hasXrefFile,
+  readLocal: readXrefFileBytes,
+  storeLocal: storeVerifiedXrefFile,
   listCloud: async (drawingId) => (await listCloudImages(drawingId)).map((item) => item.hash),
   upload: async (drawingId, hash, bytes) => {
     await uploadCloudImage(drawingId, hash, bytes);

@@ -5,6 +5,7 @@ import { updateDrawingSchema } from './drawings.schemas.js';
 import {
   deleteDrawing,
   findDrawing,
+  findDrawingMeta,
   updateDrawing,
   type UpdateDrawingPatch,
 } from '../../repositories/drawings.repo.js';
@@ -42,6 +43,19 @@ export function drawingRoutes({ db, realtime }: AppDeps): Router {
       throw notFound('Desenho nao encontrado');
     }
     res.json({ drawing, role, permissions });
+  });
+
+  // Revisao do desenho (sem o documento): serve para quem o usa como referencia externa saber se ele mudou. Exige a
+  // mesma permissao de leitura do desenho; com o desenho aberto ao vivo, grava antes para a data valer.
+  router.get('/:drawingId/revision', async (req: Request<{ drawingId: string }>, res: Response) => {
+    const auth = currentUser(req);
+    const { role } = await authorizeDrawing(db, auth, req.params.drawingId, 'drawing:read');
+    await realtime?.flushDrawing(auth.tenantId, req.params.drawingId);
+    const meta = await findDrawingMeta(db, auth.tenantId, req.params.drawingId);
+    if (!meta) {
+      throw notFound('Desenho nao encontrado');
+    }
+    res.json({ id: meta.id, name: meta.name, projectId: meta.projectId, updatedAt: meta.updatedAt, role });
   });
 
   // Salva um desenho (documento obrigatorio; nome opcional).

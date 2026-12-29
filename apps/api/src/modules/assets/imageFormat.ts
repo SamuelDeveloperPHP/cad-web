@@ -1,5 +1,8 @@
-/** Formatos de imagem aceitos como arquivo de desenho (os que o navegador decodifica). */
-export type AssetFormat = 'jpeg' | 'png' | 'gif' | 'bmp' | 'webp';
+/**
+ * Formatos aceitos como arquivo de desenho: as imagens que o navegador decodifica e o "arquivo de referencia externa"
+ * (o desenho de um DXF/DWG/JSON convertido pelo app, que serve de origem de uma referencia externa).
+ */
+export type AssetFormat = 'jpeg' | 'png' | 'gif' | 'bmp' | 'webp' | 'xref';
 
 export const ASSET_MIME: Readonly<Record<AssetFormat, string>> = {
   jpeg: 'image/jpeg',
@@ -7,7 +10,12 @@ export const ASSET_MIME: Readonly<Record<AssetFormat, string>> = {
   gif: 'image/gif',
   bmp: 'image/bmp',
   webp: 'image/webp',
+  // Nunca e' tratado como pagina: o navegador o baixa como bytes.
+  xref: 'application/octet-stream',
 };
+
+// Assinatura do arquivo de referencia externa (a mesma de XREF_FILE_MAGIC no cad-io; a API so confere o inicio).
+export const XREF_FILE_MAGIC = 'CADWEB-XREF-FILE\n';
 
 // Tamanhos do cabecalho de imagem (DIB) de um BMP; so "BM" aceitaria qualquer texto que comeca assim.
 const BMP_DIB_SIZES: ReadonlySet<number> = new Set([12, 40, 52, 56, 64, 108, 124]);
@@ -60,6 +68,19 @@ export function detectAssetFormat(bytes: Uint8Array): AssetFormat | null {
     bytes[11] === 0x50
   )
     return 'webp';
+
+  if (bytes.length > XREF_FILE_MAGIC.length) {
+    let matches = true;
+
+    for (let index = 0; index < XREF_FILE_MAGIC.length; index += 1) {
+      if (bytes[index] !== XREF_FILE_MAGIC.charCodeAt(index)) {
+        matches = false;
+        break;
+      }
+    }
+
+    if (matches) return 'xref';
+  }
 
   return null;
 }

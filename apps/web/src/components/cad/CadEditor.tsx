@@ -33,7 +33,9 @@ import { CadSurveyDialogs } from "./CadSurveyDialogs";
 import { CadLayoutTabs } from "./CadLayoutTabs";
 import { CadTemplateDialog, type TemplateDialogMode } from "./CadTemplateDialog";
 import { CadImageFilesDialog } from "./CadImageFilesDialog";
+import { CadXrefDialog } from "./CadXrefDialog";
 import { useImageAssets } from "./useImageAssets";
+import { useXrefs } from "./useXrefs";
 import { imagesWithoutLocalFile } from "../../services/imageAvailability";
 
 type DisplayUnitInput = ConstructorParameters<typeof ChangeDisplayUnitCommand>[0];
@@ -74,6 +76,8 @@ export function CadEditor() {
   const collab = useCollaboration(cad);
   // Mantém os arquivos das imagens do desenho em dia com a nuvem (envia o que só este navegador tem, baixa o que falta).
   useImageAssets(cad);
+  // Lê as referências externas (nuvem e arquivos), avisa quando a origem muda e baixa os arquivos que faltam.
+  useXrefs(cad);
   // Com um desenho da nuvem aberto, salvar e commitar falam com o motor de sincronização ao vivo.
   const liveSync = collab?.live instanceof LiveSync ? collab.live : null;
   const liveControl = useMemo(() => (liveSync === null ? null : { save: () => liveSync.save(), whenSynced: () => liveSync.whenSynced() }), [liveSync]);
@@ -383,6 +387,8 @@ export function CadEditor() {
         onNewLayout={() => setLayoutDialog(true)}
         onInsertImage={handleInsertImageClick}
         onManageImages={() => setImagesDialog(true)}
+        onAttachXref={() => cad.openXrefDialog("attach")}
+        onManageXrefs={() => cad.openXrefDialog("manager")}
         onSurvey={(kind) => cad.openSurveyDialog(kind)}
         onMarkBreaklines={cad.markBreaklines}
         onRefreshAnnotations={cad.refreshAnnotations}
@@ -576,6 +582,7 @@ export function CadEditor() {
         }}
       />
       {imagesDialog && <CadImageFilesDialog cad={cad} onClose={() => setImagesDialog(false)} />}
+      {cad.xrefDialog !== null && <CadXrefDialog key={cad.xrefDialog} cad={cad} mode={cad.xrefDialog} onClose={cad.closeXrefDialog} />}
       {unitPrompt !== null && (
         <CadImportUnitDialog
           source={unitPrompt}

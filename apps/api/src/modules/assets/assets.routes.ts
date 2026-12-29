@@ -88,7 +88,7 @@ export function assetRoutes({ db, assets }: AppDeps): Router {
       const format = detectAssetFormat(body);
 
       if (format === null) {
-        throw new HttpError(415, 'UnsupportedMediaType', 'Formato de imagem nao aceito (use JPEG, PNG, GIF, BMP ou WebP)');
+        throw new HttpError(415, 'UnsupportedMediaType', 'Formato de arquivo nao aceito (imagens JPEG, PNG, GIF, BMP ou WebP, ou arquivo de referencia externa)');
       }
 
       const result = await saveDrawingAsset(db, {
@@ -102,7 +102,7 @@ export function assetRoutes({ db, assets }: AppDeps): Router {
       });
 
       if (result.status === 'quota_exceeded') {
-        throw new HttpError(413, 'QuotaExceeded', 'O limite de armazenamento de imagens da empresa foi atingido');
+        throw new HttpError(413, 'QuotaExceeded', 'O limite de armazenamento de arquivos da empresa foi atingido');
       }
 
       if (result.linked) {
