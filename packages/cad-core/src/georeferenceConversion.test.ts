@@ -16,6 +16,8 @@ import {
   type SurveyPointInput
 } from "./survey";
 import { planAnnotationRefresh } from "./annotations";
+import { entityBoundingBox } from "./spatial";
+import { dimensionPrimitives } from "./blocks";
 import type { CoordinateTableEntity, LevelMarkEntity } from "./annotations";
 import { levelMarkElevation } from "./annotations";
 
@@ -385,6 +387,97 @@ describe("DXF em UTM reais com giro e escala", () => {
     expect(circle.radius).toBeCloseTo(2, 9);
     expect(circle.center.x).toBeCloseTo(center.easting, 8);
     expect(-circle.center.y).toBeCloseTo(center.northing, 8);
+  });
+
+  it("cada tipo de entidade vai para o lugar certo (giro de 90° e escala 2, onde o centro da caixa acompanha a transformação)", () => {
+    const reference: GeoReference = { datum: "SIRGAS2000", zone: 23, hemisphere: "S", originEasting: 1000, originNorthing: 2000, rotation: Math.PI / 2, scale: 2 };
+    const entities: CadEntity[] = [
+      line("l", 10, 0, 40, -20),
+      { id: "pl", type: "polyline", layerId: "layer_0", points: [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: -10 }], closed: false },
+      { id: "re", type: "rectangle", layerId: "layer_0", x: 5, y: -15, width: 20, height: 10 },
+      { id: "ci", type: "circle", layerId: "layer_0", center: { x: 4, y: -3 }, radius: 3 },
+      { id: "ar", type: "arc", layerId: "layer_0", center: { x: 0, y: 0 }, radius: 5, startAngle: 0, endAngle: Math.PI / 2, clockwise: false },
+      { id: "el", type: "ellipse", layerId: "layer_0", center: { x: 20, y: -10 }, radiusX: 8, radiusY: 4, rotation: 0.3 },
+      { id: "sp", type: "spline", layerId: "layer_0", controlPoints: [{ x: 0, y: 0 }, { x: 5, y: -8 }, { x: 12, y: -3 }, { x: 20, y: -10 }], closed: false },
+      { id: "pt", type: "point", layerId: "layer_0", position: { x: 7, y: -2 }, elevation: 3 },
+      { id: "ha", type: "hatch", layerId: "layer_0", fill: "solid", loops: [{ points: [{ x: 50, y: 0 }, { x: 60, y: 0 }, { x: 60, y: -20 }, { x: 50, y: -20 }] }] },
+      { id: "im", type: "image", layerId: "layer_0", imageId: "img", origin: { x: 70, y: -2 }, u: { x: 1, y: 0 }, v: { x: 0, y: -1 }, width: 10, height: 8 },
+      { id: "tx", type: "text", layerId: "layer_0", position: { x: 9, y: -9 }, content: "ABC", height: 2, rotation: 0.4 },
+      {
+        id: "dm", type: "dimension", layerId: "layer_0", dimensionType: "linear",
+        definition: { firstPoint: { x: 0, y: 0 }, secondPoint: { x: 30, y: 0 }, dimensionLinePoint: { x: 15, y: -8 }, orientation: "horizontal" }
+      },
+      { id: "bk", type: "block", layerId: "layer_0", blockName: "B", position: { x: 12, y: -6 }, rotation: 0.2, scaleX: 1, scaleY: 1 }
+    ];
+    const document: CadDocument = { ...documentAt(reference, entities), blocks: [{ name: "B", basePoint: { x: 0, y: 0 }, entities: [line("bl", 0, 0, 4, 0)] }] };
+    const placed = translateDocumentToUtm(document);
+    // Desenho (x, y para baixo) → arquivo (E, −N), pela georreferência.
+    const toFile = (point: { x: number; y: number }) => {
+      const utm = modelToUtm(document, point)!;
+
+      return { x: utm.easting, y: -utm.northing };
+    };
+    const close = (actual: { x: number; y: number }, expected: { x: number; y: number }) => {
+      expect(actual.x).toBeCloseTo(expected.x, 6);
+      expect(actual.y).toBeCloseTo(expected.y, 6);
+    };
+    const find = (id: string) => placed.entities.find((entity) => entity.id === id)!;
+    // O centro da caixa de um objeto acompanha a transformação quando o giro é de 90° (caixas giram sem inchar).
+    const center = (entity: CadEntity, blocks?: CadDocument["blocks"]) => {
+      const box = entityBoundingBox(entity, blocks);
+
+      return { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
+    };
+
+    for (const original of document.entities) {
+      if (original.type === "dimension" || original.type === "text") {
+        continue;
+      }
+
+      close(center(find(original.id), placed.blocks), toFile(center(original, document.blocks)));
+    }
+
+    const circle = find("ci") as Extract<CadEntity, { type: "circle" }>;
+    const text = find("tx") as Extract<CadEntity, { type: "text" }>;
+    const block = find("bk") as Extract<CadEntity, { type: "block" }>;
+
+    expect(circle.radius).toBeCloseTo(6, 9);
+    close(text.position, toFile({ x: 9, y: -9 }));
+    expect(text.height).toBeCloseTo(4, 9);
+    // O ângulo do texto (mundo, Y para baixo) acompanha o giro do desenho (−90° no mundo).
+    expect(text.rotation!).toBeCloseTo(0.4 - Math.PI / 2, 9);
+    close(block.position, toFile({ x: 12, y: -6 }));
+    expect(block.scaleX).toBeCloseTo(2, 9);
+    expect(block.scaleY).toBeCloseTo(2, 9);
+    expect(block.rotation!).toBeCloseTo(0.2 - Math.PI / 2, 9);
+
+
+    // A cota deixa de ser cota (a medida horizontal e o valor mudam com o giro e a escala) e vira linhas, setas e texto
+    // com a mesma geometria: as linhas desenhadas ficam onde o giro e a escala as levam.
+    expect(placed.entities.some((entity) => entity.type === "dimension")).toBe(false);
+
+    const parts = placed.entities.filter((entity) => entity.id.startsWith("dm~"));
+    const original = dimensionPrimitives(document.entities.find((entity) => entity.id === "dm") as Extract<CadEntity, { type: "dimension" }>, document);
+    const boxCenter = (list: ReadonlyArray<CadEntity>) => {
+      const boxes = list.filter((entity) => entity.type === "line").map((entity) => entityBoundingBox(entity));
+
+      return {
+        x: (Math.min(...boxes.map((box) => box.minX)) + Math.max(...boxes.map((box) => box.maxX))) / 2,
+        y: (Math.min(...boxes.map((box) => box.minY)) + Math.max(...boxes.map((box) => box.maxY))) / 2
+      };
+    };
+
+    expect(parts.length).toBe(original.length);
+    expect(new Set(parts.map((part) => part.id)).size).toBe(parts.length);
+    close(boxCenter(parts), toFile(boxCenter(original)));
+    // Cada linha desenhada cresce com a escala 2 (a linha de cota, interrompida no texto, e as de chamada).
+    const lengthOf = (entity: CadEntity) => (entity.type === "line" ? Math.hypot(entity.end.x - entity.start.x, entity.end.y - entity.start.y) : 0);
+
+    original.forEach((part, index) => {
+      if (part.type === "line") {
+        expect(lengthOf(parts[index]!)).toBeCloseTo(2 * lengthOf(part), 6);
+      }
+    });
   });
 
   it("sem giro nem escala continua só deslocando; a cota de corte mantém o valor mesmo girada", () => {

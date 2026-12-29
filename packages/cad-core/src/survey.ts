@@ -33,7 +33,7 @@ import {
   type UtmCoordinate
 } from "@cad-web/cad-geometry";
 import { NO_PROGRESS, type ProgressReporter } from "./progress";
-import { transformEntityByMatrix } from "./blocks";
+import { dimensionPrimitives, transformEntityByMatrix } from "./blocks";
 import { moveEntity, rotateEntity, scaleEntity, type CadCommand, type CadDocument, type CadEntity, type CadLayer, type GeoReference, type PointEntity, type PolylineEntity, type SplineEntity, type TextEntity } from "./index";
 
 /**
@@ -265,21 +265,31 @@ function placeDocumentInUtm(document: CadDocument, reference: GeoReference, rota
   const displacement = { x: reference.originEasting / k, y: -reference.originNorthing / k };
   const matrix = multiplyMatrices(translationMatrix(displacement.x, displacement.y), multiplyMatrices(scaleMatrix(scale), rotationMatrix(worldRotation)));
   const origin = { x: 0, y: 0 };
-  const place = (entity: CadEntity): CadEntity => {
+  const place = (entity: CadEntity): CadEntity[] => {
     if (entity.type === "viewport") {
-      return entity;
+      return [entity];
+    }
+
+    // Girar ou mudar a escala não cabe numa cota (a medida horizontal/vertical e o valor mudam): ela vai desenhada em linhas,
+    // setas e texto na mesma geometria da tela, como acontece com as cotas dentro de um bloco girado.
+    if (entity.type === "dimension") {
+      return dimensionPrimitives(entity, document).flatMap((part, index) => {
+        const placed = transformEntityByMatrix(part, matrix);
+
+        return placed === null ? [] : [{ ...placed, id: `${entity.id}~${index + 1}` }];
+      });
     }
 
     const exact = transformEntityByMatrix(entity, matrix);
 
     if (exact !== null) {
-      return exact;
+      return [exact];
     }
 
     const turned = rotation === 0 ? entity : rotateEntity(entity, origin, worldRotation);
     const grown = scale === 1 ? turned : scaleEntity(turned, origin, scale);
 
-    return moveEntity(grown, displacement);
+    return [moveEntity(grown, displacement)];
   };
   const cos = Math.cos(worldRotation) * scale;
   const sin = Math.sin(worldRotation) * scale;
@@ -287,7 +297,7 @@ function placeDocumentInUtm(document: CadDocument, reference: GeoReference, rota
 
   return {
     ...document,
-    entities: document.entities.map(place),
+    entities: document.entities.flatMap(place),
     ...(document.layouts !== undefined
       ? {
           layouts: document.layouts.map((layout) => ({
