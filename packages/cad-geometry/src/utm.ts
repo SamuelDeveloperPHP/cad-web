@@ -1,16 +1,25 @@
 /**
  * Projeção UTM (Transversa de Mercator) pela série de Krüger de 6ª ordem (erro < 1 mm na zona),
- * com os elipsoides dos data usados no Brasil. Não há transformação de datum (SAD69 → SIRGAS 2000 etc.):
- * cada datum usa só o seu elipsoide.
+ * com os elipsoides dos data usados no Brasil. Cada datum usa só o seu elipsoide: a passagem de um
+ * datum para outro (SAD 69 → SIRGAS 2000 etc.) fica em `datum.ts`.
  */
 
-export type GeodeticDatum = "SIRGAS2000" | "WGS84" | "SAD69";
+export type GeodeticDatum = "SIRGAS2000" | "WGS84" | "SAD69" | "SAD69_96" | "CORREGO_ALEGRE";
 
-export const GEODETIC_DATUMS: Readonly<Record<GeodeticDatum, Readonly<{ label: string; a: number; invF: number }>>> = {
-  SIRGAS2000: { label: "SIRGAS 2000 (GRS80)", a: 6378137, invF: 298.257222101 },
-  WGS84: { label: "WGS 84", a: 6378137, invF: 298.257223563 },
-  SAD69: { label: "SAD 69 (GRS67)", a: 6378160, invF: 298.25 }
+export const GEODETIC_DATUMS: Readonly<Record<GeodeticDatum, Readonly<{ label: string; a: number; invF: number; epsg: number }>>> = {
+  SIRGAS2000: { label: "SIRGAS 2000 (GRS80)", a: 6378137, invF: 298.257222101, epsg: 4674 },
+  WGS84: { label: "WGS 84", a: 6378137, invF: 298.257223563, epsg: 4326 },
+  SAD69: { label: "SAD 69 (GRS67)", a: 6378160, invF: 298.25, epsg: 4618 },
+  SAD69_96: { label: "SAD 69 (realização 1996)", a: 6378160, invF: 298.25, epsg: 5527 },
+  CORREGO_ALEGRE: { label: "Córrego Alegre 1970-72 (Internacional 1924)", a: 6378388, invF: 297, epsg: 4225 }
 };
+
+/** Identificadores dos data conhecidos, na ordem em que aparecem nas listas. */
+export const GEODETIC_DATUM_IDS = Object.keys(GEODETIC_DATUMS) as GeodeticDatum[];
+
+export function isGeodeticDatum(value: unknown): value is GeodeticDatum {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(GEODETIC_DATUMS, value);
+}
 
 export type UtmCoordinate = Readonly<{
   zone: number;
@@ -81,8 +90,12 @@ function constants(datum: GeodeticDatum) {
 const toRadians = (degrees: number): number => (degrees * Math.PI) / 180;
 const toDegrees = (radians: number): number => (radians * 180) / Math.PI;
 
-/** Latitude/longitude (graus) → UTM. `zone` força um fuso; por padrão usa o da longitude. */
-export function latLonToUtm(point: LatLon, datum: GeodeticDatum = "SIRGAS2000", zone?: number): UtmCoordinate {
+/**
+ * Latitude/longitude (graus) → UTM. `zone` força um fuso; por padrão usa o da longitude.
+ * `forcedHemisphere` mantém a convenção do hemisfério (norte sem constante, sul com 10 000 000 m) mesmo quando o ponto
+ * cai do outro lado do Equador, como num levantamento que atravessa a linha.
+ */
+export function latLonToUtm(point: LatLon, datum: GeodeticDatum = "SIRGAS2000", zone?: number, forcedHemisphere?: "N" | "S"): UtmCoordinate {
   const { n, aHat, alpha } = constants(datum);
   const usedZone = zone ?? utmZoneForLongitude(point.longitude);
   const phi = toRadians(point.latitude);
@@ -98,7 +111,7 @@ export function latLonToUtm(point: LatLon, datum: GeodeticDatum = "SIRGAS2000", 
     sumEta += alpha[j - 1]! * Math.cos(2 * j * xi) * Math.sinh(2 * j * eta);
   }
 
-  const hemisphere = point.latitude >= 0 ? "N" : "S";
+  const hemisphere = forcedHemisphere ?? (point.latitude >= 0 ? "N" : "S");
 
   return {
     zone: usedZone,

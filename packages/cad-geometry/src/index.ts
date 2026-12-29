@@ -41,6 +41,8 @@ export * from "./hatchBoundary";
 export * from "./tin";
 export * from "./contours";
 export * from "./utm";
+export * from "./ntv2";
+export * from "./datum";
 export * from "./tinBreaklines";
 export * from "./alignment";
 export * from "./alignmentCurves";
