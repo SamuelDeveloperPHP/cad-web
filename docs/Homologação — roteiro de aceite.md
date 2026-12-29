@@ -45,6 +45,14 @@ um feita no AutoCAD e **uma medida conhecida** de cada desenho (ex.: um vão de 
 | 1.11 | Exportar DXF (R2018) e abrir no AutoCAD | Abre sem erro, com camadas, blocos e cotas | | |
 | 1.12 | Desenho grande: pan, zoom e seleção | Sem travar de modo a atrapalhar | | |
 | 1.13 | Cálculo pesado (curvas de nível de um levantamento grande, volume entre superfícies): iniciar, mexer no desenho durante o cálculo e usar **Cancelar cálculo** | Barra de andamento com a etapa; o editor responde; cancelar não grava nada e dá para recalcular | | |
+| 1.14 | Inserir uma imagem raster (JPG/PNG) na planta, recortar, mover e salvar; reabrir o desenho | A imagem volta no lugar, com o recorte; no PDF e no SVG aparece (o DXF com imagem sai num `.zip` com os arquivos) | | |
+| 1.15 | Importar um DWG/DXF que tem imagens: escolher os arquivos pedidos (ou seguir sem eles) e abrir **Imagens do desenho** | Os arquivos escolhidos casam pelo nome; os que faltam ficam listados e saem como moldura | | |
+| 1.16 | Texto fora do latim básico no PDF (acentos, grego, símbolos; se houver, árabe ou chinês) | Sem "?" onde há glifo; árabe e CJK saem como imagem (não selecionável) | | |
+| 1.17 | Referência externa (`XREF`/`XATTACH`): anexar um desenho da nuvem e um arquivo; mudar a camada na referência e usar **Recarregar**; `XCLIP` num trecho | Camadas `NOME\|camada`, aviso de mudança, recorte e PDF conferem; **Incorporar** e **Desanexar** com um desfazer; exportar DXF e abrir no AutoCAD mantém a referência ou incorpora, como escolhido | | |
+| 1.18 | Chamada múltipla (`MLEADER`/`CHAMADA`) com duas linhas de chamada e, em outra, com um bloco; editar o texto por duplo clique e pelo painel | Seta, linha reta ou spline, moldura e ancoragem como no AutoCAD; mover o texto leva a chamada junto; desfazer volta | | |
+| 1.19 | Tabela em grade (`TABLE`, aba Anotar → Tabela): colar uma planilha do Excel, mesclar células, inserir linha e coluna, **Ajustar colunas ao texto** e baixar o CSV | O quadro (de esquadrias, de áreas, lista de peças) confere com a planilha; um desfazer por edição; CSV abre no Excel com acentos | | |
+| 1.20 | Abrir no AutoCAD o DXF R2018 exportado com chamada e tabela | Aparecem como **bloco** com o desenho idêntico ao da tela (esperado: o AutoCAD não recebe `MULTILEADER`/`ACAD_TABLE` nativos); reabrir o mesmo DXF no CAD-WEB devolve objetos editáveis | | |
+| 1.21 | Importar um DWG/DXF **do AutoCAD** que tenha `MLEADER` e/ou `ACAD_TABLE` | Viram chamada e tabela editáveis; **anotar toda diferença** (fonte, borda, cor, posição do texto): a leitura nativa nunca foi conferida com arquivo real | | |
 
 ## 2. Civil e arquitetura
 
@@ -76,6 +84,9 @@ um feita no AutoCAD e **uma medida conhecida** de cada desenho (ex.: um vão de 
 | 3.9 | Volume entre dois levantamentos (`VOLSUP`) | Corte e aterro conferem com o Civil 3D (anotar o valor) | | |
 | 3.10 | Plataforma de terraplanagem (`PLATAFORMA`) com talude e bermas | Linhas de pé e crista, volumes e saldo conferem com o cálculo do projetista ou do Civil 3D (anotar o valor) | | |
 | 3.11 | Curva de transição em espiral (`TRANSICAO`), superelevação e superlargura (`SUPERELEVACAO`) | Estacas TS/SC/CS/ST, rampas e larguras conferem com a norma do órgão contratante (**nenhuma tabela de norma vem embutida**) | | |
+| 3.12 | Converter o desenho entre datums (`CONVERTERDATUM`, ex.: SAD 69 → SIRGAS 2000) e importar/exportar pontos num sistema diferente do desenho | Coordenadas de um marco conhecido conferem com a ferramenta oficial do IBGE (diferença aceitável anotada; **as translações valem ≈ 5 m**); se a empresa tiver a grade NTv2 do IBGE, carregá-la e anotar a diferença | | |
+| 3.13 | Poligonal fechada de um lote (`POLIGONAL`): digitar ou colar a planilha da caderneta, ver erro angular e linear, precisão 1:N, ajuste e área | Fechamento, ajuste e área conferem com o programa de topografia da empresa (anotar o valor) | | |
+| 3.14 | Gerar o memorial descritivo (`MEMORIAL`) do mesmo lote e a planilha de coordenadas | O texto é aceito pelo cartório ou pela prefeitura **da cidade da obra** (a redação varia: anotar o que mudou); desenho do perímetro, rótulos e quadro de coordenadas legíveis | | |
 
 ## 4. Elétrica
 
@@ -132,8 +143,13 @@ um feita no AutoCAD e **uma medida conhecida** de cada desenho (ex.: um vão de 
 
 ## Não registrar como defeito (limites já conhecidos)
 
-- DWG é só leitura; imagens raster não são lidas; fonte do PDF só latina.
-- Sem transformação entre datums; sem tabelas de norma embutidas (superelevação, superlargura); um pivô de superelevação por alinhamento.
+- DWG é só leitura (não grava); DXF/DWG só trazem o **caminho** das imagens (o app pede os arquivos ao importar); só JPEG, PNG, GIF, BMP e WebP (TIFF e afins viram moldura); importar SVG não restaura os pixels das imagens.
+- No PDF, o trecho em imagem (árabe, hebraico, CJK, emoji) não é selecionável e tem uma cor só; a fonte embutida é só a DejaVu Sans.
+- Datums: só SIRGAS 2000, WGS 84, SAD 69, SAD 69/96 e Córrego Alegre, com translações (≈ 5 m); a grade real do IBGE não foi conferida; sem altura elipsoidal nem datum vertical; converter o desenho é uma semelhança (erro até 1 cm em 1 km).
+- Poligonal: sem ajuste por mínimos quadrados e **sem planilha SIGEF/INCRA**; azimutes da quadrícula UTM e distâncias no plano da projeção (sem redução ao elipsoide); tolerâncias informadas por quem usa; o desenho gerado é estático (atualiza ao salvar de novo); o texto do memorial editado à mão vale só para copiar e baixar.
+- Sem tabelas de norma embutidas (superelevação, superlargura); um pivô de superelevação por alinhamento.
+- Referências externas: sem REFEDIT (editar a referência no lugar); XCLIP sem inverso nem profundidade; o `SPATIAL_FILTER` do XCLIP só foi conferido com o `ezdxf`; referências aninhadas num DXF/DWG importado ficam "faltando" até os arquivos serem escolhidos.
+- Chamadas e tabelas: o DXF **não** grava `MULTILEADER` nem `ACAD_TABLE` (saem como bloco com o desenho exato; só o CAD-WEB reabre editável); sem `MLEADERALIGN`/`MLEADERCOLLECT`; o texto interno do MTEXT de uma chamada importada vira texto simples; a tabela importada simplifica a formatação.
 - Edição do modelo através da janela de layout só com a janela sem giro; o DXF não grava layouts no formato R12.
 - Com várias instâncias da API, uma edição já confirmada e ainda não gravada (até 10 s) se perde se a instância dona do desenho cair de repente; o Redis é ponto único.
 - Em desenhos enormes, o cálculo no Worker copia o documento para ele (custa memória antes de começar).
