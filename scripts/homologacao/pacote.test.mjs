@@ -171,6 +171,9 @@ describe("montagem do pacote", () => {
 
     assert.ok(text.includes("https://homolog.exemplo.local"));
     assert.ok(text.includes("05/03/2026"));
+    assert.ok(text.includes('$env:E2E_BASE_URL="https://homolog.exemplo.local"'), "o comando da conferência automática usa o endereço informado");
+    assert.ok(!files.get(`${PACOTE}/LEIA-ME.md`).includes("endereco-do-ambiente"));
+    assert.ok(buildPackage(markdown, { now }).get(`${PACOTE}/LEIA-ME.md`).includes("https://endereco-do-ambiente"), "sem endereço, o comando traz o marcador");
     assert.ok(text.includes("**Impeditivo**"));
     assert.ok(text.includes("DWG é só leitura"));
     assert.ok(text.includes("`02-topografia.csv`"));
