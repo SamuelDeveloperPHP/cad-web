@@ -13,6 +13,7 @@ import {
   hatchSeedPoint,
   isAttributeDefinition,
   isClippedViewport,
+  isUsableClip,
   resolveDimensionStyle,
   viewportBoundingBox,
   viewportOutline,
@@ -26,6 +27,7 @@ import {
   type CadImageDefinition,
   type CadLayer,
   type CadLayout,
+  type CadXrefDefinition,
   type ImageEntity,
   type DimensionEntity,
   type DimensionStyle,
@@ -33,6 +35,7 @@ import {
   type TextEntity,
   type ViewportEntity
 } from "@cad-web/cad-core";
+import { xrefFileName } from "./dxfXref";
 import { pointLabelTexts } from "@cad-web/cad-core";
 import {
   arcVisualAngles,
@@ -84,6 +87,9 @@ export type DxfExportOptions = Readonly<{
   // Caminho que cada IMAGEDEF grava para o arquivo de imagem. Sem ele: o nome do arquivo (a imagem fica ao lado do DXF)
   // e, para uma imagem sem arquivo, o caminho original que o desenho guardava.
   imagePath?: (definition: CadImageDefinition) => string;
+  // Caminho que o bloco de cada referência externa (XREF) grava. Sem ele: o caminho original do arquivo ou o nome dele
+  // (a referência fica ao lado do DXF); uma referência da nuvem vira "<nome>.dxf".
+  xrefPath?: (xref: CadXrefDefinition) => string;
 }>;
 
 export type DxfExportReport = Readonly<{
@@ -377,6 +383,13 @@ function fontFamilyOf(entity: TextEntity): string {
 // Exportador
 // ------------------------------------------------------------------------------------------------
 
+// Alguma inserção (no desenho, nos layouts ou dentro de blocos) tem recorte ligado?
+function hasBlockClips(document: CadDocument): boolean {
+  const clipped = (entities: ReadonlyArray<CadEntity>) => entities.some((entity) => entity.type === "block" && entity.clipOff !== true && isUsableClip(entity.clip));
+
+  return clipped(document.entities) || (document.layouts ?? []).some((layout) => clipped(layout.entities)) || (document.blocks ?? []).some((block) => clipped(block.entities));
+}
+
 class DxfExporter {
   private readonly modern: boolean;
   private readonly p: Prepared;
@@ -393,7 +406,11 @@ class DxfExporter {
   // Arquivos de imagem gravados: o IMAGEDEF de cada definição (handle sob demanda, antes do OBJECTS) e os reatores.
   private readonly imageFiles = new Map<string, Readonly<{ handle: string; definition: CadImageDefinition; entityHandles: string[]; reactors: string[]; width: number; height: number }>>();
   private readonly imagePathOf: (definition: CadImageDefinition) => string;
+  private readonly xrefPathOf: (xref: CadXrefDefinition) => string;
   private readonly hasImages: boolean;
+  // Há inserções recortadas (XCLIP): o SPATIAL_FILTER precisa da classe e dos dicionários de cada uma.
+  private readonly hasClips: boolean;
+  private readonly clipFilters: Array<Readonly<{ insert: string; extension: string; filterDictionary: string; filter: string; points: ReadonlyArray<Point2D>; inverse: ReadonlyArray<number>; forward: ReadonlyArray<number> }>> = [];
   private readonly frameVisible: boolean;
 
   constructor(private readonly document: CadDocument, options: DxfExportOptions) {
@@ -407,6 +424,8 @@ class DxfExporter {
     this.hasImages = images.length > 0;
     // O quadro das imagens é uma variável do desenho (RASTERVARIABLES): oculto só quando nenhuma imagem o mostra.
     this.frameVisible = images.some((image) => image.showFrame !== false);
+    this.xrefPathOf = options.xrefPath ?? ((xref) => (xref.source.kind === "file" ? xref.source.path ?? xref.source.fileName : `${xrefFileName(xref.source.name).replace(/\.[^.]*$/, "") || xref.name}.dxf`));
+    this.hasClips = hasBlockClips(document);
     this.imagePathOf = options.imagePath ?? ((definition) => (definition.hash === undefined ? definition.path ?? definition.name : definition.name));
   }
 
@@ -480,6 +499,12 @@ class DxfExporter {
       const safe = this.cleanName(block.name.replace(/^\*+/, ""), "Block");
       blockNames.set(block.name, uniqueName(safe, usedBlockNames));
       blockRecords.set(block.name, reserve());
+    }
+
+    // Referências externas: um bloco sem entidades por referência (flag 4 e o caminho do arquivo).
+    for (const xref of document.xrefs ?? []) {
+      blockNames.set(xref.name, uniqueName(this.cleanName(xref.name, "Xref"), usedBlockNames));
+      blockRecords.set(xref.name, reserve());
     }
 
     // Layouts: nomes únicos e válidos ("Model" é o espaço modelo) e um bloco `*Paper_Space` por layout.
@@ -768,10 +793,18 @@ class DxfExporter {
   }
 
   // Cabeçalho comum das entidades: tipo, handle, proprietário, camada, tipo de linha e cor.
-  private begin(type: string, owner: string, layer: string, look: Look | undefined): void {
+  private begin(type: string, owner: string, layer: string, look: Look | undefined, extension?: string): void {
     this.g(0, type);
     this.lastHandle = this.handle();
     this.g(5, this.lastHandle);
+
+    // Dicionário de extensão da entidade (onde fica o filtro espacial do recorte).
+    if (extension !== undefined) {
+      this.g(102, "{ACAD_XDICTIONARY");
+      this.g(360, extension);
+      this.g(102, "}");
+    }
+
     this.g(330, owner);
     this.g(100, "AcDbEntity");
 
@@ -926,11 +959,15 @@ class DxfExporter {
       classes.push(["IMAGE", "AcDbRasterImage", 2175, 1], ["IMAGEDEF", "AcDbRasterImageDef", 0, 0], ["IMAGEDEF_REACTOR", "AcDbRasterImageDefReactor", 1, 0], ["RASTERVARIABLES", "AcDbRasterVariables", 0, 0]);
     }
 
+    if (this.hasClips) {
+      classes.push(["SPATIAL_FILTER", "AcDbSpatialFilter", 0, 0]);
+    }
+
     for (const [name, className, flags, isEntity] of classes) {
       this.g(0, "CLASS");
       this.g(1, name);
       this.g(2, className);
-      this.g(3, name === "ACDBDICTIONARYWDFLT" || name === "ACDBPLACEHOLDER" || name === "LAYOUT" ? "ObjectDBX Classes" : "ISM");
+      this.g(3, name === "ACDBDICTIONARYWDFLT" || name === "ACDBPLACEHOLDER" || name === "LAYOUT" || name === "SPATIAL_FILTER" ? "ObjectDBX Classes" : "ISM");
       this.g(90, flags);
       this.g(91, 0);
       this.g(280, 0);
@@ -1199,7 +1236,7 @@ class DxfExporter {
 
   // ---- blocos ----
 
-  private blockHeader(name: string, record: string, flags: number, base: Point2D): void {
+  private blockHeader(name: string, record: string, flags: number, base: Point2D, path = ""): void {
     this.g(0, "BLOCK");
     this.g(5, this.handle());
     this.g(330, record);
@@ -1210,7 +1247,7 @@ class DxfExporter {
     this.g(70, flags);
     this.point(10, base);
     this.nm(3, name);
-    this.g(1, "");
+    this.s(1, path);
   }
 
   private blockFooter(record: string): void {
@@ -1281,6 +1318,14 @@ class DxfExporter {
         yield* this.maybeFlush();
       }
 
+      this.blockFooter(record);
+    }
+
+    // Referências externas: o bloco só leva o caminho; o AutoCAD carrega o arquivo ao abrir.
+    for (const xref of this.document.xrefs ?? []) {
+      const record = this.p.blockRecords.get(xref.name)!;
+
+      this.blockHeader(this.p.blockNames.get(xref.name)!, record, xref.overlay === true ? 12 : 4, { x: 0, y: 0 }, this.xrefPathOf(xref));
       this.blockFooter(record);
     }
 
@@ -1607,16 +1652,24 @@ class DxfExporter {
         // Os atributos constantes são desenhados pela própria definição; os demais ganham um ATTRIB por inserção.
         const attributes = definition === undefined ? [] : attributeDefinitions(definition.entities).filter((item) => item.attribute.constant !== true);
 
-        this.begin("INSERT", owner, layer, look);
+        // A definição está na unidade de saída; no espaço papel (mm) a inserção a devolve ao tamanho em mm.
+        const unitFactor = this.inPaper ? this.p.scale : 1;
+        const clip = definition === undefined ? null : this.clipFilterOf(entity, definition, unitFactor);
+        const extension = clip === null ? undefined : this.handle();
+
+        this.begin("INSERT", owner, layer, look, extension);
         const insertHandle = this.lastHandle;
+
+        if (clip !== null && extension !== undefined) {
+          this.clipFilters.push({ insert: insertHandle, extension, filterDictionary: this.handle(), filter: this.handle(), ...clip });
+        }
+
         this.g(100, "AcDbBlockReference");
 
         if (attributes.length > 0) {
           this.g(66, 1);
         }
 
-        // A definição está na unidade de saída; no espaço papel (mm) a inserção a devolve ao tamanho em mm.
-        const unitFactor = this.inPaper ? this.p.scale : 1;
         this.nm(2, name);
         this.point(10, entity.position);
         this.gn(41, (entity.scaleX ?? 1) * unitFactor);
@@ -1639,6 +1692,60 @@ class DxfExporter {
       default:
         return reject("unsupported type");
     }
+  }
+
+  /**
+   * Filtro espacial (XCLIP) de uma inserção: os pontos do recorte na definição do bloco (espaço do DXF) e as matrizes de
+   * 4 × 3 (em colunas, translação por último) que ligam o desenho ao bloco — a inversa da transformação da inserção e a
+   * própria transformação. null quando a inserção não tem recorte ligado ou a transformação não tem inversa.
+   */
+  private clipFilterOf(entity: BlockReferenceEntity, definition: BlockDefinition, unitFactor: number): Readonly<{ points: ReadonlyArray<Point2D>; inverse: ReadonlyArray<number>; forward: ReadonlyArray<number> }> | null {
+    const clip = entity.clip;
+
+    if (!isUsableClip(clip) || entity.clipOff === true) {
+      return null;
+    }
+
+    // A definição está sempre na unidade e na orientação do espaço modelo.
+    const scale = this.p.scale;
+    const toDefinition = (point: Point2D): Point2D => ({ x: point.x / scale, y: -point.y / scale });
+    const base = toDefinition(definition.basePoint);
+    const sx = (entity.scaleX ?? 1) * unitFactor;
+    const sy = (entity.scaleY ?? 1) * unitFactor;
+    const angle = (worldRadiansToVisualDegrees(entity.rotation ?? 0) * Math.PI) / 180;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const l00 = cos * sx;
+    const l01 = -sin * sy;
+    const l10 = sin * sx;
+    const l11 = cos * sy;
+    const determinant = l00 * l11 - l01 * l10;
+
+    if (!Number.isFinite(determinant) || Math.abs(determinant) < 1e-12 || !clip.every(finitePoint)) {
+      return null;
+    }
+
+    const tx = this.x(entity.position.x) - (l00 * base.x + l01 * base.y);
+    const ty = this.y(entity.position.y) - (l10 * base.x + l11 * base.y);
+    const i00 = l11 / determinant;
+    const i01 = -l01 / determinant;
+    const i10 = -l10 / determinant;
+    const i11 = l00 / determinant;
+    const points = clip.map(toDefinition);
+    const xs = points.map((point) => point.x);
+    const ys = points.map((point) => point.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const rectangular = points.length === 4 && points.every((point) => (Math.abs(point.x - minX) < 1e-9 || Math.abs(point.x - maxX) < 1e-9) && (Math.abs(point.y - minY) < 1e-9 || Math.abs(point.y - maxY) < 1e-9));
+
+    return {
+      // O retângulo vai como o AutoCAD o grava: dois cantos opostos.
+      points: rectangular ? [{ x: minX, y: minY }, { x: maxX, y: maxY }] : points,
+      inverse: [i00, i10, 0, i01, i11, 0, 0, 0, 1 / unitFactor, -(i00 * tx + i01 * ty), -(i10 * tx + i11 * ty), 0],
+      forward: [l00, l10, 0, l01, l11, 0, 0, 0, unitFactor, tx, ty, 0]
+    };
   }
 
   /**
@@ -2358,6 +2465,60 @@ class DxfExporter {
           this.g(90, 2);
           this.g(330, file.entityHandles[index]!);
         });
+      }
+    }
+
+    // Recortes (XCLIP): por inserção, o dicionário de extensão (ACAD_FILTER), o dicionário do filtro (SPATIAL) e o filtro.
+    for (const clip of this.clipFilters) {
+      this.g(0, "DICTIONARY");
+      this.g(5, clip.extension);
+      this.g(102, "{ACAD_REACTORS");
+      this.g(330, clip.insert);
+      this.g(102, "}");
+      this.g(330, clip.insert);
+      this.g(100, "AcDbDictionary");
+      this.g(281, 1);
+      this.g(3, "ACAD_FILTER");
+      this.g(360, clip.filterDictionary);
+
+      this.g(0, "DICTIONARY");
+      this.g(5, clip.filterDictionary);
+      this.g(102, "{ACAD_REACTORS");
+      this.g(330, clip.extension);
+      this.g(102, "}");
+      this.g(330, clip.extension);
+      this.g(100, "AcDbDictionary");
+      this.g(281, 1);
+      this.g(3, "SPATIAL");
+      this.g(360, clip.filter);
+
+      this.g(0, "SPATIAL_FILTER");
+      this.g(5, clip.filter);
+      this.g(102, "{ACAD_REACTORS");
+      this.g(330, clip.filterDictionary);
+      this.g(102, "}");
+      this.g(330, clip.filterDictionary);
+      this.g(100, "AcDbFilter");
+      this.g(100, "AcDbSpatialFilter");
+      this.g(70, clip.points.length);
+
+      for (const point of clip.points) {
+        this.gn(10, point.x);
+        this.gn(20, point.y);
+      }
+
+      this.gn(210, 0); this.gn(220, 0); this.gn(230, 1);
+      this.gn(11, 0); this.gn(21, 0); this.gn(31, 0);
+      this.g(71, 1);
+      this.g(72, 0);
+      this.g(73, 0);
+
+      for (const value of clip.inverse) {
+        this.gn(40, value);
+      }
+
+      for (const value of clip.forward) {
+        this.gn(40, value);
       }
     }
 

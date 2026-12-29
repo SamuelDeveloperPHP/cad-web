@@ -33,6 +33,8 @@ export type XrefSource =
     kind: "file";
     // Nome do arquivo (sem pasta), como o DXF/DWG o guardava.
     fileName: string;
+    // Caminho original do DXF/DWG (só informativo, para a pessoa achar o arquivo).
+    path?: string;
     // SHA-256 do conteúdo guardado no repositório de arquivos; ausente = ainda não fornecido ("faltando").
     hash?: string;
   }>;

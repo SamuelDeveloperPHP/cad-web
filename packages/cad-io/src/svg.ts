@@ -154,6 +154,7 @@ export function* createSvgExportChunks(
         ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
         ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {}),
         ...(document.images !== undefined && document.images.length > 0 ? { images: document.images } : {}),
+        ...(document.xrefs !== undefined && document.xrefs.length > 0 ? { xrefs: document.xrefs } : {}),
         ...(document.layouts !== undefined && document.layouts.length > 0 ? { layouts: document.layouts } : {})
       }))}"`
     : "";
