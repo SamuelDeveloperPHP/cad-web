@@ -127,7 +127,7 @@ export interface CloudDrawingInfo {
 
 export type XrefDialogMode = "manager" | "attach";
 
-export type SurveyDialogKind = "georeference" | "convertGeoreference" | "import" | "surface" | "alignment" | "volumes" | "coordinates" | "surfaceVolume" | "terrain" | "exportPoints" | "platform" | "curves" | "superelevation";
+export type SurveyDialogKind = "georeference" | "convertGeoreference" | "import" | "surface" | "alignment" | "volumes" | "coordinates" | "surfaceVolume" | "terrain" | "exportPoints" | "platform" | "curves" | "superelevation" | "traverse";
 
 export type AttributeDialog =
   | Readonly<{ kind: "values"; request: AttributeValuesRequest }>
@@ -2200,6 +2200,7 @@ export function useCadStore(): CadStore {
         superelevacao: "superelevation", "superelevação": "superelevation", superlargura: "superelevation", super: "superelevation",
         volsup: "surfaceVolume", volumesuperficies: "surfaceVolume", volumeentresuperficies: "surfaceVolume", superficiesvolume: "surfaceVolume", terrenoterreno: "surfaceVolume",
         tabela: "coordinates", tabelacoord: "coordinates", tabcoord: "coordinates", coordenadas: "coordinates", tabeladecoordenadas: "coordinates",
+        poligonal: "traverse", poligonais: "traverse", memorial: "traverse", memorialdescritivo: "traverse", traverse: "traverse", levantamentopoligonal: "traverse",
         plataforma: "platform", plat: "platform", terraplanagem: "platform", platform: "platform", pad: "platform", terreno: "terrain", camadasterreno: "terrain", terrenodascotas: "terrain", exportarpontos: "exportPoints", pontoscsv: "exportPoints"
       };
       const surveyKind = surveyCommands[normalizedCommand];

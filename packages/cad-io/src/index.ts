@@ -15,6 +15,7 @@ export * from "./roadwayReport";
 export * from "./surfaceVolumeReport";
 export * from "./platformReport";
 export * from "./traverseReport";
+export * from "./traverseImport";
 export * from "./coordinateReport";
 
 /**
