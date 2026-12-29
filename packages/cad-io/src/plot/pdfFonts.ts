@@ -45,6 +45,20 @@ const WIN_ANSI_HIGH: ReadonlyMap<string, number> = new Map([
   ["–", 0x96], ["—", 0x97], ["˜", 0x98], ["™", 0x99], ["š", 0x9a], ["›", 0x9b], ["œ", 0x9c], ["ž", 0x9e], ["Ÿ", 0x9f]
 ]);
 
+/** Caracteres que não ocupam espaço nem têm glifo: controles, marcas de direção, juntador de largura zero, seletores de variação e hífen opcional. */
+export function isIgnorableCharacter(codePoint: number): boolean {
+  return (
+    (codePoint < 0x20 && codePoint !== 0x09) ||
+    (codePoint >= 0x7f && codePoint < 0xa0) ||
+    (codePoint >= 0x200b && codePoint <= 0x200f) ||
+    (codePoint >= 0x202a && codePoint <= 0x202e) ||
+    (codePoint >= 0x2060 && codePoint <= 0x2064) ||
+    (codePoint >= 0xfe00 && codePoint <= 0xfe0f) ||
+    codePoint === 0xfeff ||
+    codePoint === 0xad
+  );
+}
+
 /** Byte WinAnsi de um caractere; `null` se a fonte padrão não o tem (vira "?" no texto). */
 export function winAnsiByte(character: string): number | null {
   const code = character.codePointAt(0)!;
@@ -65,6 +79,10 @@ export function encodeWinAnsi(text: string): Readonly<{ bytes: Uint8Array; missi
       continue;
     }
 
+    if (isIgnorableCharacter(character.codePointAt(0)!)) {
+      continue;
+    }
+
     const byte = winAnsiByte(character);
 
     if (byte === null) {
@@ -76,6 +94,17 @@ export function encodeWinAnsi(text: string): Readonly<{ bytes: Uint8Array; missi
   }
 
   return { bytes: Uint8Array.from(bytes), missing };
+}
+
+/** O texto cabe todo nas fontes padrão do PDF (WinAnsi)? Controles e marcas invisíveis não contam. */
+export function isWinAnsiText(text: string): boolean {
+  for (const character of text) {
+    if (character !== "\t" && !isIgnorableCharacter(character.codePointAt(0)!) && winAnsiByte(character) === null) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 // Larguras da Helvetica (AFM padrão, 1/1000 em) dos caracteres 32 a 126.
@@ -128,7 +157,7 @@ export function pdfTextWidthEm(text: string, font: PdfFontName): number {
   let units = 0;
 
   for (const character of text) {
-    units += character === "\t" ? 4 * 278 : helveticaWidth(character);
+    units += character === "\t" ? 4 * 278 : isIgnorableCharacter(character.codePointAt(0)!) ? 0 : helveticaWidth(character);
   }
 
   const family = font.startsWith("Times") ? 0.9 : 1;

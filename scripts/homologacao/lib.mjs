@@ -1,6 +1,7 @@
 // Conferência em lote dos desenhos reais da empresa: abre cada DXF/DWG como o editor abre, faz as idas e voltas
 // (formato nativo e DXF), gera o PDF para comparar com o AutoCAD e escreve um relatório. Tudo local.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { createPlotPdf, createDxfExport, parseCadDocument, parseDxfDocumentWithReport, serializeCadDocument } from "@cad-web/cad-io";
 import { convertDwgToDxf, isDwg } from "@cad-web/cad-dwg";
@@ -115,6 +116,8 @@ export async function checkDrawing(bytes, { unit, pdf = true } = {}) {
       await step("gerar PDF", async () => {
         const plot = await createPlotPdf(document, {
           area: { kind: "extents" },
+          // As mesmas fontes que o app embute (latim estendido, grego, cirílico e símbolos); árabe, hebraico e CJK só saem como imagem no navegador.
+          fonts: (style) => readFile(fileURLToPath(new URL(`../../apps/web/public/fonts/${style === "bold" ? "dejavu-sans-bold" : "dejavu-sans"}.ttf`, import.meta.url))),
           layout: { paper: { format: "A1", orientation: "auto" }, scale: { kind: "fit" }, marginMm: 10, center: true, tile: false }
         });
         result.pdf = plot.bytes;

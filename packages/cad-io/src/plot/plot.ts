@@ -1,6 +1,7 @@
 import { collectImageEntities, findLayout, imageAdjustments, imageDefinitionOf, viewportAnchor, viewportAsPolyline, viewportModelWindow, viewportOutline, viewportPaperPerUnit, type CadDocument, type CadImageDefinition, type ViewportEntity } from "@cad-web/cad-core";
 import { PdfDocument, type PdfImageData, type PdfPage } from "./pdfWriter";
 import { PagePainter, plotImageKey } from "./plotEntities";
+import { PlotTextResources, type PlotFontProvider, type PlotTextRasterProvider } from "./plotText";
 import { DEFAULT_PLOT_LAYOUT, planPlot, type PlotArea, type PlotLayout, type PlotPage } from "./plotPages";
 import { DEFAULT_PLOT_STYLE, type PlotStyle } from "./plotStyle";
 
@@ -21,6 +22,11 @@ export type PlotOptions = Readonly<{
   creationDate?: Date;
   // Fornece os pixels das imagens do desenho; sem ele, as imagens saem só como moldura.
   imageSource?: PlotImageSource;
+  // Fonte TrueType (DejaVu Sans) a embutir para o texto fora do alfabeto das fontes padrão do PDF (latim estendido, grego,
+  // cirílico, símbolos); sem ele esse texto sai como "?".
+  fonts?: PlotFontProvider;
+  // Desenha o trecho de texto que nem a fonte embutida cobre (árabe, hebraico, chinês...) como imagem de alta resolução.
+  textRaster?: PlotTextRasterProvider;
 }>;
 
 export type PlotHooks = Readonly<{
@@ -63,18 +69,19 @@ export async function createPlotPdf(document: CadDocument, options: PlotOptions,
   let missingGlyphs = 0;
   let missingImages = 0;
   const images = await registerImages(document, pdf, options.imageSource, hooks);
+  const text = new PlotTextResources(pdf, options.fonts, options.textRaster);
 
   for (let pageIndex = 0; pageIndex < plan.pages.length; pageIndex += 1) {
     const page = plan.pages[pageIndex]!;
     const pdfPage = pdf.addPage(page.widthMm, page.heightMm);
-    const painter = new PagePainter(document, page, pdfPage, style, { images });
+    const painter = new PagePainter(document, page, pdfPage, style, { images, text });
 
     pdfPage.save();
     pdfPage.rect(page.clip.x, page.heightMm - page.clip.y - page.clip.height, page.clip.width, page.clip.height);
     pdfPage.clip();
 
     if (page.layoutId !== undefined) {
-      missingImages += await paintLayoutPage(document, page, pdfPage, style, hooks, images);
+      missingImages += await paintLayoutPage(document, page, pdfPage, style, hooks, images, text);
       pdfPage.restore();
       missingGlyphs += pdfPage.missingGlyphs;
       hooks.onProgress?.((pageIndex + 1) / plan.pages.length);
@@ -102,7 +109,7 @@ export async function createPlotPdf(document: CadDocument, options: PlotOptions,
       }
     }
 
-    painter.flush();
+    await painter.flush();
     pdfPage.restore();
     missingGlyphs += pdfPage.missingGlyphs;
     missingImages += painter.counters.missingImages;
@@ -112,8 +119,14 @@ export async function createPlotPdf(document: CadDocument, options: PlotOptions,
     warnings.push(`${missingImages} imagem(ns) sem o arquivo saíram só como moldura.`);
   }
 
+  if (text.rasterRuns > 0) {
+    warnings.push(`${text.rasterRuns} trecho(s) de texto em escritas que as fontes do PDF não trazem (como árabe, hebraico ou chinês) saíram como imagem: ficam nítidos, mas não dá para selecionar nem buscar o texto.`);
+  }
+
   if (missingGlyphs > 0) {
-    warnings.push(`${missingGlyphs} caractere(s) fora do alfabeto latino das fontes do PDF saíram como "?".`);
+    warnings.push(options.fonts === undefined
+      ? `${missingGlyphs} caractere(s) fora do alfabeto latino das fontes do PDF saíram como "?".`
+      : `${missingGlyphs} caractere(s) sem glifo nas fontes do PDF saíram como "?".`);
   }
 
   return { bytes: pdf.build(), pageCount: pdf.pageCount, pages: plan.pages, warnings };
@@ -124,7 +137,7 @@ export async function createPlotPdf(document: CadDocument, options: PlotOptions,
  * retângulo, na escala e no enquadramento da janela, sem as camadas congeladas nela) e por fim as molduras das
  * janelas. Janela em camada oculta não aparece.
  */
-async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: PdfPage, style: PlotStyle, hooks: PlotHooks, images: ReadonlyMap<string, number>): Promise<number> {
+async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: PdfPage, style: PlotStyle, hooks: PlotHooks, images: ReadonlyMap<string, number>, text: PlotTextResources): Promise<number> {
   const layout = findLayout(document, page.layoutId!);
 
   if (layout === undefined) {
@@ -138,7 +151,7 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
   const hiddenLayers = new Set(document.layers.filter((layer) => !layer.visible).map((layer) => layer.id));
   const viewports = layout.entities.filter((entity): entity is ViewportEntity => entity.type === "viewport" && !hiddenLayers.has(entity.layerId));
 
-  const paper = new PagePainter(paperDocument, page, pdfPage, style, { images });
+  const paper = new PagePainter(paperDocument, page, pdfPage, style, { images, text });
 
   for (const entity of layout.entities) {
     if (entity.type !== "viewport") {
@@ -146,7 +159,7 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
     }
   }
 
-  paper.flush();
+  await paper.flush();
   missingImages += paper.counters.missingImages;
 
   const mmPerUnit = viewportPaperPerUnit({ scale: 1 }, document.units);
@@ -165,7 +178,7 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
       offsetY: anchor.y,
       clip: { x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height }
     };
-    const painter = new PagePainter(document, viewportPage, pdfPage, style, { hiddenLayerIds: new Set(viewport.frozenLayerIds ?? []), visibleWindow: viewportModelWindow(viewport, document.units), images });
+    const painter = new PagePainter(document, viewportPage, pdfPage, style, { hiddenLayerIds: new Set(viewport.frozenLayerIds ?? []), visibleWindow: viewportModelWindow(viewport, document.units), images, text });
 
     pdfPage.save();
     viewportOutline(viewport).forEach((vertex, index) => {
@@ -188,7 +201,7 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
       painter.addEntity(entity);
     }
 
-    painter.flush();
+    await painter.flush();
     missingImages += painter.counters.missingImages;
     pdfPage.restore();
 
@@ -197,7 +210,7 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
     }
   }
 
-  const frames = new PagePainter(paperDocument, page, pdfPage, style);
+  const frames = new PagePainter(paperDocument, page, pdfPage, style, { text });
 
   for (const viewport of viewports) {
     if (viewport.showFrame === false) continue;
@@ -205,7 +218,7 @@ async function paintLayoutPage(document: CadDocument, page: PlotPage, pdfPage: P
     frames.addEntity({ ...frame, id: `${viewport.id}~moldura`, ...(viewport.color !== undefined ? { color: viewport.color } : {}), ...(viewport.lineThickness !== undefined ? { lineThickness: viewport.lineThickness } : {}), ...(viewport.lineType !== undefined ? { lineType: viewport.lineType } : {}) });
   }
 
-  frames.flush();
+  await frames.flush();
   return missingImages;
 }
 

@@ -1,11 +1,13 @@
 import { addSheetToDocument, createEmptyDocument, createLayout, viewportAnchor, viewportOutline, withViewportOutline, type CadDocument, type CadEntity, type ViewportEntity } from "@cad-web/cad-core";
 import { unzlibSync } from "fflate";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { encodeWinAnsi, pdfFontName, pdfTextWidthEm } from "./pdfFonts";
+import { encodeWinAnsi, isIgnorableCharacter, isWinAnsiText, pdfFontName, pdfTextWidthEm } from "./pdfFonts";
+import { TrueTypeFont } from "./pdfTrueType";
 import { PdfDocument, pdfNumber } from "./pdfWriter";
 import { createPlotPdf } from "./plot";
 import { planPlot } from "./plotPages";
+import type { PlotTextRaster, PlotTextRasterRequest } from "./plotText";
 import { PLOT_STYLE_PRESETS, normalizePlotStyle, resolvePlotColor, resolvePlotWidthMm } from "./plotStyle";
 
 const decoder = new TextDecoder("latin1");
@@ -381,4 +383,245 @@ describe("layouts no PDF", () => {
     const lengths = segmentLengths(inspectPdf((await createPlotPdf(meters, { area: { kind: "layouts" } }))!.bytes).contents[0]!);
     expect(lengths.some((length) => Math.abs(length - 89.443) < 0.01)).toBe(true);
   });
+});
+
+describe("classificação do texto para o PDF", () => {
+  it("reconhece o que cabe no WinAnsi e ignora caracteres invisíveis", () => {
+    expect(isWinAnsiText("Pilar P1 — ação ½ €\t")).toBe(true);
+    expect(isWinAnsiText("a\u200bb\u00ad\ufeff")).toBe(true);
+    expect(isWinAnsiText("Ж")).toBe(false);
+    expect(isWinAnsiText("⌀ 25")).toBe(false);
+    expect(isIgnorableCharacter(0x200b)).toBe(true);
+    expect(isIgnorableCharacter(0x09)).toBe(false);
+    expect(isIgnorableCharacter(0x41)).toBe(false);
+  });
+
+  it("caracteres invisíveis não viram \"?\" nem ocupam largura nas fontes padrão", () => {
+    expect(encodeWinAnsi("a\u200bb\u200e")).toEqual({ bytes: Uint8Array.from([0x61, 0x62]), missing: 0 });
+    expect(pdfTextWidthEm("a\u200bb", "Helvetica")).toBeCloseTo(pdfTextWidthEm("ab", "Helvetica"), 9);
+  });
+});
+
+describe("texto fora do WinAnsi: fonte embutida e trechos em imagem", () => {
+  const fontBytes = new Uint8Array(readFileSync(new URL("../../../../apps/web/public/fonts/dejavu-sans.ttf", import.meta.url)));
+  const boldBytes = new Uint8Array(readFileSync(new URL("../../../../apps/web/public/fonts/dejavu-sans-bold.ttf", import.meta.url)));
+  const dejavu = TrueTypeFont.parse(fontBytes)!;
+  const fonts = async (style: "regular" | "bold") => (style === "bold" ? boldBytes : fontBytes);
+
+  function textDocument(...contents: Array<string | Record<string, unknown>>): CadDocument {
+    const base = createEmptyDocument("texto");
+    const entities = contents.map((item, index) => ({
+      id: `t${index}`,
+      type: "text" as const,
+      layerId: "layer_0",
+      position: { x: 5, y: 10 + index * 12 },
+      height: 6,
+      ...(typeof item === "string" ? { content: item } : item)
+    })) as CadEntity[];
+    return { ...base, entities };
+  }
+
+  // Máscara de teste: um retângulo opaco do tamanho do texto (1 em por caractere).
+  function fakeRaster(request: PlotTextRasterRequest): PlotTextRaster {
+    const characters = [...request.text].length;
+    const width = Math.ceil(characters * request.pxPerEm);
+    const height = Math.ceil(request.pxPerEm * 1.2);
+    return { width, height, alpha: new Uint8Array(width * height).fill(255), widthEm: characters, ascentEm: 0.9, descentEm: 0.3 };
+  }
+
+  function pageContent(bytes: Uint8Array): string {
+    return inspectPdf(bytes).contents.find((content) => content.includes(" cm\n"))!;
+  }
+
+  it("grego, cirílico e símbolos vão na fonte embutida, com texto selecionável (ToUnicode) e sem aviso", async () => {
+    const result = (await createPlotPdf(textDocument("Ελληνικά Ж ⌀25 ±0,5 ≤ 3"), { area: { kind: "extents" }, fonts }))!;
+    const info = inspectPdf(result.bytes);
+    const content = pageContent(result.bytes);
+
+    expect(result.warnings).toEqual([]);
+    expect(info.text).toContain("/Subtype /Type0");
+    expect(info.text).toContain("/Encoding /Identity-H");
+    expect(info.text).toContain("/CIDToGIDMap /Identity");
+    expect(info.text).toContain("/FontFile2");
+    expect(info.text).toMatch(/\/BaseFont \/[A-Z]{6}\+DejaVuSans /);
+    // A fonte do PDF é o subconjunto (poucos glifos), não os 270 KB da fonte inteira.
+    expect(result.bytes.length).toBeLessThan(20_000);
+    // O texto grava os números dos glifos (2 bytes): "Ж" está na linha.
+    expect(content).toContain(`/EF0 1 Tf`);
+    expect(content).toContain(dejavu.glyphId(0x416).toString(16).padStart(4, "0"));
+    // O ToUnicode devolve o caractere: glifo de "Ж" → U+0416.
+    const toUnicode = info.contents.find((entry) => entry.includes("beginbfchar"))!;
+    expect(toUnicode).toContain(`<${dejavu.glyphId(0x416).toString(16).padStart(4, "0")}> <0416>`);
+  });
+
+  it("o arquivo da fonte no PDF é um TrueType completo no formato de subconjunto", async () => {
+    const result = (await createPlotPdf(textDocument("Ж"), { area: { kind: "extents" }, fonts }))!;
+    const text = decoder.decode(result.bytes);
+    const match = /\/Length (\d+) \/Length1 (\d+) \/Filter \/FlateDecode >>\nstream\n/.exec(text)!;
+    const begin = match.index + match[0].length;
+    const file = unzlibSync(result.bytes.slice(begin, begin + Number(match[1])));
+
+    expect(file.length).toBe(Number(match[2]));
+    expect([...file.slice(0, 4)]).toEqual([0, 1, 0, 0]);
+    expect(file.length).toBeLessThan(fontBytes.length / 20);
+  });
+
+  it("texto que cabe no WinAnsi continua nas fontes padrão, sem embutir nada", async () => {
+    const result = (await createPlotPdf(textDocument("Pilar P1 — ação ½ €"), { area: { kind: "extents" }, fonts }))!;
+    const info = inspectPdf(result.bytes);
+
+    expect(info.text).not.toContain("/Type0");
+    expect(info.text).toContain("/BaseFont /Helvetica");
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("sem provedor de fontes, o texto fora do WinAnsi sai como \"?\" e o aviso diz isso", async () => {
+    const result = (await createPlotPdf(textDocument("Ж α"), { area: { kind: "extents" } }))!;
+
+    expect(inspectPdf(result.bytes).text).not.toContain("/Type0");
+    expect(result.warnings).toEqual(['2 caractere(s) fora do alfabeto latino das fontes do PDF saíram como "?".']);
+  });
+
+  it("fonte que não carrega (ou não é TrueType) cai no \"?\" em vez de quebrar o PDF", async () => {
+    for (const provider of [async () => null, async () => new Uint8Array(500), async () => { throw new Error("rede"); }]) {
+      const result = (await createPlotPdf(textDocument("Ж"), { area: { kind: "extents" }, fonts: provider }))!;
+      expect(inspectPdf(result.bytes).text).not.toContain("/Type0");
+      expect(result.pageCount).toBe(1);
+    }
+  });
+
+  it("negrito usa a fonte em negrito e o itálico vira inclinação na matriz do texto", async () => {
+    const result = (await createPlotPdf(textDocument({ content: "Ж", bold: true }, { content: "Ж", italic: true }), { area: { kind: "extents" }, fonts }))!;
+    const info = inspectPdf(result.bytes);
+    const content = pageContent(result.bytes);
+
+    expect(info.text).toMatch(/\+DejaVuSans-Bold /);
+    expect(info.text).toMatch(/\+DejaVuSans /);
+    // A linha em itálico tem o termo de inclinação (tan 12° × tamanho) no terceiro número da matriz; a normal, zero.
+    const matrices = [...content.matchAll(/\/EF\d 1 Tf ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) Tm/g)].map((match) => Number(match[3]));
+    expect(matrices).toHaveLength(2);
+    expect(Math.abs(matrices[0]!)).toBeLessThan(1e-6);
+    expect(matrices[1]!).toBeGreaterThan(0.5);
+  });
+
+  it("escrita sem glifo na fonte (árabe, hebraico, chinês) sai como imagem na cor da caneta, com aviso", async () => {
+    const requests: PlotTextRasterRequest[] = [];
+    const result = (await createPlotPdf(textDocument("مرحبا", { content: "你好", color: "#ff0000" }), {
+      area: { kind: "extents" },
+      fonts,
+      textRaster: async (request) => {
+        requests.push(request);
+        return fakeRaster(request);
+      }
+    }))!;
+    const info = inspectPdf(result.bytes);
+
+    expect(requests.map((request) => request.text)).toEqual(["مرحبا", "你好"]);
+    expect(requests.every((request) => request.pxPerEm >= 24 && request.pxPerEm <= 512)).toBe(true);
+    expect((info.text.match(/\/Subtype \/Image/g) ?? []).length).toBe(4);
+    expect(info.text).toContain("/SMask");
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain("2 trecho(s)");
+    expect(result.warnings[0]).toContain("saíram como imagem");
+    // A imagem é pintada com /Im<n> Do e o texto não vira "?".
+    expect(pageContent(result.bytes)).toMatch(/\/Im\d+ Do/);
+  });
+
+  it("linha mista: só o trecho sem glifo vira imagem; o resto continua vetorial e selecionável", async () => {
+    const requests: string[] = [];
+    const result = (await createPlotPdf(textDocument("Mix: A Ж 你 B"), {
+      area: { kind: "extents" },
+      fonts,
+      textRaster: async (request) => {
+        requests.push(request.text);
+        return fakeRaster(request);
+      }
+    }))!;
+    const content = pageContent(result.bytes);
+
+    expect(requests).toEqual(["你"]);
+    expect((content.match(/Tj ET/g) ?? []).length).toBe(2);
+    expect((content.match(/\/Im\d+ Do/g) ?? []).length).toBe(1);
+  });
+
+  it("espaço e pontuação entre dois trechos em imagem ficam na mesma imagem (a ordem da escrita não quebra)", async () => {
+    const requests: string[] = [];
+    await createPlotPdf(textDocument("مرحبا، بالعالم"), {
+      area: { kind: "extents" },
+      fonts,
+      textRaster: async (request) => {
+        requests.push(request.text);
+        return fakeRaster(request);
+      }
+    });
+
+    expect(requests).toEqual(["مرحبا، بالعالم"]);
+  });
+
+  it("o mesmo trecho no mesmo estilo e cor vira uma imagem só no arquivo", async () => {
+    const calls: string[] = [];
+    const result = (await createPlotPdf(textDocument("你好", "你好", "你好"), {
+      area: { kind: "extents" },
+      fonts,
+      textRaster: async (request) => {
+        calls.push(request.text);
+        return fakeRaster(request);
+      }
+    }))!;
+
+    expect(calls).toHaveLength(1);
+    expect((inspectPdf(result.bytes).text.match(/\/Subtype \/Image/g) ?? []).length).toBe(2);
+    expect((pageContent(result.bytes).match(/\/Im\d+ Do/g) ?? []).length).toBe(3);
+  });
+
+  it("provedor de imagem que falha, devolve nada ou devolve máscara inválida cai no \"?\" com aviso", async () => {
+    const providers = [async () => null, async () => { throw new Error("canvas"); }, async () => ({ width: 4, height: 4, alpha: new Uint8Array(3), widthEm: 1, ascentEm: 1, descentEm: 0 })];
+
+    for (const textRaster of providers) {
+      const result = (await createPlotPdf(textDocument("你好"), { area: { kind: "extents" }, fonts, textRaster }))!;
+      expect(inspectPdf(result.bytes).text).not.toContain("/Subtype /Image");
+      expect(result.warnings).toEqual(['2 caractere(s) sem glifo nas fontes do PDF saíram como "?".']);
+    }
+  });
+
+  it("sem provedor de imagem, a escrita sem glifo sai como \"?\" mesmo com a fonte embutida", async () => {
+    const result = (await createPlotPdf(textDocument("A 你 B"), { area: { kind: "extents" }, fonts }))!;
+
+    expect(result.warnings).toEqual(['1 caractere(s) sem glifo nas fontes do PDF saíram como "?".']);
+  });
+
+  it("alinhamento à direita e sublinhado usam a largura real do texto (vetor mais imagem)", async () => {
+    const result = (await createPlotPdf(textDocument({ content: "Ж你", underline: true }, { content: "Ж你", underline: true, horizontalAlign: "right" }), {
+      area: { kind: "extents" },
+      fonts,
+      textRaster: async (request) => fakeRaster(request)
+    }))!;
+    const content = pageContent(result.bytes);
+    const underlines = [...content.matchAll(/([\d.-]+) ([\d.-]+) m\n([\d.-]+) ([\d.-]+) l\nS/g)].map((match) => match.slice(1).map(Number) as [number, number, number, number]);
+    const size = Number(/\/EF0 1 Tf ([\d.-]+) /.exec(content)![1]);
+    // "Ж" em vetor mais o avanço da máscara de teste (1 em por caractere).
+    const widthEm = dejavu.textWidthEm("Ж") + 1;
+
+    expect(underlines).toHaveLength(2);
+    expect(underlines[0]![2] - underlines[0]![0]).toBeCloseTo(widthEm * size, 2);
+    expect(underlines[1]![2] - underlines[1]![0]).toBeCloseTo(widthEm * size, 2);
+    // À esquerda o texto começa no ponto de inserção; à direita, termina nele (mesmo X nas duas linhas).
+    expect(underlines[1]![2]).toBeCloseTo(underlines[0]![0], 2);
+  });
+
+  it("o texto do papel do layout também usa a fonte embutida", async () => {
+    const base = documentWithLayoutText();
+    const result = (await createPlotPdf(base, { area: { kind: "layouts" }, fonts }))!;
+
+    expect(inspectPdf(result.bytes).text).toContain("/Subtype /Type0");
+    expect(result.warnings).toEqual([]);
+  });
+
+  function documentWithLayoutText(): CadDocument {
+    const model = createEmptyDocument("lay");
+    const created = createLayout(model, { id: "lay1", name: "Planta", format: "A3", orientation: "landscape", sheet: false, viewport: { id: "vp", ratio: 1 / 100, center: { x: 0, y: 0 } } });
+    const layout = created.layout;
+    const note = { id: "nota", type: "text", layerId: "layer_0", position: { x: 20, y: 30 }, content: "Escala 1:100 — Ø 25 ≥ 3", height: 3 };
+    return { ...created.document, layouts: [{ ...layout, entities: [...layout.entities, note] }] } as CadDocument;
+  }
 });

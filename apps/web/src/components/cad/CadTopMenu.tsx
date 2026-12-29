@@ -93,6 +93,7 @@ export function CadTopMenu(props: CadTopMenuProps) {
               <button type="button" role="menuitem" onClick={props.onExportSvg} title="No Modelo, o desenho inteiro; com um layout aberto, a folha dele">Exportar SVG</button>
               <button type="button" role="menuitem" onClick={props.onExportDxf}>Exportar DXF…</button>
               <button type="button" role="menuitem" onClick={props.onPlot}>Exportar PDF…</button>
+              <a role="menuitem" href={`${import.meta.env.BASE_URL}fonts/LICENSE-DejaVu.txt`} target="_blank" rel="noreferrer">Licença das fontes do PDF</a>
             </div>
           </div>
           <button className="cad-qat-btn" type="button" onClick={props.onPlot} title="Plotar / Imprimir (Ctrl+P): PDF vetorial em escala">

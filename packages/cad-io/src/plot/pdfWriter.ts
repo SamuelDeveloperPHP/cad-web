@@ -1,5 +1,6 @@
 import { zlibSync } from "fflate";
-import { encodeWinAnsi, type PdfFontName } from "./pdfFonts";
+import { encodeWinAnsi, isIgnorableCharacter, type PdfFontName } from "./pdfFonts";
+import { buildToUnicodeCMap, type TrueTypeFont } from "./pdfTrueType";
 
 /**
  * Escritor de PDF vetorial, mínimo e sem dependência além da compressão (`fflate`): páginas com fluxo de conteúdo
@@ -113,9 +114,57 @@ export function readJpegInfo(bytes: Uint8Array): Readonly<{ width: number; heigh
   return null;
 }
 
+/**
+ * Fonte TrueType embutida no PDF (Type0/Identity-H). O texto grava o número do glifo em 2 bytes; os glifos usados
+ * ficam anotados aqui e só eles vão no arquivo (subconjunto), junto com a tabela de larguras e o `ToUnicode`.
+ */
+export class EmbeddedPdfFont {
+  // Glifo → caractere (para o ToUnicode), só os usados.
+  readonly used = new Map<number, number>();
+
+  constructor(readonly id: number, readonly font: TrueTypeFont, readonly bold: boolean) {}
+
+  /** O caractere tem glifo na fonte (ou não ocupa espaço e é ignorado)? */
+  covers(codePoint: number): boolean {
+    return codePoint === 0x09 || isIgnorableCharacter(codePoint) || this.font.hasGlyph(codePoint);
+  }
+
+  /** Texto em glifos hexadecimais de 4 dígitos; o que a fonte não tem vira "?" e conta em `missing`. */
+  encode(text: string): Readonly<{ hex: string; missing: number }> {
+    let hex = "";
+    let missing = 0;
+    const push = (codePoint: number): void => {
+      let glyph = this.font.glyphId(codePoint);
+      let recorded = codePoint;
+
+      if (glyph === 0) {
+        glyph = this.font.glyphId(0x3f);
+        recorded = 0x3f;
+        missing += 1;
+      }
+
+      this.used.set(glyph, recorded);
+      hex += glyph.toString(16).padStart(4, "0");
+    };
+
+    for (const character of text) {
+      const codePoint = character.codePointAt(0)!;
+
+      if (codePoint === 0x09) {
+        for (let count = 0; count < 4; count += 1) push(0x20);
+      } else if (!isIgnorableCharacter(codePoint)) {
+        push(codePoint);
+      }
+    }
+
+    return { hex, missing };
+  }
+}
+
 export class PdfPage {
   private readonly operations: string[] = [];
   readonly fonts = new Set<PdfFontName>();
+  readonly embeddedFonts = new Set<EmbeddedPdfFont>();
   // Imagens (índices de `PdfDocument.addImage`) e opacidades (centésimos) usadas na página.
   readonly images = new Set<number>();
   readonly opacities = new Set<number>();
@@ -181,6 +230,18 @@ export class PdfPage {
     this.emit(`BT /${font} 1 Tf ${matrix.map(pdfNumber).join(" ")} Tm <${hex}> Tj ET`);
   }
 
+  /** Uma linha de texto numa fonte embutida: a matriz do texto (em mm) e os glifos do texto na fonte. */
+  embeddedText(font: EmbeddedPdfFont, matrix: readonly [number, number, number, number, number, number], text: string): void {
+    const { hex, missing } = font.encode(text);
+
+    this.embeddedFonts.add(font);
+    this.missingGlyphs += missing;
+
+    if (hex !== "") {
+      this.emit(`BT /EF${font.id} 1 Tf ${matrix.map(pdfNumber).join(" ")} Tm <${hex}> Tj ET`);
+    }
+  }
+
   /** Conteúdo em ASCII: a matriz de milímetros para pontos e as operações emitidas. */
   content(): string {
     return `${pdfNumber(POINTS_PER_MM)} 0 0 ${pdfNumber(POINTS_PER_MM)} 0 0 cm\n${this.operations.join("\n")}\n`;
@@ -191,11 +252,37 @@ export class PdfPage {
   }
 }
 
+// Prefixo de seis letras do nome de uma fonte em subconjunto (PDF 32000-1, 9.6.4), derivado dos glifos usados.
+function subsetTag(glyphs: ReadonlyArray<number>): string {
+  let hash = 2166136261;
+
+  for (const glyph of glyphs) {
+    hash = Math.imul(hash ^ glyph, 16777619) >>> 0;
+  }
+
+  let tag = "";
+
+  for (let index = 0; index < 6; index += 1) {
+    tag += String.fromCharCode(65 + (hash % 26));
+    hash = Math.floor(hash / 26);
+  }
+
+  return tag;
+}
+
 export class PdfDocument {
   private readonly pages: PdfPage[] = [];
   private readonly images: PdfImageData[] = [];
+  private readonly embeddedFonts: EmbeddedPdfFont[] = [];
 
   constructor(private readonly info: PdfInfo = {}) {}
+
+  /** Registra uma fonte TrueType para as páginas usarem; só os glifos usados entram no arquivo. */
+  addEmbeddedFont(font: TrueTypeFont, bold: boolean): EmbeddedPdfFont {
+    const embedded = new EmbeddedPdfFont(this.embeddedFonts.length, font, bold);
+    this.embeddedFonts.push(embedded);
+    return embedded;
+  }
 
   addPage(widthMm: number, heightMm: number): PdfPage {
     const page = new PdfPage(widthMm, heightMm);
@@ -225,10 +312,19 @@ export class PdfDocument {
     // Numeração: 1 catálogo, 2 páginas, 3 info, depois as fontes usadas e, por página, o objeto e o conteúdo.
     const fontNames = [...new Set(this.pages.flatMap((page) => [...page.fonts]))].sort();
     const fontObject = new Map(fontNames.map((name, index) => [name, 4 + index]));
+    // Fontes embutidas usadas: cada uma ocupa 5 objetos (Type0, CIDFont, descritor, arquivo da fonte e ToUnicode).
+    const usedEmbedded = this.embeddedFonts.filter((font) => this.pages.some((page) => page.embeddedFonts.has(font)));
+    const embeddedObject = new Map<EmbeddedPdfFont, number>();
+    let nextObject = 4 + fontNames.length;
+
+    for (const font of usedEmbedded) {
+      embeddedObject.set(font, nextObject);
+      nextObject += 5;
+    }
+
     // Imagens usadas: cada uma ocupa um objeto, e dois quando tem máscara de transparência.
     const usedImages = [...new Set(this.pages.flatMap((page) => [...page.images]))].sort((left, right) => left - right);
     const imageObject = new Map<number, number>();
-    let nextObject = 4 + fontNames.length;
 
     for (const index of usedImages) {
       imageObject.set(index, nextObject);
@@ -272,6 +368,51 @@ export class PdfDocument {
       endObject();
     }
 
+    for (const font of usedEmbedded) {
+      const id = embeddedObject.get(font)!;
+      const glyphs = [...font.used.keys()].sort((left, right) => left - right);
+      const baseName = `${subsetTag(glyphs)}+${font.font.postScriptName}`;
+      const scale = 1000 / font.font.metrics.unitsPerEm;
+      const { ascent, descent, capHeight, bbox, italicAngle } = font.font.metrics;
+      const subsetFont = font.font.subset(new Set(glyphs));
+      const subset = zlibSync(subsetFont, { level: 9 });
+      const toUnicode = zlibSync(encoder.encode(buildToUnicodeCMap(font.used)), { level: 9 });
+      // Larguras em milésimos de em: glifos seguidos agrupados em "primeiro [l1 l2 ...]".
+      const widths: string[] = [];
+
+      for (let start = 0; start < glyphs.length; ) {
+        let end = start;
+
+        while (end + 1 < glyphs.length && glyphs[end + 1] === glyphs[end]! + 1) end += 1;
+        widths.push(`${glyphs[start]} [${glyphs.slice(start, end + 1).map((glyph) => Math.round(font.font.advance(glyph) * scale)).join(" ")}]`);
+        start = end + 1;
+      }
+
+      beginObject(id);
+      pushText(`<< /Type /Font /Subtype /Type0 /BaseFont /${baseName} /Encoding /Identity-H /DescendantFonts [${id + 1} 0 R] /ToUnicode ${id + 4} 0 R >>\n`);
+      endObject();
+
+      beginObject(id + 1);
+      pushText(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${baseName} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${id + 2} 0 R /CIDToGIDMap /Identity /DW 0 /W [${widths.join(" ")}] >>\n`);
+      endObject();
+
+      beginObject(id + 2);
+      pushText(`<< /Type /FontDescriptor /FontName /${baseName} /Flags ${32 | (italicAngle !== 0 ? 64 : 0)} /FontBBox [${bbox.map((value) => Math.round(value * scale)).join(" ")}] /ItalicAngle ${pdfNumber(italicAngle)} /Ascent ${Math.round(ascent * scale)} /Descent ${Math.round(descent * scale)} /CapHeight ${Math.round(capHeight * scale)} /StemV ${font.bold ? 140 : 80} /FontFile2 ${id + 3} 0 R >>\n`);
+      endObject();
+
+      beginObject(id + 3);
+      pushText(`<< /Length ${subset.length} /Length1 ${subsetFont.length} /Filter /FlateDecode >>\nstream\n`);
+      push(subset);
+      pushText("\nendstream\n");
+      endObject();
+
+      beginObject(id + 4);
+      pushText(`<< /Length ${toUnicode.length} /Filter /FlateDecode >>\nstream\n`);
+      push(toUnicode);
+      pushText("\nendstream\n");
+      endObject();
+    }
+
     for (const index of usedImages) {
       const data = this.images[index]!;
       const id = imageObject.get(index)!;
@@ -304,7 +445,10 @@ export class PdfDocument {
 
     this.pages.forEach((page, index) => {
       const id = pageObject(index);
-      const fonts = [...page.fonts].sort().map((name) => `/${name} ${fontObject.get(name)} 0 R`).join(" ");
+      const fonts = [
+        ...[...page.fonts].sort().map((name) => `/${name} ${fontObject.get(name)} 0 R`),
+        ...[...page.embeddedFonts].sort((left, right) => left.id - right.id).map((font) => `/EF${font.id} ${embeddedObject.get(font)} 0 R`)
+      ].join(" ");
       const xObjects = [...page.images].sort((left, right) => left - right).map((image) => `/Im${image} ${imageObject.get(image)} 0 R`).join(" ");
       const states = [...page.opacities].sort((left, right) => left - right).map((percent) => `/Op${percent} << /Type /ExtGState /ca ${pdfNumber(percent / 100)} /CA ${pdfNumber(percent / 100)} >>`).join(" ");
       const width = page.widthMm * POINTS_PER_MM;

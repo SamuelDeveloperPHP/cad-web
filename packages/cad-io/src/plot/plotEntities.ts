@@ -22,6 +22,7 @@ import {
 import { arcSweepAngle, flattenHatchLoop, textLayout, type BoundingBox, type Point2D } from "@cad-web/cad-geometry";
 import { pdfFontName, pdfTextWidthEm } from "./pdfFonts";
 import type { PdfPage } from "./pdfWriter";
+import { rasterPixelsPerEm, type PlotTextResources } from "./plotText";
 import { resolvePlotColor, resolvePlotWidthMm, type PlotStyle } from "./plotStyle";
 import type { PlotPage } from "./plotPages";
 
@@ -41,7 +42,12 @@ type Inherited = Readonly<{ color?: string; thickness?: number; lineType?: LineT
 
 export type PlotCounters = { entities: number; skipped: number; missingGlyphs: number; missingImages: number };
 
-type Command = Readonly<{ priority: number; run: () => void }>;
+type Command = Readonly<{ priority: number; run: () => void | Promise<void> }>;
+
+type Matrix = readonly [number, number, number, number, number, number];
+
+// Inclinação do texto em itálico quando a fonte embutida não tem a versão oblíqua (12°, como o oblíquo padrão).
+const SYNTHETIC_ITALIC_SKEW = Math.tan((12 * Math.PI) / 180);
 
 const TWO_PI = Math.PI * 2;
 
@@ -105,6 +111,8 @@ export type PagePainterOptions = Readonly<{
   visibleWindow?: BoundingBox;
   // Imagens já registradas no PDF (`plotImageKey` → índice de `PdfDocument.addImage`); a que falta sai como moldura.
   images?: ReadonlyMap<string, number>;
+  // Fontes embutidas e trechos em imagem para o texto fora do WinAnsi; sem isso, o que a fonte padrão não tem sai como "?".
+  text?: PlotTextResources;
 }>;
 
 /** Chave de uma imagem no PDF: o arquivo e os ajustes que mudam os pixels (brilho e contraste). */
@@ -118,6 +126,7 @@ export class PagePainter {
   private readonly commands: Command[] = [];
   readonly counters: PlotCounters = { entities: 0, skipped: 0, missingGlyphs: 0, missingImages: 0 };
   private readonly images: ReadonlyMap<string, number>;
+  private readonly text: PlotTextResources | undefined;
   private readonly visibleWindow: BoundingBox;
 
   constructor(
@@ -130,6 +139,7 @@ export class PagePainter {
     this.layers = new Map(document.layers.map((layer) => [layer.id, layer]));
     this.hiddenLayerIds = options.hiddenLayerIds ?? new Set();
     this.images = options.images ?? new Map();
+    this.text = options.text;
     // A janela visível cobre a área recortada (em escala fixa com ladrilhos o recorte pode ser menor que a janela).
     const { clip, scale, offsetX, offsetY, window } = page;
     this.visibleWindow = options.visibleWindow ?? {
@@ -242,7 +252,7 @@ export class PagePainter {
 
     this.commands.push({
       priority: 2,
-      run: () => {
+      run: async () => {
         this.pdf.save();
         this.pdf.setFillRgb(r, g, b);
         this.pdf.setStrokeRgb(r, g, b);
@@ -250,10 +260,41 @@ export class PagePainter {
         for (const line of layout.lines) {
           if (line.content.trim() === "") continue;
 
-          const width = pdfTextWidthEm(line.content, font) * size * widthFactor;
+          // Linha fora do WinAnsi: fonte embutida e, no que ela não tem, imagem do trecho (null = só as fontes padrão).
+          const runs = this.text?.needs(line.content) === true
+            ? await this.text.layout(line.content, { bold: entity.bold === true, italic: entity.italic === true, ...(entity.fontFamily !== undefined ? { fontFamily: entity.fontFamily } : {}), pxPerEm: rasterPixelsPerEm(size * widthFactor), color: [r, g, b] })
+            : null;
+          const widthEm = runs !== null ? runs.reduce((sum, run) => sum + run.widthEm, 0) : pdfTextWidthEm(line.content, font);
+          const width = widthEm * size * widthFactor;
           const originX = this.px(line.origin.x) - anchor * width * xAxis.x;
           const originY = this.py(line.origin.y) - anchor * width * xAxis.y;
-          this.pdf.text(font, [size * widthFactor * xAxis.x, size * widthFactor * xAxis.y, size * (yAxis.x + skew * xAxis.x), size * (yAxis.y + skew * xAxis.y), originX, originY], line.content);
+          const matrix = (extraSkew: number, advanceEm: number): Matrix => [
+            size * widthFactor * xAxis.x,
+            size * widthFactor * xAxis.y,
+            size * (yAxis.x + (skew + extraSkew) * xAxis.x),
+            size * (yAxis.y + (skew + extraSkew) * xAxis.y),
+            originX + advanceEm * size * widthFactor * xAxis.x,
+            originY + advanceEm * size * widthFactor * xAxis.y
+          ];
+
+          if (runs === null) {
+            this.pdf.text(font, matrix(0, 0), line.content);
+          } else {
+            let advance = 0;
+
+            for (const run of runs) {
+              if (run.kind === "vector") {
+                this.pdf.embeddedText(run.font, matrix(entity.italic === true ? SYNTHETIC_ITALIC_SKEW : 0, advance), run.text);
+              } else {
+                // O quadrado unitário da imagem vai para a caixa do trecho (em "em", a partir da linha de base) e dela para o papel.
+                const [a, b2, c, d, e, f] = matrix(0, advance);
+                const height = run.ascentEm + run.descentEm;
+                this.pdf.image(run.imageIndex, [run.imageWidthEm * a, run.imageWidthEm * b2, height * c, height * d, e + run.leftEm * a - run.descentEm * c, f + run.leftEm * b2 - run.descentEm * d]);
+              }
+
+              advance += run.widthEm;
+            }
+          }
 
           if (entity.underline === true) {
             const drop = size * 0.12;
@@ -461,16 +502,23 @@ export class PagePainter {
     }
   }
 
-  /** Emite os comandos enfileirados: preenchimentos, depois linhas e por fim textos (a ordem do documento se mantém). */
-  flush(): void {
+  /**
+   * Emite os comandos enfileirados: preenchimentos, depois linhas e por fim textos (a ordem do documento se mantém).
+   * É assíncrono porque o texto fora do WinAnsi pode esperar a fonte embutida ou a imagem de um trecho.
+   */
+  async flush(): Promise<void> {
     const ordered = this.commands
       .map((command, index) => ({ command, index }))
       .sort((left, right) => left.command.priority - right.command.priority || left.index - right.index);
 
-    for (const { command } of ordered) {
-      command.run();
-    }
-
     this.commands.length = 0;
+
+    for (const { command } of ordered) {
+      const pending = command.run();
+
+      if (pending !== undefined) {
+        await pending;
+      }
+    }
   }
 }
