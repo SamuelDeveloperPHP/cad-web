@@ -57,5 +57,7 @@ export * from "./platform";
 export * from "./polygonClip";
 export * from "./clipToPolygon";
 export * from "./annotation";
+export * from "./multileader";
+export * from "./gridTable";
 export * from "./snapTracking";
 export * from "./traverse";

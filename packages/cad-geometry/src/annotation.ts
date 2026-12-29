@@ -9,7 +9,10 @@ import type { Point2D } from "./types";
 
 export type AnnotationShape =
   | Readonly<{ kind: "line"; start: Point2D; end: Point2D }>
-  | Readonly<{ kind: "polygon"; points: ReadonlyArray<Point2D>; filled: boolean }>
+  // `color` e `fill` (hexadecimal) só existem quando a forma não usa a cor da entidade (célula de tabela com fundo, por exemplo).
+  | Readonly<{ kind: "polygon"; points: ReadonlyArray<Point2D>; filled: boolean; color?: string }>
+  // Linha aberta com vários vértices (linha de chamada com quebras, curva suavizada).
+  | Readonly<{ kind: "path"; points: ReadonlyArray<Point2D> }>
   | Readonly<{ kind: "circle"; center: Point2D; radius: number }>
   | Readonly<{
       kind: "text";
@@ -19,6 +22,10 @@ export type AnnotationShape =
       rotation: number;
       horizontalAlign: TextHorizontalAlign;
       verticalAlign: TextVerticalAlign;
+      color?: string;
+      bold?: boolean;
+      // Distância entre as linhas em múltiplos da altura; ausente = a padrão do texto.
+      lineSpacing?: number;
     }>;
 
 const EPSILON = 1e-9;
