@@ -58,3 +58,4 @@ export * from "./polygonClip";
 export * from "./clipToPolygon";
 export * from "./annotation";
 export * from "./snapTracking";
+export * from "./traverse";
