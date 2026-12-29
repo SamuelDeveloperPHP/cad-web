@@ -25,7 +25,7 @@ import {
   type Matrix2D,
   type Point2D
 } from "@cad-web/cad-geometry";
-import { CAD_IO_SCHEMA_VERSION, CadIoValidationError, validateAlignmentItem, validateCadDocument, validateLayoutItem, validatePlatformItem, validateImageDefinitionItem, validateXrefDefinitionItem } from "./json";
+import { CAD_IO_SCHEMA_VERSION, CadIoValidationError, validateAlignmentItem, validateCadDocument, validateLayoutItem, validatePlatformItem, validateTraverseItem, validateImageDefinitionItem, validateXrefDefinitionItem } from "./json";
 
 /**
  * Importação de SVG.
@@ -58,6 +58,7 @@ type DocumentMeta = Partial<Pick<CadDocument, "units" | "displayUnit" | "activeL
   georeference?: unknown;
   alignments?: unknown;
   platforms?: unknown;
+  traverses?: unknown;
   images?: unknown;
   xrefs?: unknown;
   layouts?: unknown;
@@ -736,6 +737,14 @@ class SvgImporter {
         return false;
       }
     }) as NonNullable<CadDocument["platforms"]>;
+    const traverses = (Array.isArray(this.meta?.traverses) ? (this.meta!.traverses as unknown[]) : []).filter((traverse) => {
+      try {
+        validateTraverseItem(traverse);
+        return true;
+      } catch {
+        return false;
+      }
+    }) as NonNullable<CadDocument["traverses"]>;
     const images = (Array.isArray(this.meta?.images) ? (this.meta!.images as unknown[]) : []).filter((definition) => {
       try {
         validateImageDefinitionItem(definition);
@@ -777,6 +786,7 @@ class SvgImporter {
       ...(georeference !== undefined ? { georeference } : {}),
       ...(alignments.length > 0 ? { alignments } : {}),
       ...(platforms.length > 0 ? { platforms } : {}),
+      ...(traverses.length > 0 ? { traverses } : {}),
       ...(images.length > 0 ? { images } : {}),
       ...(xrefs.length > 0 ? { xrefs } : {}),
       ...(layouts.length > 0 ? { layouts } : {}),

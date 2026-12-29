@@ -1,5 +1,5 @@
 import {
-  COORDINATE_COLUMNS, viewportOutlineIsValid, IMAGE_FORMATS, isValidXrefSource, xrefNameError, type CadXrefDefinition, type CadImageDefinition, type CadAlignment, type CadPlatform, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
+  COORDINATE_COLUMNS, viewportOutlineIsValid, IMAGE_FORMATS, isValidXrefSource, xrefNameError, type CadXrefDefinition, type CadImageDefinition, type CadAlignment, type CadPlatform, type CadTraverse, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
 
 export const CAD_IO_APPLICATION = "CAD-WEB";
 export const CAD_IO_SCHEMA_VERSION = "1.0.0";
@@ -38,6 +38,8 @@ export type CadJsonDocument = Readonly<{
   alignments?: ReadonlyArray<CadAlignment>;
   // Plataformas de terraplanagem; documentos sem nenhuma não trazem o campo.
   platforms?: ReadonlyArray<CadPlatform>;
+  // Poligonais topográficas; documentos sem nenhuma não trazem o campo.
+  traverses?: ReadonlyArray<CadTraverse>;
   // Arquivos de imagem usados pelas imagens do desenho (só a referência; os pixels ficam no repositório de arquivos).
   images?: ReadonlyArray<CadImageDefinition>;
   // Referências externas (só a ligação com o desenho de origem; a geometria vem da origem e nunca é gravada aqui).
@@ -81,6 +83,7 @@ export function toCadJsonDocument(document: CadDocument, options: CadJsonExportO
     ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
     ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
     ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {}),
+    ...(document.traverses !== undefined && document.traverses.length > 0 ? { traverses: document.traverses } : {}),
     ...(document.images !== undefined && document.images.length > 0 ? { images: document.images } : {}),
     ...(document.xrefs !== undefined && document.xrefs.length > 0 ? { xrefs: document.xrefs } : {}),
     entities: document.entities
@@ -133,6 +136,9 @@ export function* createCadJsonChunks(
   }
   if (nativeDocument.platforms) {
     yield `${indent}"platforms": ${JSON.stringify(nativeDocument.platforms)}${separator}`;
+  }
+  if (nativeDocument.traverses) {
+    yield `${indent}"traverses": ${JSON.stringify(nativeDocument.traverses)}${separator}`;
   }
   if (nativeDocument.images) {
     yield `${indent}"images": ${JSON.stringify(nativeDocument.images)}${separator}`;
@@ -200,6 +206,7 @@ export function validateCadDocument(document: CadDocument): void {
   validateGeoReference(document.georeference);
   validateAlignments(document.alignments);
   validatePlatforms(document.platforms);
+  validateTraverses(document.traverses);
   validateImageDefinitions(document.images);
   validateXrefDefinitions(document.xrefs);
   assertOneOf(document.attributeDisplay, ["normal", "on", "off"], "$.attributeDisplay");
@@ -511,6 +518,7 @@ function fromNativeCadJsonDocument(source: Record<string, unknown>): CadDocument
     ...(source.georeference !== undefined ? { georeference: source.georeference as GeoReference } : {}),
     ...(source.alignments !== undefined ? { alignments: source.alignments as ReadonlyArray<CadAlignment> } : {}),
     ...(source.platforms !== undefined ? { platforms: source.platforms as ReadonlyArray<CadPlatform> } : {}),
+    ...(source.traverses !== undefined ? { traverses: source.traverses as ReadonlyArray<CadTraverse> } : {}),
     ...(source.images !== undefined ? { images: source.images as ReadonlyArray<CadImageDefinition> } : {}),
     ...(source.xrefs !== undefined ? { xrefs: source.xrefs as ReadonlyArray<CadXrefDefinition> } : {}),
     entities: source.entities as ReadonlyArray<CadEntity>
@@ -613,6 +621,11 @@ export function validateAlignmentItem(alignment: unknown): void {
 /** Confere uma plataforma avulsa (usada pelo canal ao vivo e pela importação de SVG). */
 export function validatePlatformItem(platform: unknown): void {
   validatePlatforms([platform]);
+}
+
+/** Confere uma poligonal avulsa (usada pelo canal ao vivo e pela importação de SVG). */
+export function validateTraverseItem(traverse: unknown): void {
+  validateTraverses([traverse]);
 }
 
 /** Confere uma definição de imagem avulsa (usada pelo canal ao vivo). */
@@ -845,6 +858,120 @@ function validatePlatforms(platforms: unknown): void {
     }
     if (drawing.textHeight !== undefined && finite(drawing.textHeight, "drawing.textHeight") <= 0) fail("drawing.textHeight");
     if (drawing.tableOrigin !== undefined) point(drawing.tableOrigin, "drawing.tableOrigin");
+  });
+}
+
+// Poligonais topográficas são opcionais; se existem, o tipo, o sistema, as medidas, o memorial e o desenho precisam ser válidos.
+// Medida que falta é permitida (rascunho); medida que existe precisa ser número.
+function validateTraverses(traverses: unknown): void {
+  if (traverses === undefined) {
+    return;
+  }
+
+  if (!Array.isArray(traverses)) {
+    throw new CadIoValidationError("CAD document traverses must be an array", "$.traverses");
+  }
+
+  const ids = new Set<string>();
+
+  traverses.forEach((traverse: unknown, index: number) => {
+    const path = `$.traverses[${index}]`;
+    const fail = (field: string): never => {
+      throw new CadIoValidationError("Traverse is invalid", `${path}.${field}`);
+    };
+    const finite = (value: unknown, field: string): number => (typeof value === "number" && Number.isFinite(value) ? value : fail(field));
+    const optionalFinite = (value: unknown, field: string): void => {
+      if (value !== undefined) finite(value, field);
+    };
+    const record = (value: unknown, field: string): Record<string, unknown> => (isRecord(value) ? value : fail(field));
+    const list = (value: unknown, field: string): unknown[] => (Array.isArray(value) ? value : fail(field));
+    const text = (value: unknown, field: string): string => (typeof value === "string" ? value : fail(field));
+    const oneOf = (value: unknown, allowed: ReadonlyArray<string>, field: string): void => {
+      if (typeof value !== "string" || !allowed.includes(value)) fail(field);
+    };
+    const coordinates = (value: unknown, field: string): Record<string, unknown> => {
+      const item = record(value, field);
+
+      finite(item.northing, `${field}.northing`);
+      finite(item.easting, `${field}.easting`);
+
+      return item;
+    };
+
+    if (!isRecord(traverse)) {
+      throw new CadIoValidationError("Traverse must be an object", path);
+    }
+
+    assertString(traverse.id, `${path}.id`);
+    assertString(traverse.name, `${path}.name`);
+    if (ids.has(traverse.id)) fail("id");
+    ids.add(traverse.id);
+
+    oneOf(traverse.kind, ["closed", "connected", "open"], "kind");
+    oneOf(traverse.entry, ["direction", "angle"], "entry");
+    oneOf(traverse.angleType, ["right", "left", "deflectionRight", "deflectionLeft"], "angleType");
+    oneOf(traverse.adjustment, ["none", "bowditch", "transit"], "adjustment");
+
+    const system = record(traverse.system, "system");
+
+    if (!isValidGeoReference({ datum: system.datum as GeoReference["datum"], zone: system.zone as number, hemisphere: system.hemisphere as "N" | "S", originEasting: 0, originNorthing: 0 })) fail("system");
+
+    coordinates(traverse.start, "start");
+    optionalFinite(traverse.startAzimuth, "startAzimuth");
+
+    if (traverse.end !== undefined) {
+      const end = coordinates(traverse.end, "end");
+
+      optionalFinite(end.azimuth, "end.azimuth");
+    }
+
+    const stations = list(traverse.stations, "stations");
+
+    if (stations.length > 20000) fail("stations");
+
+    stations.forEach((raw, stationIndex) => {
+      const station = record(raw, `stations[${stationIndex}]`);
+
+      text(station.name, `stations[${stationIndex}].name`);
+      optionalFinite(station.azimuth, `stations[${stationIndex}].azimuth`);
+      optionalFinite(station.angle, `stations[${stationIndex}].angle`);
+      optionalFinite(station.distance, `stations[${stationIndex}].distance`);
+      if (station.neighbor !== undefined) text(station.neighbor, `stations[${stationIndex}].neighbor`);
+    });
+
+    for (const field of ["angularToleranceSeconds", "linearToleranceRatio"] as const) {
+      if (traverse[field] !== undefined && finite(traverse[field], field) <= 0) fail(field);
+    }
+
+    const memorial = record(traverse.memorial, "memorial");
+
+    for (const field of ["property", "owner", "location", "registry", "author", "council", "art", "place", "date", "notes"]) {
+      text(memorial[field], `memorial.${field}`);
+    }
+
+    oneOf(memorial.directions, ["azimuth", "bearing"], "memorial.directions");
+    oneOf(memorial.areaUnit, ["m2", "ha", "both"], "memorial.areaUnit");
+
+    const decimals = finite(memorial.decimals, "memorial.decimals");
+    const secondDecimals = finite(memorial.secondDecimals, "memorial.secondDecimals");
+
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 6) fail("memorial.decimals");
+    if (!Number.isInteger(secondDecimals) || secondDecimals < 0 || secondDecimals > 3) fail("memorial.secondDecimals");
+
+    const drawing = record(traverse.drawing, "drawing");
+
+    for (const field of ["polyline", "vertices", "labels", "table"]) {
+      if (typeof drawing[field] !== "boolean") fail(`drawing.${field}`);
+    }
+
+    if (drawing.textHeight !== undefined && finite(drawing.textHeight, "drawing.textHeight") <= 0) fail("drawing.textHeight");
+
+    if (drawing.tableOrigin !== undefined) {
+      const origin = record(drawing.tableOrigin, "drawing.tableOrigin");
+
+      finite(origin.x, "drawing.tableOrigin.x");
+      finite(origin.y, "drawing.tableOrigin.y");
+    }
   });
 }
 

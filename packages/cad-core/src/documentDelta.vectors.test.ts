@@ -96,6 +96,11 @@ function generate(): Vector[] {
   add("plataformas: altera, remove e insere", withPlatforms([platform("pl1"), platform("pl2")]), withPlatforms([platform("pl1", "Pátio"), platform("pl3")]));
   add("plataformas: primeira do desenho", baseDocument([entity("a")]), withPlatforms([platform("pl1")]));
 
+  const traverse = (id: string, name = id): Item => ({ id, name, kind: "closed", stations: [{ name: "P1", azimuth: 0, distance: 10 }, { name: "P2", azimuth: 90, distance: 10 }, { name: "P3" }] });
+  const withTraverses = (traverses: Item[]): Record<string, unknown> => baseDocument([entity("a")], { traverses });
+  add("poligonais: altera, remove e insere", withTraverses([traverse("tr1"), traverse("tr2")]), withTraverses([traverse("tr1", "Lote 12"), traverse("tr3")]));
+  add("poligonais: primeira do desenho", baseDocument([entity("a")]), withTraverses([traverse("tr1")]));
+
   const imageFile = (id: string, extra: Item = {}): Item => ({ id, name: `${id}.png`, ...extra });
   const withImages = (images: Item[]): Record<string, unknown> => baseDocument([entity("a")], { images });
   add("imagens: fornece o arquivo, remove e insere", withImages([imageFile("im1"), imageFile("im2")]), withImages([imageFile("im1", { hash: "f".repeat(64), format: "png", bytes: 10 }), imageFile("im3")]));
