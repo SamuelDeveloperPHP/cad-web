@@ -64,6 +64,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 6.5 ✅ | Cotas de nível e inclinação   | Cota de elevação, declividade em porcentagem e tabela de coordenadas                                | cad-geometry, cad-core, cad-tools           |
 | 6.6 ✅ | Plataformas de terraplanagem | Contorno, cota (horizontal, inclinada ou por três vértices), taludes de corte e aterro com bermas, linhas de pé e crista e volume contra o terreno | cad-geometry, cad-core, cad-io, web-ui |
 | 6.7 ✅ | Transição, superelevação e superlargura | Espiral de transição (clotoide) e curvas por PI, superelevação e superlargura por estaca com rampas geradas, forma real da seção no perfil, seções e volumes | cad-geometry, cad-core, cad-io, web-ui |
+| 6.8 ✅ | Poligonal e memorial descritivo | Poligonal fechada, ligada ou aberta por azimute, rumo ou ângulos e distâncias; erro de fechamento, ajuste (bússola ou trânsito), área e perímetro; planilha colada; memorial descritivo em português; desenho com quadro de coordenadas | cad-geometry, cad-core, cad-io, web-ui |
 
 ## Fase 4 — Plotagem e entrega
 
