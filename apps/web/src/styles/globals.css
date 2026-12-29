@@ -2138,3 +2138,92 @@ button {
 .cad-image-status.bad {
   color: #f87171;
 }
+
+/* Gerenciador de referências externas. */
+.cad-xref-dialog {
+  width: min(1040px, calc(100vw - 32px));
+}
+
+.cad-xref-table td.cad-xref-actions {
+  max-width: none;
+  white-space: normal;
+}
+
+.cad-xref-table td.cad-xref-actions button {
+  margin: 0 4px 4px 0;
+}
+
+.cad-xref-table td.cad-image-status {
+  max-width: 260px;
+  white-space: normal;
+}
+
+.cad-xref-detail {
+  margin-top: 2px;
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.cad-xref-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  border-radius: 6px;
+  background: rgba(251, 191, 36, 0.1);
+}
+
+.cad-xref-banner button {
+  padding: 3px 12px;
+  border: 1px solid rgba(251, 191, 36, 0.7);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cad-dialog label.cad-xref-check {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.cad-xref-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 10px;
+}
+
+.cad-xref-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.cad-xref-tabs button {
+  padding: 6px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cad-xref-tabs button.active {
+  border-bottom-color: #38bdf8;
+  color: #e2e8f0;
+}
+
+.cad-dialog input[type="text"],
+.cad-dialog input[type="file"] {
+  padding: 6px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 6px;
+  background: #111827;
+  color: inherit;
+  font: inherit;
+}

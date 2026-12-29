@@ -14,6 +14,8 @@ import {
   LayoutPanelTop,
   AppWindow,
   Hand,
+  Link2,
+  Library,
   Download,
   Grid3X3,
   PaintBucket,
@@ -87,6 +89,9 @@ type CadRibbonProps = Readonly<{
   // Imagens raster: escolher o arquivo a inserir e abrir a janela de arquivos de imagem do desenho.
   onInsertImage(): void;
   onManageImages(): void;
+  // Referências externas: anexar um desenho (nuvem ou arquivo) e abrir o gerenciador.
+  onAttachXref(): void;
+  onManageXrefs(): void;
   onExportCsv(): void;
   // Topografia: abre a janela de georreferência, importar pontos ou superfície/curvas; exporta os pontos em CSV.
   onSurvey(kind: SurveyDialogKind): void;
@@ -325,6 +330,17 @@ export function CadRibbon(props: CadRibbonProps) {
                 <Images size={20} />
                 <span>Arquivos</span>
               </button>
+            </RibbonGroup>
+            <RibbonGroup title="Referências">
+              <button className="cad-ribbon-btn" type="button" onClick={props.onAttachXref} title="Anexar outro desenho (nuvem, DXF, DWG ou JSON) como referência externa — XATTACH" data-testid="ribbon-xattach">
+                <Link2 size={20} />
+                <span>Anexar</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" onClick={props.onManageXrefs} title="Gerenciador de referências externas: estado, recarregar, trocar a origem, incorporar e desanexar — XREF" data-testid="ribbon-xref">
+                <Library size={20} />
+                <span>Gerenciar</span>
+              </button>
+              <RibbonToolButton tool={{ id: "xclip", label: "XCLIP", icon: Crop }} activeTool={props.activeTool} onToolChange={props.onToolChange} />
             </RibbonGroup>
             <RibbonGroup title="Layout">
               <button className="cad-ribbon-btn" type="button" onClick={props.onNewLayout} title="Novo layout: prancha em mm de papel com janelas sobre o modelo">

@@ -16,6 +16,7 @@ import {
   InsertTool,
   InsertImageTool,
   ImageClipTool,
+  BlockClipTool,
   BlockTool,
   BlockBasePointTool,
   MoveTool,
@@ -63,6 +64,7 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new InsertTool());
   registry.register(new InsertImageTool());
   registry.register(new ImageClipTool());
+  registry.register(new BlockClipTool());
   registry.register(new BlockTool());
   registry.register(new BlockBasePointTool());
   registry.register(new MoveTool());

@@ -1,6 +1,10 @@
 import {
   AddBlockDefinitionsCommand,
   AddLayoutCommand,
+  AttachXrefCommand,
+  applyXrefs,
+  findXrefByName,
+  type CadXrefDefinition,
   UpsertImageDefinitionsCommand,
   ClearDocumentCommand,
   CommandRejectedError,
@@ -85,7 +89,8 @@ import {
   type ToolPointerEvent,
   type ToolResult
 } from "@cad-web/cad-tools";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { describeXrefStatus, xrefManager, type XrefInfo } from "../services/xrefs";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   clearPersistedDocument,
   createDocumentPersister,
@@ -108,7 +113,7 @@ import { createWebToolRegistry } from "../tools/toolRegistry";
 import { downloadAttributesCsv } from "../services/cadJsonExport";
 import { prepareImageFile } from "../services/imageAttach";
 
-export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "levelMark" | "slopeMark" | "coordTable" | "insertImage" | "imageClip";
+export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "levelMark" | "slopeMark" | "coordTable" | "insertImage" | "imageClip" | "xclip";
 
 // Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
 // definição ou dos atributos de uma inserção.
@@ -119,6 +124,8 @@ export interface CloudDrawingInfo {
   name: string;
   permissions: string[];
 }
+
+export type XrefDialogMode = "manager" | "attach";
 
 export type SurveyDialogKind = "georeference" | "convertGeoreference" | "import" | "surface" | "alignment" | "volumes" | "coordinates" | "surfaceVolume" | "terrain" | "exportPoints" | "platform" | "curves" | "superelevation";
 
@@ -174,7 +181,8 @@ const ACTIVE_CAD_TOOLS: ReadonlySet<string> = new Set<ActiveCadTool>([
   "slopeMark",
   "coordTable",
   "insertImage",
-  "imageClip"
+  "imageClip",
+  "xclip"
 ]);
 
 // Um nível do editor de blocos: o documento de trabalho tem o seu próprio histórico.
@@ -220,6 +228,11 @@ export type CadStore = Readonly<{
   document: CadDocument;
   // O desenho inteiro (modelo, layouts, camadas...), para exportar, plotar, salvar e criar folhas/templates.
   modelDocument: CadDocument;
+  // O desenho inteiro com o conteúdo das referências externas carregadas (blocos, camadas e estilos virtuais): serve só
+  // para ver, medir e exportar. Os comandos, o salvamento e o JSON usam sempre o `modelDocument`.
+  effectiveModelDocument: CadDocument;
+  // Estado de leitura de cada referência externa (pelo id).
+  xrefInfos: ReadonlyMap<string, XrefInfo>;
   // Layout aberto (espaço de papel); null = Modelo.
   activeLayoutId: string | null;
   openLayout(id: string | null): void;
@@ -326,6 +339,12 @@ export type CadStore = Readonly<{
   // Camadas do levantamento de onde as cotas e declividades do terreno são lidas (vazio = todas). Estado de sessão.
   terrainLayerIds: ReadonlyArray<string>;
   setTerrainLayerIds(ids: ReadonlyArray<string>): void;
+  // Janela das referências externas (null = fechada); "attach" abre já na escolha da origem.
+  xrefDialog: XrefDialogMode | null;
+  openXrefDialog(mode?: XrefDialogMode): boolean;
+  closeXrefDialog(): void;
+  // Anexa a referência e entra no Insert para clicar o ponto de inserção (Esc sem inserir desfaz o anexo).
+  attachXrefAndInsert(definition: CadXrefDefinition): void;
   surveyDialog: SurveyDialogKind | null;
   // Abre uma janela da topografia; false (com aviso) quando há um bloco em edição ou o desenho é um layout.
   openSurveyDialog(kind: SurveyDialogKind): boolean;
@@ -401,6 +420,9 @@ export function useCadStore(): CadStore {
   const toolRegistry = useMemo(() => createWebToolRegistry(), []);
   const [modelDocument, setDocument] = useState<CadDocument>(() => loadStoredDocument() ?? createInitialDocument());
   const [history] = useState(() => new CommandHistory(modelDocument));
+  // Referências externas: o conteúdo lido pelo gerenciador (fora do documento) vira o desenho efetivo.
+  const xrefSnapshot = useSyncExternalStore(xrefManager.subscribe, xrefManager.snapshot);
+  const effectiveModel = useMemo(() => applyXrefs(modelDocument, xrefSnapshot.contents), [modelDocument, xrefSnapshot.contents]);
   // Layout (espaço de papel) aberto; o ref acompanha o estado para os comandos usarem sempre o layout atual.
   const [activeLayoutId, setActiveLayoutId] = useState<string | null>(null);
   const activeLayoutRef = useRef<string | null>(null);
@@ -438,17 +460,17 @@ export function useCadStore(): CadStore {
   const frozenInActive = activeViewport?.frozenLayerIds;
   const document = useMemo<CadDocument>(() => {
     if (activeLayoutId === null) {
-      return modelDocument;
+      return effectiveModel;
     }
 
     if (activeViewport !== null) {
       // As camadas congeladas na janela não aparecem nela: nem para a seleção e os snaps, como se estivessem ocultas.
       const frozen = new Set(frozenInActive ?? []);
-      return frozen.size === 0 ? modelDocument : { ...modelDocument, layers: modelDocument.layers.map((layer) => (frozen.has(layer.id) ? { ...layer, visible: false } : layer)) };
+      return frozen.size === 0 ? effectiveModel : { ...effectiveModel, layers: effectiveModel.layers.map((layer) => (frozen.has(layer.id) ? { ...layer, visible: false } : layer)) };
     }
 
-    return layoutWorkingDocument(modelDocument, activeLayoutId) ?? modelDocument;
-  }, [activeLayoutId, activeViewport !== null, frozenInActive, modelDocument]);
+    return layoutWorkingDocument(effectiveModel, activeLayoutId) ?? effectiveModel;
+  }, [activeLayoutId, activeViewport !== null, frozenInActive, effectiveModel]);
   // Pilha do editor de blocos; o ref acompanha o estado para os comandos usarem sempre o histórico do topo.
   const [editStack, setEditStack] = useState<ReadonlyArray<BlockEditLevel>>([]);
   const editStackRef = useRef<ReadonlyArray<BlockEditLevel>>([]);
@@ -479,6 +501,8 @@ export function useCadStore(): CadStore {
   const [activeTool, setActiveToolState] = useState<ActiveCadTool>("select");
   const [attributeDialog, setAttributeDialog] = useState<AttributeDialog | null>(null);
   const [surveyDialog, setSurveyDialog] = useState<SurveyDialogKind | null>(null);
+  const [xrefDialog, setXrefDialog] = useState<XrefDialogMode | null>(null);
+  const [pendingXrefInsert, setPendingXrefInsert] = useState<Readonly<{ xrefId: string; name: string; command: CadCommand }> | null>(null);
   const [cloudDrawing, setCloudDrawing] = useState<CloudDrawingInfo | null>(null);
   const [layerRestrictions, setLayerRestrictions] = useState<LayerRestrictions>(NO_LAYER_RESTRICTIONS);
   const [mouseWorld, setMouseWorld] = useState<Point2D>({ x: 0, y: 0 });
@@ -759,7 +783,7 @@ export function useCadStore(): CadStore {
         : {
             id: activeLayoutId,
             get modelBounds() {
-              return documentBoundingBox(modelDocument);
+              return documentBoundingBox(effectiveModel);
             },
             modelUnits: modelDocument.units
           },
@@ -801,7 +825,7 @@ export function useCadStore(): CadStore {
       },
       cancelCurrentTool: () => setPreview(null)
     }),
-    [activeLayoutId, activeViewport, applyCommand, blockEdit, document, modelDocument, orthoMode, selectedEntityIds, snapService, terrainLayerIdsState, workViewport]
+    [activeLayoutId, activeViewport, applyCommand, blockEdit, document, effectiveModel, modelDocument, orthoMode, selectedEntityIds, snapService, terrainLayerIdsState, workViewport]
   );
 
   const updateSnapResultFromPointer = useCallback((event: ToolPointerEvent, context: ToolContext) => {
@@ -831,7 +855,7 @@ export function useCadStore(): CadStore {
     }
 
     // A tabela de coordenadas, a imagem inserida e o recorte são feitos uma vez e devolvem o controle à seleção.
-    if (result.type === "complete" && (activeTool === "coordTable" || activeTool === "insertImage" || activeTool === "imageClip")) {
+    if (result.type === "complete" && (activeTool === "coordTable" || activeTool === "insertImage" || activeTool === "imageClip" || activeTool === "xclip")) {
       setActiveToolState("select");
       setSnapResult(null);
     }
@@ -955,6 +979,42 @@ export function useCadStore(): CadStore {
 
     setActiveTool("insert");
   }, [pendingLibraryInsert, toolRegistry, setActiveTool, activeHistory, publishDocument]);
+
+  // Anexar referência: espera a origem ser lida (o bloco virtual só existe depois) e então entra no Insert; sem inserir
+  // nada (Esc), o anexo sai do desenho se ainda for a última operação. Se a leitura falhar, a referência fica anexada e o
+  // Gerenciador mostra o motivo.
+  useEffect(() => {
+    if (pendingXrefInsert === null) {
+      return;
+    }
+
+    const status = xrefSnapshot.infos.get(pendingXrefInsert.xrefId)?.status;
+
+    if (status === undefined || status === "loading") {
+      return;
+    }
+
+    const { name, command } = pendingXrefInsert;
+
+    setPendingXrefInsert(null);
+
+    if (status !== "loaded") {
+      showMessage(`A referência "${name}" foi anexada, mas não pôde ser lida (${describeXrefStatus(xrefSnapshot.infos.get(pendingXrefInsert.xrefId)!).toLowerCase()}). Veja o Gerenciador de referências.`);
+      return;
+    }
+
+    const insertTool = toolRegistry.resolve("insert");
+
+    if (insertTool !== null && "presetBlock" in insertTool) {
+      (insertTool as InsertTool).presetBlock(name, (placed) => {
+        if (placed === 0 && activeHistory().lastCommand === command) {
+          publishDocument(activeHistory().undo());
+        }
+      });
+    }
+
+    setActiveTool("insert");
+  }, [pendingXrefInsert, xrefSnapshot.infos, toolRegistry, setActiveTool, activeHistory, publishDocument, showMessage]);
 
   // Inserir imagem: o arquivo é guardado e a definição entra no desenho (um comando) antes de a ferramenta ativar, para o
   // fantasma já mostrar a imagem de verdade. O pedido espera aqui até o desenho com a definição ser publicado.
@@ -1466,7 +1526,11 @@ export function useCadStore(): CadStore {
     const editDocument = createBlockEditDocument(activeHistory().currentDocument, name);
 
     if (editDocument === null) {
-      showMessage(`Bloco "${name}" não encontrado.`);
+      showMessage(
+        findXrefByName(activeHistory().currentDocument, name) !== undefined
+          ? `"${name}" é uma referência externa: para editá-la, abra o desenho de origem (ou incorpore-a pelo Gerenciador de referências).`
+          : `Bloco "${name}" não encontrado.`
+      );
       return;
     }
 
@@ -1835,6 +1899,31 @@ export function useCadStore(): CadStore {
     return true;
   }, [isBlockedByBlockEdit, openLayout]);
 
+  const openXrefDialog = useCallback((mode: XrefDialogMode = "manager") => {
+    if (isBlockedByBlockEdit()) {
+      return false;
+    }
+
+    // As referências são do desenho inteiro: o gerenciador trabalha no modelo, não no papel.
+    openLayout(null);
+    setXrefDialog(mode);
+    return true;
+  }, [isBlockedByBlockEdit, openLayout]);
+
+  const closeXrefDialog = useCallback(() => setXrefDialog(null), []);
+
+  const attachXrefAndInsert = useCallback((definition: CadXrefDefinition) => {
+    if (isBlockedByBlockEdit()) {
+      return;
+    }
+
+    const command = new AttachXrefCommand(definition);
+
+    if (executeModelCommand(command)) {
+      setPendingXrefInsert({ xrefId: definition.id, name: definition.name, command });
+    }
+  }, [executeModelCommand, isBlockedByBlockEdit]);
+
   const markBreaklines = useCallback(() => {
     if (isBlockedByBlockEdit()) {
       return;
@@ -2088,6 +2177,17 @@ export function useCadStore(): CadStore {
         return;
       }
 
+      // Referências externas: XREF (gerenciador) e XATTACH (anexar uma origem nova).
+      if (["xref", "xr", "xrefs", "referencias", "referenciasexternas", "referenciaexterna"].includes(normalizedCommand)) {
+        openXrefDialog("manager");
+        return;
+      }
+
+      if (["xattach", "xa", "xanexar", "anexar", "anexarreferencia"].includes(normalizedCommand)) {
+        openXrefDialog("attach");
+        return;
+      }
+
       // Topografia: GEOREF (georreferência), PONTOS (importar pontos) e CURVAS (superfície e curvas de nível).
       const surveyCommands: Readonly<Record<string, SurveyDialogKind>> = {
         georef: "georeference", georreferencia: "georeference", georreferenciar: "georeference",
@@ -2217,7 +2317,7 @@ export function useCadStore(): CadStore {
         processToolResult(toolRegistry.resolve(activeTool)?.onCommandInput(command, context) ?? { type: "none" });
       }
     },
-    [activeTool, activeHistory, enterModelSpace, leaveModelSpace, cancelBlockEditor, markBreaklines, refreshAnnotations, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
+    [activeTool, activeHistory, enterModelSpace, leaveModelSpace, cancelBlockEditor, markBreaklines, refreshAnnotations, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, openXrefDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
   );
 
   const getActiveToolContextMenu = useCallback((): ReadonlyArray<ToolMenuItem> | null => {
@@ -2243,6 +2343,8 @@ export function useCadStore(): CadStore {
     () => ({
       document,
       modelDocument,
+      effectiveModelDocument: effectiveModel,
+      xrefInfos: xrefSnapshot.infos,
       activeLayoutId,
       openLayout,
       createLayout: createLayoutAction,
@@ -2325,6 +2427,10 @@ export function useCadStore(): CadStore {
       live: liveBridge,
       notify: showMessage,
       deselectEntities,
+      xrefDialog,
+      openXrefDialog,
+      closeXrefDialog,
+      attachXrefAndInsert,
       surveyDialog,
       openSurveyDialog,
       markBreaklines,
@@ -2352,6 +2458,8 @@ export function useCadStore(): CadStore {
       dispatchPointerUp,
       document,
       modelDocument,
+      effectiveModel,
+      xrefSnapshot.infos,
       activeLayoutId,
       openLayout,
       createLayoutAction,
@@ -2387,6 +2495,10 @@ export function useCadStore(): CadStore {
       liveBridge,
       showMessage,
       deselectEntities,
+      xrefDialog,
+      openXrefDialog,
+      closeXrefDialog,
+      attachXrefAndInsert,
       surveyDialog,
       openSurveyDialog,
       markBreaklines,

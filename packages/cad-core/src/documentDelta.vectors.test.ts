@@ -101,6 +101,11 @@ function generate(): Vector[] {
   add("imagens: fornece o arquivo, remove e insere", withImages([imageFile("im1"), imageFile("im2")]), withImages([imageFile("im1", { hash: "f".repeat(64), format: "png", bytes: 10 }), imageFile("im3")]));
   add("imagens: primeira do desenho", baseDocument([entity("a")]), withImages([imageFile("im1")]));
 
+  const xrefDefinition = (id: string, extra: Item = {}): Item => ({ id, name: id.toUpperCase(), source: { kind: "cloud", drawingId: "d1", name: "Estrutura" }, ...extra });
+  const withXrefs = (xrefs: Item[]): Record<string, unknown> => baseDocument([entity("a")], { xrefs });
+  add("referências externas: altera, remove e insere", withXrefs([xrefDefinition("x1"), xrefDefinition("x2")]), withXrefs([xrefDefinition("x1", { overlay: true, layerOverrides: { layer_a: { visible: false } } }), xrefDefinition("x3", { source: { kind: "file", fileName: "a.dxf" } })]));
+  add("referências externas: primeira do desenho", baseDocument([entity("a")]), withXrefs([xrefDefinition("x1")]));
+
   return vectors;
 }
 

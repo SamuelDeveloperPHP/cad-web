@@ -16,6 +16,7 @@ export * from "./draw/RectangleTool";
 export * from "./draw/ViewportTool";
 export * from "./draw/InsertImageTool";
 export * from "./draw/ImageClipTool";
+export * from "./draw/BlockClipTool";
 export * from "./draw/TextTool";
 export * from "./draw/SplineTool";
 export * from "./draw/InsertTool";

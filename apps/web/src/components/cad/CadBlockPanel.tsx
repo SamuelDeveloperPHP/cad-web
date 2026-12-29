@@ -19,7 +19,9 @@ import {
   type CadDocument,
   type DrawingAttributeChanges,
   type ReferenceAttribute,
-  type TextEntity
+  type TextEntity,
+  ownBlocks,
+  ownLayers
 } from "@cad-web/cad-core";
 import { visualDegreesToWorldRadians, worldRadiansToVisualDegrees } from "@cad-web/cad-geometry";
 import type { AttributeDefinitionSettings, AttributeValuesRequest } from "@cad-web/cad-tools";
@@ -45,7 +47,7 @@ function countReferences(document: CadDocument, name: string): number {
  * definições sem uso. A criação é feita com a ferramenta Block a partir da seleção.
  */
 export function CadBlockPanel({ cad }: { cad: CadStore }) {
-  const blocks = cad.document.blocks ?? [];
+  const blocks = ownBlocks(cad.document);
   const [savingToLibrary, setSavingToLibrary] = useState<string | null>(null);
   const [libraryMessage, setLibraryMessage] = useState("");
 
@@ -481,7 +483,7 @@ function AttributeFormat({ cad, reference, block, row, draft, onChange }: {
         Camada
         <select className="cad-cloud-input" aria-label={`${tag} camada`} value={draft.layerId ?? ""} onChange={(event) => onChange(event.target.value === "" ? without("layerId") : { ...draft, layerId: event.target.value })}>
           <option value="">Da definição</option>
-          {cad.document.layers.map((layer) => <option key={layer.id} value={layer.id}>{layer.name}</option>)}
+          {ownLayers(cad.document).map((layer) => <option key={layer.id} value={layer.id}>{layer.name}</option>)}
         </select>
       </label>
       <label className="cad-cloud-field">

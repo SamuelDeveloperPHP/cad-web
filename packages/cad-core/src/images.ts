@@ -25,6 +25,8 @@ export type CadImageDefinition = Readonly<{
   // Tamanho natural do arquivo em pixels, quando conhecido.
   width?: number;
   height?: number;
+  // Só no desenho efetivo: id da referência externa de onde a imagem vem; nunca é gravado.
+  xref?: string;
 }>;
 
 /**

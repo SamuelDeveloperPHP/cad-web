@@ -3,6 +3,7 @@ import {
   attributeDefinitions,
   createAttributeValues,
   findBlockDefinition,
+  XREF_NAME_SEPARATOR,
   type BlockDefinition,
   type BlockReferenceEntity
 } from "@cad-web/cad-core";
@@ -272,7 +273,8 @@ export function promptedFields(definition: BlockDefinition | undefined): Readonl
 // No editor de blocos ficam de fora o bloco em edição e os que o contêm, para não criar um ciclo.
 function insertableBlocks(context: ToolContext): ReadonlyArray<BlockDefinition> {
   const forbidden = context.blockEdit?.forbiddenBlockNames;
-  const blocks = context.document.blocks ?? [];
+  // As definições internas de uma referência externa (NOME|bloco) não são inseridas; a própria referência (NOME) é.
+  const blocks = (context.document.blocks ?? []).filter((block) => block.xref === undefined || !block.name.includes(XREF_NAME_SEPARATOR));
   return forbidden === undefined ? blocks : blocks.filter((block) => !forbidden.has(block.name));
 }
 

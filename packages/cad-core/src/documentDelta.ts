@@ -52,7 +52,9 @@ const COLLECTIONS: ReadonlyArray<readonly [name: string, key: "id" | "name"]> = 
   // A plataforma inteira (contorno, cota e taludes) é uma unidade.
   ["platforms", "id"],
   // Cada arquivo de imagem (nome, hash do conteúdo) é uma unidade; os pixels não viajam, só a referência.
-  ["images", "id"]
+  ["images", "id"],
+  // Cada referência externa (origem, tipo, camadas alteradas) é uma unidade; a geometria vem da origem, não do delta.
+  ["xrefs", "id"]
 ];
 const COLLECTION_NAMES = new Set(COLLECTIONS.map(([name]) => name));
 

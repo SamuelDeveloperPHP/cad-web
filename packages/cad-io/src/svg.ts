@@ -1,4 +1,4 @@
-import { annotationPrimitives, entityBoundingBox, imageAdjustments, imageCorners, imageDefinitionOf, imageOutline, findLayout, viewportAnchor, viewportOutline, lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, pointLabelHeight, pointLabelTexts, resolveDimensionStyle, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type ImageEntity, type CadImageDefinition, type LineEntity, type PointEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { annotationPrimitives, ownBlocks, ownLayers, entityBoundingBox, imageAdjustments, imageCorners, imageDefinitionOf, imageOutline, findLayout, viewportAnchor, viewportOutline, lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, pointLabelHeight, pointLabelTexts, resolveDimensionStyle, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type ImageEntity, type CadImageDefinition, type LineEntity, type PointEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
 import type { CadJsonExportOptions } from "./json";
 import { CAD_IO_APPLICATION, CAD_IO_SCHEMA_VERSION, validateCadDocument } from "./json";
 
@@ -144,16 +144,20 @@ export function* createSvgExportChunks(
     ? ` data-cad-document="${escapeSvgAttribute(JSON.stringify({
         units: document.units,
         displayUnit: document.displayUnit,
-        layers: document.layers,
+        // Num desenho efetivo (com referências externas lidas), o que é virtual não vai no payload: a ligação das referências
+        // vai em `xrefs` e o conteúdo vem de novo da origem.
+        layers: ownLayers(document),
         activeLayerId: document.activeLayerId,
-        dimensionStyles: document.dimensionStyles,
+        // Sem a lista (documento parcial em teste), o campo some do JSON como antes.
+        dimensionStyles: document.dimensionStyles?.filter((style) => style.xref === undefined),
         activeDimensionStyleId: document.activeDimensionStyleId,
-        ...(document.blocks !== undefined && document.blocks.length > 0 ? { blocks: document.blocks } : {}),
+        ...(ownBlocks(document).length > 0 ? { blocks: ownBlocks(document) } : {}),
         ...(document.attributeDisplay !== undefined ? { attributeDisplay: document.attributeDisplay } : {}),
         ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
         ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
         ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {}),
-        ...(document.images !== undefined && document.images.length > 0 ? { images: document.images } : {}),
+        ...(document.images !== undefined && document.images.some((image) => image.xref === undefined) ? { images: document.images.filter((image) => image.xref === undefined) } : {}),
+        ...(document.xrefs !== undefined && document.xrefs.length > 0 ? { xrefs: document.xrefs } : {}),
         ...(document.layouts !== undefined && document.layouts.length > 0 ? { layouts: document.layouts } : {})
       }))}"`
     : "";
@@ -329,8 +333,25 @@ function serializeImageToSvg(entity: ImageEntity, precision: number, document: C
   return `<g data-image-id="${escapeSvgAttribute(entity.imageId)}">${clip}<image href="${escapeSvgAttribute(source)}" x="0" y="0" width="${number(entity.width)}" height="${number(entity.height)}" preserveAspectRatio="none" transform="${matrix}"${clipAttribute}${opacity}${filter}/>${frame}</g>`;
 }
 
+// Camadas ocultas de cada desenho (calculado uma vez): a geometria de bloco em camada oculta, como a das referências
+// externas com a camada escondida neste desenho, não vai no SVG (a tela e o PDF também a omitem).
+const hiddenLayerIdsCache = new WeakMap<CadDocument, ReadonlySet<string>>();
+
+function hiddenLayerIdsOf(document: CadDocument): ReadonlySet<string> {
+  let hidden = hiddenLayerIdsCache.get(document);
+
+  if (hidden === undefined) {
+    hidden = new Set(document.layers.filter((layer) => !layer.visible).map((layer) => layer.id));
+    hiddenLayerIdsCache.set(document, hidden);
+  }
+
+  return hidden;
+}
+
 function serializeBlockReferenceToSvg(entity: BlockReferenceEntity, precision: number, document: CadDocument): string {
+  const hidden = hiddenLayerIdsOf(document);
   const children = expandBlockReference(document.blocks, entity, document)
+    .filter((child) => !hidden.has(child.layerId))
     .map((child) => decorateEntityElement(serializeEntityToSvg(child, precision, document), child, false, 0))
     .filter((markup) => markup !== "");
 

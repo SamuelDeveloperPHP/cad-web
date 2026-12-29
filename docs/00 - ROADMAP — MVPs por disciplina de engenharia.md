@@ -47,6 +47,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 5.6 ✅ | Templates por disciplina      | Documento inicial com layers, cores, line types e estilos de cota padronizados por disciplina (normas ABNT NBR 8403, 10067, 13142) | cad-core, cad-io, web-ui                    |
 | 5.9 ✅ | Abertura de DWG | Leitura de DWG no navegador (acadrust em WebAssembly), sem serviço externo, no editor e na migração da biblioteca; gravação em DWG fica fora | cad-dwg (pacote novo), cad-io, web-ui |
 | 5.9.1 ✅ | Fidelidade DWG e DXF | Imagens raster (`IMAGE`/`IMAGEDEF`) como entidade com arquivos no navegador e na nuvem, padrões de hachura com aresta spline e fonte TrueType embutida no PDF (grego, cirílico, símbolos; árabe e CJK como imagem) | cad-core, cad-io, cad-renderer, cad-tools, api-express, web-ui |
+| 5.10 ✅ | Referências externas (XREF) e recorte (XCLIP) | Usar outro desenho como referência (nuvem, versão fixa ou arquivo DXF/DWG/JSON) sem copiá-lo: camadas virtuais com sobrescritas, aviso de mudança, incorporar e desanexar; recorte de blocos e referências; `XREF`/`SPATIAL_FILTER` em DXF/DWG | cad-geometry, cad-core, cad-io, cad-tools, api-express, web-ui |
 
 ## Fase 3 — Civil e terraplanagem
 

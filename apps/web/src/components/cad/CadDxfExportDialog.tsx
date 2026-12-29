@@ -7,6 +7,8 @@ type CadDxfExportDialogProps = Readonly<{
   workingUnit: string;
   // O desenho tem georreferência: oferece gravar as coordenadas UTM reais.
   georeferenced?: boolean;
+  // O desenho tem referências externas: oferece incorporá-las ao arquivo ou mantê-las como XREF.
+  hasXrefs?: boolean;
   busy: boolean;
   onCancel(): void;
   onExport(choices: DxfExportChoices): void;
@@ -76,6 +78,21 @@ export function CadDxfExportDialog(props: CadDxfExportDialogProps) {
             <option value="exploded">Explodidas (linhas, setas e texto soltos)</option>
           </select>
         </label>
+
+        {props.hasXrefs === true && (
+          <label>
+            <span>Referências externas</span>
+            <select
+              disabled={choices.version === "R12"}
+              value={choices.version === "R12" ? "bind" : choices.xrefs ?? "bind"}
+              onChange={(event) => setChoices({ ...choices, xrefs: event.target.value as "bind" | "keep" })}
+              data-testid="dxf-xrefs"
+            >
+              <option value="bind">Incorporar ao arquivo (nomes NOME$0$camada; abre sem os outros arquivos)</option>
+              <option value="keep">Manter como XREF (o arquivo de origem precisa ficar ao lado)</option>
+            </select>
+          </label>
+        )}
 
         {props.georeferenced === true && (
           <label className="cad-dialog-check">

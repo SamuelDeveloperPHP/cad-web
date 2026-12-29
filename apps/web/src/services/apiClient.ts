@@ -564,6 +564,13 @@ export const api = {
       { auth: true },
     );
   },
+  // Só os metadados e a data da última gravação (sem o documento): serve para saber se uma origem de referência mudou.
+  getDrawingRevision(id: string): Promise<{ id: string; name: string; projectId: string; updatedAt: string; role: ProjectRole }> {
+    return apiFetch<{ id: string; name: string; projectId: string; updatedAt: string; role: ProjectRole }>(
+      `/api/v1/drawings/${id}/revision`,
+      { auth: true },
+    );
+  },
   saveDrawing(
     id: string,
     name: string,

@@ -45,4 +45,14 @@ describe("resumo da importação", () => {
     expect(describeDrawingImport("planta.dxf", { ...report, images: 1 }, null).lines.some((line) => line.startsWith("1 imagem raster:"))).toBe(true);
     expect(describeDrawingImport("planta.dxf", report, null).lines.some((line) => line.includes("imagem"))).toBe(false);
   });
+
+  it("avisa das referências externas (XREF) e dos recortes (XCLIP) do arquivo", () => {
+    const { report } = parseDxfDocumentWithReport(DXF);
+    const lines = describeDrawingImport("conjunto.dxf", { ...report, xrefs: 2, clippedInserts: 1 }, null).lines;
+
+    expect(lines.some((line) => line.startsWith("2 referências externas (XREF):") && line.includes("Gerenciar"))).toBe(true);
+    expect(lines).toContain("1 inserção recortada (XCLIP): o recorte foi mantido.");
+    expect(describeDrawingImport("conjunto.dxf", { ...report, xrefs: 1 }, null).lines.some((line) => line.startsWith("1 referência externa (XREF):"))).toBe(true);
+    expect(describeDrawingImport("conjunto.dxf", report, null).lines.some((line) => line.includes("XREF") || line.includes("XCLIP"))).toBe(false);
+  });
 });

@@ -187,6 +187,8 @@ export interface DimensionStyle {
   scale?: number;
   presetId?: string;
   isDefault?: boolean;
+  // Só no desenho efetivo: id da referência externa de onde o estilo vem; nunca é gravado.
+  xref?: string;
 }
 
 export type LinearDimensionDef = Readonly<{
@@ -246,6 +248,11 @@ export type BlockReferenceEntity = BaseEntity & Readonly<{
   scaleY?: number;
   // Valores e ajustes dos atributos desta inserção, pelo identificador.
   attributes?: Readonly<Record<string, AttributeValue>>;
+  // Recorte da inserção (XCLIP): polígono de 3 ou mais vértices nas coordenadas da definição, que acompanha a inserção;
+  // só o que cai dentro dele aparece (ver blockClip.ts).
+  clip?: ReadonlyArray<Point2D>;
+  // Recorte desligado (XCLIP OFF): o polígono continua guardado, mas a inserção aparece inteira.
+  clipOff?: boolean;
 }>;
 
 // Definição reutilizável: geometria nas coordenadas originais e o ponto base (origem da inserção).
@@ -253,6 +260,8 @@ export type BlockDefinition = Readonly<{
   name: string;
   basePoint: Point2D;
   entities: ReadonlyArray<CadEntity>;
+  // Só no desenho efetivo (ver xrefs.ts): id da referência externa de onde a definição virtual vem; nunca é gravado.
+  xref?: string;
 }>;
 
 // Preenchimento de uma região fechada: cor sólida ou padrão de linhas (ANSI31, BRICK...). Os contornos são laços
@@ -334,6 +343,8 @@ export type CadLayer = Readonly<{
   // Tipo e espessura de linha da camada (`lineThickness`: 1 = 0,25 mm); as entidades sem valor próprio herdam.
   lineType?: LineType;
   lineThickness?: number;
+  // Só no desenho efetivo: camada de uma referência externa (id da referência e id da camada na origem); nunca é gravada.
+  xref?: Readonly<{ id: string; layerId: string }>;
 }>;
 
 export type CadDisplayUnit = "um" | "mm" | "cm" | "m" | "km";
@@ -362,6 +373,8 @@ export type CadDocument = Readonly<{
   platforms?: ReadonlyArray<import("./platforms").CadPlatform>;
   // Arquivos de imagem usados pelas entidades `image` (os pixels ficam no repositório de arquivos, por hash); ausente em documentos sem imagens.
   images?: ReadonlyArray<CadImageDefinition>;
+  // Referências externas (XREF): só a ligação com o desenho de origem; a geometria vem da origem a cada abertura.
+  xrefs?: ReadonlyArray<import("./xrefs").CadXrefDefinition>;
 }>;
 
 // O ponto (0,0) do desenho está em (originEasting, originNorthing) do fuso `zone`, em metros, no datum indicado.
@@ -390,6 +403,8 @@ export * from "./roadwayDrawing";
 export * from "./roadwayCurves";
 export * from "./platforms";
 export * from "./images";
+export * from "./xrefs";
+export * from "./blockClip";
 export * from "./documentTemplate";
 export * from "./templateCatalog";
 export * from "./sheet";

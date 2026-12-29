@@ -1,5 +1,5 @@
 import {
-  COORDINATE_COLUMNS, viewportOutlineIsValid, IMAGE_FORMATS, type CadImageDefinition, type CadAlignment, type CadPlatform, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
+  COORDINATE_COLUMNS, viewportOutlineIsValid, IMAGE_FORMATS, isValidXrefSource, xrefNameError, type CadXrefDefinition, type CadImageDefinition, type CadAlignment, type CadPlatform, isLineType, isValidGeoReference, type BlockDefinition, type CadDocument, type CadEntity, type CadLayout, type DimensionStyle, type GeoReference } from "@cad-web/cad-core";
 
 export const CAD_IO_APPLICATION = "CAD-WEB";
 export const CAD_IO_SCHEMA_VERSION = "1.0.0";
@@ -40,6 +40,8 @@ export type CadJsonDocument = Readonly<{
   platforms?: ReadonlyArray<CadPlatform>;
   // Arquivos de imagem usados pelas imagens do desenho (só a referência; os pixels ficam no repositório de arquivos).
   images?: ReadonlyArray<CadImageDefinition>;
+  // Referências externas (só a ligação com o desenho de origem; a geometria vem da origem e nunca é gravada aqui).
+  xrefs?: ReadonlyArray<CadXrefDefinition>;
   entities: ReadonlyArray<CadEntity>;
 }>;
 
@@ -80,6 +82,7 @@ export function toCadJsonDocument(document: CadDocument, options: CadJsonExportO
     ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
     ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {}),
     ...(document.images !== undefined && document.images.length > 0 ? { images: document.images } : {}),
+    ...(document.xrefs !== undefined && document.xrefs.length > 0 ? { xrefs: document.xrefs } : {}),
     entities: document.entities
   };
 }
@@ -133,6 +136,9 @@ export function* createCadJsonChunks(
   }
   if (nativeDocument.images) {
     yield `${indent}"images": ${JSON.stringify(nativeDocument.images)}${separator}`;
+  }
+  if (nativeDocument.xrefs) {
+    yield `${indent}"xrefs": ${JSON.stringify(nativeDocument.xrefs)}${separator}`;
   }
   yield `${indent}"entities": [${newline}`;
 
@@ -195,6 +201,7 @@ export function validateCadDocument(document: CadDocument): void {
   validateAlignments(document.alignments);
   validatePlatforms(document.platforms);
   validateImageDefinitions(document.images);
+  validateXrefDefinitions(document.xrefs);
   assertOneOf(document.attributeDisplay, ["normal", "on", "off"], "$.attributeDisplay");
 }
 
@@ -505,6 +512,7 @@ function fromNativeCadJsonDocument(source: Record<string, unknown>): CadDocument
     ...(source.alignments !== undefined ? { alignments: source.alignments as ReadonlyArray<CadAlignment> } : {}),
     ...(source.platforms !== undefined ? { platforms: source.platforms as ReadonlyArray<CadPlatform> } : {}),
     ...(source.images !== undefined ? { images: source.images as ReadonlyArray<CadImageDefinition> } : {}),
+    ...(source.xrefs !== undefined ? { xrefs: source.xrefs as ReadonlyArray<CadXrefDefinition> } : {}),
     entities: source.entities as ReadonlyArray<CadEntity>
   };
 
@@ -610,6 +618,95 @@ export function validatePlatformItem(platform: unknown): void {
 /** Confere uma definição de imagem avulsa (usada pelo canal ao vivo). */
 export function validateImageDefinitionItem(definition: unknown): void {
   validateImageDefinitions([definition]);
+}
+
+/** Confere uma referência externa avulsa (usada pelo canal ao vivo). */
+export function validateXrefDefinitionItem(definition: unknown): void {
+  validateXrefDefinitions([definition]);
+}
+
+// Referências externas são opcionais; cada uma traz id, nome (único e sem os caracteres proibidos), origem e, se houver,
+// as mudanças por camada.
+function validateXrefDefinitions(xrefs: unknown): void {
+  if (xrefs === undefined) {
+    return;
+  }
+
+  if (!Array.isArray(xrefs)) {
+    throw new CadIoValidationError("CAD document xrefs must be an array", "$.xrefs");
+  }
+
+  const ids = new Set<string>();
+  const names = new Set<string>();
+
+  xrefs.forEach((definition: unknown, index: number) => {
+    const path = `$.xrefs[${index}]`;
+
+    if (!isRecord(definition)) {
+      throw new CadIoValidationError("External reference must be an object", path);
+    }
+
+    assertString(definition.id, `${path}.id`);
+    assertString(definition.name, `${path}.name`);
+
+    if (ids.has(definition.id)) {
+      throw new CadIoValidationError("External reference ids must be unique", `${path}.id`);
+    }
+
+    ids.add(definition.id);
+
+    if (xrefNameError({ blocks: [], xrefs: [] } as unknown as CadDocument, definition.name) !== null) {
+      throw new CadIoValidationError("External reference name is invalid", `${path}.name`);
+    }
+
+    const key = definition.name.toLowerCase();
+
+    if (names.has(key)) {
+      throw new CadIoValidationError("External reference names must be unique", `${path}.name`);
+    }
+
+    names.add(key);
+
+    if (!isValidXrefSource(definition.source)) {
+      throw new CadIoValidationError("External reference source is invalid", `${path}.source`);
+    }
+
+    for (const flag of ["overlay", "unloaded"] as const) {
+      if (definition[flag] !== undefined && typeof definition[flag] !== "boolean") {
+        throw new CadIoValidationError(`External reference ${flag} must be a boolean`, `${path}.${flag}`);
+      }
+    }
+
+    if (definition.layerOverrides !== undefined) {
+      if (!isRecord(definition.layerOverrides) || Array.isArray(definition.layerOverrides)) {
+        throw new CadIoValidationError("External reference layerOverrides must be an object", `${path}.layerOverrides`);
+      }
+
+      for (const [layerId, override] of Object.entries(definition.layerOverrides)) {
+        const overridePath = `${path}.layerOverrides[${JSON.stringify(layerId)}]`;
+
+        if (!isRecord(override)) {
+          throw new CadIoValidationError("Layer override must be an object", overridePath);
+        }
+
+        if (override.visible !== undefined && typeof override.visible !== "boolean") {
+          throw new CadIoValidationError("Layer override visible must be a boolean", `${overridePath}.visible`);
+        }
+
+        if (override.color !== undefined) {
+          assertString(override.color, `${overridePath}.color`);
+        }
+
+        if (override.lineType !== undefined && !(typeof override.lineType === "string" && isLineType(override.lineType))) {
+          throw new CadIoValidationError("Layer override lineType is invalid", `${overridePath}.lineType`);
+        }
+
+        if (override.lineThickness !== undefined) {
+          assertPositiveNumber(override.lineThickness, `${overridePath}.lineThickness`);
+        }
+      }
+    }
+  });
 }
 
 // Arquivos de imagem são opcionais; cada um traz id e nome, e o hash (SHA-256 em hex) só quando o arquivo existe no repositório.
@@ -1044,6 +1141,21 @@ function validateCadEntity(entity: CadEntity | undefined, path: string): void {
     }
 
     validateAttributeValues((entity as { attributes?: unknown }).attributes, `${path}.attributes`);
+
+    // Recorte da inserção (XCLIP): polígono nas coordenadas da definição.
+    const clip = (entity as { clip?: unknown }).clip;
+
+    if (clip !== undefined) {
+      if (!Array.isArray(clip) || clip.length < 3) {
+        throw new CadIoValidationError("Block clip needs at least three points", `${path}.clip`);
+      }
+
+      clip.forEach((point: unknown, pointIndex: number) => validatePoint(point, `${path}.clip[${pointIndex}]`));
+    }
+
+    if ((entity as { clipOff?: unknown }).clipOff !== undefined && typeof (entity as { clipOff?: unknown }).clipOff !== "boolean") {
+      throw new CadIoValidationError("Block clipOff must be a boolean", `${path}.clipOff`);
+    }
 
     return;
   }

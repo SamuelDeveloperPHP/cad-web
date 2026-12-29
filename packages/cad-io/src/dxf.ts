@@ -6,6 +6,7 @@ import {
   createEmptyDocument,
   decomposeBlockLinear,
   entityBoundingBox,
+  expandBlockReference,
   findBlockDefinition,
   imageFileName,
   isAttributeDefinition,
@@ -23,6 +24,7 @@ import {
   type CadImageDefinition,
   type CadLayer,
   type CadLayout,
+  type CadXrefDefinition,
   type DimensionEntity,
   type DimensionStyle,
   type TextEntity
@@ -38,6 +40,7 @@ import { decodeProxyGraphic, readProxyGraphicData, type ProxyPrimitive } from ".
 import { evaluateNurbs, isValidNurbs, sampleNurbs, type NurbsCurve } from "./dxfNurbs";
 import { decodeDxfName, decodeDxfText, parseMtext, DXF_TEXT_CAP_RATIO, DXF_MTEXT_LINE_RATIO } from "./dxfText";
 import { describeDxfUnit } from "./dxfUnitNames";
+import { clipInBlockSpace, clipRaw, readDictionaries, readSpatialFilters, spatialFilterOf, xrefFileName, XREF_BLOCK_FLAG, XREF_DEPENDENT_LAYER_FLAG, XREF_OVERLAY_FLAG, type DxfDictionaries, type DxfSpatialFilter } from "./dxfXref";
 import { clipBoundaryPoints, readPaperLayouts, recordStrings, viewportFromDxf, type PaperLayoutInfo } from "./dxfLayouts";
 import { buildMline, parseMline, readMlineStyle, type MlineElementStyle, type MlineStyle } from "./dxfMline";
 import { wrapText } from "./textWrap";
@@ -81,6 +84,10 @@ export type DxfImportReport = Readonly<{
   viewports?: number;
   // Arquivos de imagem referenciados (o DXF/DWG guarda só o caminho; os pixels vêm dos arquivos fornecidos depois).
   images?: number;
+  // Referências externas (XREF) do arquivo: o DXF/DWG guarda só o caminho; o desenho de origem é pedido depois.
+  xrefs?: number;
+  // Inserções recortadas (XCLIP) e as que ficaram sem o recorte por ele não servir para o bloco.
+  clippedInserts?: number;
   // Tipos não suportados ou ignorados, com a contagem.
   skipped: Readonly<Record<string, number>>;
   warnings: ReadonlyArray<string>;
@@ -381,6 +388,13 @@ class DxfConverter {
   private readonly layerNameByHandle = new Map<string, string>();
   // O formato das polilinhas dos objetos proxy muda a partir do DXF 2010 (AC1024).
   atLeast2010 = false;
+  // Camadas dependentes de referências externas que o arquivo guarda desligadas/congeladas: nome da referência (em
+  // maiúsculas) → ids (os que a importação daria à camada de mesmo nome na origem).
+  readonly xrefHiddenLayers = new Map<string, Set<string>>();
+  // Recorte (XCLIP) das inserções: a alternativa de leitura (pontos já nas coordenadas da definição), pelo id da inserção.
+  readonly clipAlternatives = new Map<string, ReadonlyArray<Point2D>>();
+  private dictionaries: DxfDictionaries = new Map();
+  private spatialFilters: ReadonlyMap<string, DxfSpatialFilter> = new Map();
 
   // valueFactor: ver linearFactorOf em dxfDimensionImport.
   constructor(
@@ -526,6 +540,23 @@ class DxfConverter {
       }
 
       const flags = record.num(70, 0);
+
+      // Camada dependente de uma referência externa ("NOME|camada"): pertence à origem. Só o estado desligado/congelado
+      // fica, como mudança da camada na referência.
+      if ((flags & XREF_DEPENDENT_LAYER_FLAG) !== 0 || (name.includes("|") && (flags & 32) !== 0)) {
+        const separator = name.indexOf("|");
+        const colorOff = record.num(62, 7) < 0;
+
+        if (separator > 0 && separator === name.lastIndexOf("|") && (colorOff || (flags & 1) !== 0)) {
+          const owner = name.slice(0, separator).trim().toUpperCase();
+          const hidden = this.xrefHiddenLayers.get(owner) ?? new Set<string>();
+          hidden.add(this.layerIdForSourceName(name.slice(separator + 1).trim()));
+          this.xrefHiddenLayers.set(owner, hidden);
+        }
+
+        continue;
+      }
+
       const colorIndex = record.num(62, 7);
       const trueColor = record.str(420) !== undefined ? trueColorToHex(record.num(420, -1)) : null;
       const color = trueColor ?? aciToHex(Math.abs(colorIndex)) ?? "#ffffff";
@@ -555,6 +586,34 @@ class DxfConverter {
         ...(thickness !== null ? { lineThickness: thickness } : {})
       });
     }
+  }
+
+  // Id que a importação dá a uma camada de nome `name` (o mesmo que a origem terá quando for lida pelo importador).
+  private layerIdForSourceName(name: string): string {
+    return name === "0" ? "layer_0" : `layer_${name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "x"}`;
+  }
+
+  readClipObjects(records: ReadonlyArray<DxfRecord>): void {
+    this.dictionaries = readDictionaries(records);
+    this.spatialFilters = readSpatialFilters(records);
+  }
+
+  // Recorte da inserção: os pontos nas coordenadas da definição (documento: Y para baixo, em mm).
+  clipOf(record: DxfRecord): Readonly<{ clip: Point2D[]; alternative: Point2D[] }> | null {
+    if (this.spatialFilters.size === 0) {
+      return null;
+    }
+
+    const filter = spatialFilterOf(record, this.dictionaries, this.spatialFilters);
+
+    if (filter === undefined) {
+      return null;
+    }
+
+    const toDocument = (points: ReadonlyArray<Point2D>) => points.map((point) => this.point(point.x, point.y));
+    const clip = toDocument(clipInBlockSpace(filter));
+
+    return clip.length >= 3 ? { clip, alternative: toDocument(clipRaw(filter)) } : null;
   }
 
   // Camada corrente do arquivo, se existir e aceitar desenho (visível e destravada); senão, a camada 0.
@@ -1402,6 +1461,8 @@ class DxfConverter {
 
     const results: CadEntity[] = [];
     const baseProps = this.base(record, "insert");
+    // Espelhada (extrusão −Z) não leva o recorte: o sistema dele não é o do bloco.
+    const imported = flip ? null : this.clipOf(record);
 
     for (let row = 0; row < rows; row += 1) {
       for (let column = 0; column < columns; column += 1) {
@@ -1420,8 +1481,13 @@ class DxfConverter {
           position: this.point(position.x, position.y, flip),
           ...(Math.abs(decomposed.rotation) > 1e-12 ? { rotation: decomposed.rotation } : {}),
           ...(Math.abs(decomposed.scaleX - 1) > 1e-12 ? { scaleX: decomposed.scaleX } : {}),
-          ...(Math.abs(decomposed.scaleY - 1) > 1e-12 ? { scaleY: decomposed.scaleY } : {})
+          ...(Math.abs(decomposed.scaleY - 1) > 1e-12 ? { scaleY: decomposed.scaleY } : {}),
+          ...(imported !== null ? { clip: imported.clip } : {})
         };
+
+        if (imported !== null) {
+          this.clipAlternatives.set(reference.id, imported.alternative);
+        }
 
         results.push(reference);
       }
@@ -1827,7 +1893,13 @@ function resolveAttributes(entity: CadEntity, prepared: PreparedAttributes, pend
     return [entity];
   }
 
-  const definition = findBlockDefinition(prepared.blocks, entity.blockName)!;
+  const definition = findBlockDefinition(prepared.blocks, entity.blockName);
+
+  // Referência externa: não há definição para receber os atributos (a origem os traz).
+  if (definition === undefined) {
+    return [entity];
+  }
+
   const remaining = [...source.attributes];
   const values: Record<string, AttributeValue> = {};
 
@@ -1943,6 +2015,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   if (objects !== undefined) {
     converter.readMlineStyles(objectRecords);
     converter.readImageDefinitions(objectRecords);
+    converter.readClipObjects(objectRecords);
   }
 
   const tables = sections.get("TABLES");
@@ -1986,6 +2059,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
 
   // Blocos
   const blocks: BlockDefinition[] = [];
+  const xrefs: CadXrefDefinition[] = [];
   const blockNames = new Set<string>();
   const blocksSection = sections.get("BLOCKS");
 
@@ -2016,6 +2090,33 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
         for (const item of entityStream(records.slice(index + 1, end))) {
           addPaperItem(item, ownerHandle);
         }
+      }
+
+      const blockFlags = record.num(70, 0);
+
+      // Referência externa (XREF/sobreposição): o bloco só carrega o caminho; o desenho vem do arquivo.
+      if (name !== "" && (blockFlags & (XREF_BLOCK_FLAG | XREF_OVERLAY_FLAG)) !== 0) {
+        const path = decodeDxfName(record.str(1) ?? "").trim();
+        let unique = name;
+        let suffix = 2;
+
+        while (blockNames.has(unique.toLowerCase())) {
+          unique = `${name}_${suffix}`;
+          suffix += 1;
+        }
+
+        blockNames.add(unique.toLowerCase());
+        const hidden = converter.xrefHiddenLayers.get(name.toUpperCase());
+        const overlay = (blockFlags & XREF_OVERLAY_FLAG) !== 0;
+        xrefs.push({
+          id: `xref_${xrefs.length + 1}`,
+          name: unique,
+          source: { kind: "file", fileName: xrefFileName(path === "" ? name : path), ...(path !== "" ? { path } : {}) },
+          ...(overlay ? { overlay: true } : {}),
+          ...(hidden !== undefined && hidden.size > 0 ? { layerOverrides: Object.fromEntries([...hidden].map((id) => [id, { visible: false }])) } : {})
+        });
+        index = end + 1;
+        continue;
       }
 
       if (name !== "" && !IGNORED_BLOCK_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
@@ -2060,7 +2161,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   converter.ensureDefaultLayer();
 
   // Referências a blocos inexistentes (ou ignorados) são descartadas, no desenho e dentro dos blocos.
-  const known = new Set(blocks.map((block) => block.name));
+  const known = new Set([...blocks.map((block) => block.name), ...xrefs.map((xref) => xref.name)]);
   let missingReferences = 0;
   const keepReference = (entity: CadEntity): boolean => {
     if (entity.type !== "block" || known.has(entity.blockName)) {
@@ -2247,6 +2348,44 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   finalBlocks.forEach((block) => collectImages(block.entities));
   const usedImages = converter.images.filter((definition) => usedImageIds.has(definition.id));
 
+  // Recorte (XCLIP) que esvazia a inserção inteira: o sistema de coordenadas lido provavelmente não é o certo. Tenta a
+  // leitura alternativa (pontos já nas coordenadas da definição); se também esvaziar, a inserção fica sem o recorte.
+  let clippedInserts = 0;
+  let unclippedInserts = 0;
+  const checkClips = (list: ReadonlyArray<CadEntity>, definitions: ReadonlyArray<BlockDefinition>): CadEntity[] => list.map((entity) => {
+    if (entity.type !== "block" || entity.clip === undefined) {
+      return entity;
+    }
+
+    const emptied = (candidate: BlockReferenceEntity) => expandBlockReference(definitions, candidate).length === 0 && expandBlockReference(definitions, { ...candidate, clip: undefined } as unknown as BlockReferenceEntity).length > 0;
+
+    if (!emptied(entity)) {
+      clippedInserts += 1;
+      return entity;
+    }
+
+    const alternative = converter.clipAlternatives.get(entity.id);
+
+    if (alternative !== undefined && alternative.length >= 3 && !emptied({ ...entity, clip: alternative })) {
+      clippedInserts += 1;
+      return { ...entity, clip: alternative };
+    }
+
+    unclippedInserts += 1;
+    const { clip: _clip, ...rest } = entity;
+    return rest;
+  });
+  const checkedEntities = checkClips(finalEntities, finalBlocks);
+  const checkedBlocks = finalBlocks.map((block) => ({ ...block, entities: checkClips(block.entities, finalBlocks) }));
+
+  if (unclippedInserts > 0) {
+    converter.warn(`${unclippedInserts === 1 ? "O recorte de uma inserção de bloco não pôde" : `O recorte de ${unclippedInserts} inserções de bloco não pôde`} ser aplicado (deixaria o bloco vazio) e foi ignorado.`);
+  }
+
+  if (xrefs.length > 0) {
+    converter.warn(`${xrefs.length === 1 ? "O arquivo tem uma referência externa" : `O arquivo tem ${xrefs.length} referências externas`}: o DXF/DWG guarda só o caminho; forneça o arquivo de cada uma no Gerenciador de referências para vê-las.`);
+  }
+
   const document: CadDocument = {
     ...styled,
     ...(attributeMode === 0 ? { attributeDisplay: "off" as const } : attributeMode === 2 ? { attributeDisplay: "on" as const } : {}),
@@ -2255,10 +2394,11 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     // Standard, muitas vezes pequeno demais para ser visto no desenho.
     activeLayerId: converter.currentLayerId(header.get("$CLAYER")),
     activeDimensionStyleId: converter.currentDimStyleId(header.get("$DIMSTYLE")) ?? styled.activeDimensionStyleId,
-    ...(finalBlocks.length > 0 ? { blocks: finalBlocks } : {}),
+    ...(checkedBlocks.length > 0 ? { blocks: checkedBlocks } : {}),
     ...(layouts.length > 0 ? { layouts } : {}),
     ...(usedImages.length > 0 ? { images: usedImages } : {}),
-    entities: finalEntities
+    ...(xrefs.length > 0 ? { xrefs } : {}),
+    entities: checkedEntities
   };
 
   validateCadDocument(document);
@@ -2266,11 +2406,13 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
   return {
     document,
     report: {
-      entities: finalEntities.length,
-      blocks: finalBlocks.length,
+      entities: checkedEntities.length,
+      blocks: checkedBlocks.length,
       layers: converter.layers.length,
       ...(layouts.length > 0 ? { layouts: layouts.length, viewports: importedViewports } : {}),
       ...(usedImages.length > 0 ? { images: usedImages.length } : {}),
+      ...(xrefs.length > 0 ? { xrefs: xrefs.length } : {}),
+      ...(clippedInserts > 0 ? { clippedInserts } : {}),
       skipped: converter.skippedReport,
       warnings: converter.warningList,
       sourceUnit: unit?.name ?? "unspecified",

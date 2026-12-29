@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { makeTestApp, type TestApp } from '../../test/makeTestApp.js';
 import { addUserAndLogin, createProject, registerAndLogin } from '../../test/helpers.js';
-import { detectAssetFormat } from './imageFormat.js';
+import { XREF_FILE_MAGIC, detectAssetFormat } from './imageFormat.js';
 
 // Mesmos vetores usados pelo kernel (detectImageFormat em packages/cad-core): as duas implementacoes concordam.
 const vectors = JSON.parse(
@@ -77,6 +77,28 @@ describe('arquivos de imagem dos desenhos', () => {
     expect(got.headers['x-content-type-options']).toBe('nosniff');
     expect(got.headers['content-security-policy']).toContain('sandbox');
     expect(Buffer.compare(got.body as Buffer, file)).toBe(0);
+  });
+
+  it('aceita o arquivo de referencia externa pela assinatura (e so por ela)', async () => {
+    const file = Buffer.from(`${XREF_FILE_MAGIC}{"schemaVersion":"1"}`);
+    const sent = await upload(admin, drawingId, file);
+
+    expect(sent.status).toBe(201);
+    expect(sent.body.asset).toMatchObject({ hash: sha(file), format: 'xref' });
+
+    const got = await authed(admin)('get', `/drawings/${drawingId}/assets/${sha(file)}`).buffer(true).parse((res, done) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => done(null, Buffer.concat(chunks)));
+    });
+    expect(got.headers['content-type']).toBe('application/octet-stream');
+    expect(got.headers['x-content-type-options']).toBe('nosniff');
+    expect(Buffer.compare(got.body as Buffer, file)).toBe(0);
+
+    // Só o cabeçalho (sem conteúdo) ou um texto parecido não servem.
+    expect(detectAssetFormat(Uint8Array.from(Buffer.from(XREF_FILE_MAGIC)))).toBeNull();
+    expect(detectAssetFormat(Uint8Array.from(Buffer.from('CADWEB-XREF-FILE {}')))).toBeNull();
+    expect(XREF_FILE_MAGIC).toBe('CADWEB-XREF-FILE\n');
   });
 
   it('repetir o envio e inofensivo e o mesmo arquivo em outro desenho vira um registro so', async () => {
