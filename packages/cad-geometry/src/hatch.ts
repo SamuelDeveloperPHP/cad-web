@@ -126,10 +126,74 @@ export function pointInPolygon(point: Point2D, polygon: ReadonlyArray<Point2D>):
   return inside;
 }
 
+/** O ponto está sobre a borda do polígono (ou a menos de `tolerance` dela)? */
+function onPolygonBoundary(point: Point2D, polygon: ReadonlyArray<Point2D>, tolerance: number): boolean {
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const a = polygon[j]!;
+    const b = polygon[i]!;
+
+    // Rejeição barata pela caixa do lado antes da distância.
+    if ((point.x < a.x - tolerance && point.x < b.x - tolerance) || (point.x > a.x + tolerance && point.x > b.x + tolerance) || (point.y < a.y - tolerance && point.y < b.y - tolerance) || (point.y > a.y + tolerance && point.y > b.y + tolerance)) {
+      continue;
+    }
+
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lengthSquared = dx * dx + dy * dy;
+    const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared));
+
+    if (Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy)) <= tolerance) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Ponto do laço que serve para testar se ele está dentro de outro: o primeiro vértice, a não ser que ele caia sobre a
+ * borda de outro laço (laços recortados por um polígono compartilham trechos da borda e o teste ficaria ambíguo);
+ * nesse caso tenta os próximos vértices e os meios dos primeiros lados.
+ */
+function hatchLoopProbe(index: number, polygons: ReadonlyArray<ReadonlyArray<Point2D>>): Point2D | undefined {
+  const polygon = polygons[index]!;
+  const first = polygon[0];
+
+  if (first === undefined) {
+    return undefined;
+  }
+
+  const clear = (point: Point2D) => polygons.every((other, otherIndex) => otherIndex === index || !onPolygonBoundary(point, other, 1e-7));
+
+  if (clear(first)) {
+    return first;
+  }
+
+  const limit = Math.min(polygon.length, 8);
+
+  for (let position = 1; position < limit; position += 1) {
+    if (clear(polygon[position]!)) {
+      return polygon[position];
+    }
+  }
+
+  for (let position = 0; position < limit; position += 1) {
+    const a = polygon[position]!;
+    const b = polygon[(position + 1) % polygon.length]!;
+    const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+
+    if (clear(middle)) {
+      return middle;
+    }
+  }
+
+  return first;
+}
+
 /** Profundidade de cada laço: quantos outros laços o contêm (0 = externo). */
 export function hatchLoopDepths(polygons: ReadonlyArray<ReadonlyArray<Point2D>>): ReadonlyArray<number> {
   return polygons.map((polygon, index) => {
-    const probe = polygon[0];
+    const probe = hatchLoopProbe(index, polygons);
 
     if (probe === undefined) {
       return 0;

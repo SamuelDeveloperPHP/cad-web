@@ -55,5 +55,6 @@ export * from "./massHaul";
 export * from "./surfaceVolume";
 export * from "./platform";
 export * from "./polygonClip";
+export * from "./clipToPolygon";
 export * from "./annotation";
 export * from "./snapTracking";

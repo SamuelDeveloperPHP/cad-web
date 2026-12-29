@@ -248,6 +248,11 @@ export type BlockReferenceEntity = BaseEntity & Readonly<{
   scaleY?: number;
   // Valores e ajustes dos atributos desta inserção, pelo identificador.
   attributes?: Readonly<Record<string, AttributeValue>>;
+  // Recorte da inserção (XCLIP): polígono de 3 ou mais vértices nas coordenadas da definição, que acompanha a inserção;
+  // só o que cai dentro dele aparece (ver blockClip.ts).
+  clip?: ReadonlyArray<Point2D>;
+  // Recorte desligado (XCLIP OFF): o polígono continua guardado, mas a inserção aparece inteira.
+  clipOff?: boolean;
 }>;
 
 // Definição reutilizável: geometria nas coordenadas originais e o ponto base (origem da inserção).
@@ -399,6 +404,7 @@ export * from "./roadwayCurves";
 export * from "./platforms";
 export * from "./images";
 export * from "./xrefs";
+export * from "./blockClip";
 export * from "./documentTemplate";
 export * from "./templateCatalog";
 export * from "./sheet";

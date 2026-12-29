@@ -20,6 +20,7 @@ import {
   type Matrix2D,
   type Point2D
 } from "@cad-web/cad-geometry";
+import { clipEntitiesToPolygon, isUsableClip } from "./blockClip";
 import { transformHatchByMatrix } from "./hatchEntity";
 import { transformImageByMatrix } from "./images";
 import { annotationPrimitives, levelMarkElevation, slopeMarkRise, transformAnnotation, type AnnotationEntity } from "./annotations";
@@ -1096,8 +1097,15 @@ export function expandBlockReference(
   }
 
   const budget = { remaining: MAX_EXPANDED_ENTITIES };
-  const entities: CadEntity[] = [];
-  expandInto(blocks, definition, context, blockReferenceMatrix(reference, definition), reference.attributes, reference.id, reference.layerId, 0, [reference.blockName], budget, entities);
+  const matrix = blockReferenceMatrix(reference, definition);
+  let entities: CadEntity[] = [];
+  expandInto(blocks, definition, context, matrix, reference.attributes, reference.id, reference.layerId, 0, [reference.blockName], budget, entities);
+
+  // Recorte da inserção (XCLIP): o polígono está nas coordenadas da definição e vai para o desenho com a mesma matriz.
+  if (isUsableClip(reference.clip) && reference.clipOff !== true) {
+    entities = clipEntitiesToPolygon(entities, reference.clip.map((point) => transformPoint(point, matrix)));
+  }
+
   expansionCache.set(reference, { blocks, dimensionStyles: context?.dimensionStyles, units: context?.units, displayUnit: context?.displayUnit, attributeDisplay: context?.attributeDisplay, entities });
   return entities;
 }
@@ -1130,7 +1138,17 @@ function expandInto(
         continue;
       }
 
-      expandInto(blocks, nested, context, multiplyMatrices(matrix, blockReferenceMatrix(entity, nested)), entity.attributes, `${idPrefix}~${entity.id}`, inheritedLayer, depth + 1, [...path, entity.blockName], budget, out);
+      const nestedMatrix = multiplyMatrices(matrix, blockReferenceMatrix(entity, nested));
+
+      // O recorte (XCLIP) de uma inserção aninhada vale só para o que ela mesma traz.
+      if (isUsableClip(entity.clip) && entity.clipOff !== true) {
+        const inner: CadEntity[] = [];
+        expandInto(blocks, nested, context, nestedMatrix, entity.attributes, `${idPrefix}~${entity.id}`, inheritedLayer, depth + 1, [...path, entity.blockName], budget, inner);
+        out.push(...clipEntitiesToPolygon(inner, entity.clip.map((point) => transformPoint(point, nestedMatrix))));
+        continue;
+      }
+
+      expandInto(blocks, nested, context, nestedMatrix, entity.attributes, `${idPrefix}~${entity.id}`, inheritedLayer, depth + 1, [...path, entity.blockName], budget, out);
       continue;
     }
 
@@ -1193,6 +1211,11 @@ export function explodeBlockReference(
     return [];
   }
 
+  // Inserção recortada: o Explode devolve só o que o recorte deixa aparecer (já expandido, sem aninhados).
+  if (isUsableClip(reference.clip) && reference.clipOff !== true) {
+    return expandBlockReference(blocks, reference, context).map((entity, index) => ({ ...entity, id: makeId(entity, index) }));
+  }
+
   const matrix = blockReferenceMatrix(reference, definition);
   const results: CadEntity[] = [];
 
@@ -1227,8 +1250,9 @@ export function explodeBlockReference(
 
       // Sem representação como referência: expande o aninhado e usa ids derivados.
       const expanded: CadEntity[] = [];
-      expandInto(blocks, nested, context, multiplyMatrices(matrix, blockReferenceMatrix(entity, nested)), entity.attributes, id, layerId, 1, [reference.blockName, entity.blockName], { remaining: MAX_EXPANDED_ENTITIES }, expanded);
-      results.push(...expanded);
+      const nestedMatrix = multiplyMatrices(matrix, blockReferenceMatrix(entity, nested));
+      expandInto(blocks, nested, context, nestedMatrix, entity.attributes, id, layerId, 1, [reference.blockName, entity.blockName], { remaining: MAX_EXPANDED_ENTITIES }, expanded);
+      results.push(...(isUsableClip(entity.clip) && entity.clipOff !== true ? clipEntitiesToPolygon(expanded, entity.clip.map((point) => transformPoint(point, nestedMatrix))) : expanded));
       return;
     }
 
