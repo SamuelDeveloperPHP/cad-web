@@ -90,8 +90,10 @@ describe("SVG com referências externas", () => {
       layers: [{ id: "layer_0", name: "0", color: "#ffffff", visible: true, locked: false, order: 0 }, { id: "paredes", name: "Paredes", color: "#ff0000", visible: true, locked: false, order: 1 }],
       entities: [{ id: "w", type: "line", layerId: "paredes", start: { x: 0, y: 0 }, end: { x: 80, y: 0 } }]
     };
+    // A camada PAREDES da origem vem escondida pela sobrescrita da referência de teste: aqui ela entra visível.
     const real = documentWithXrefs();
-    const effective = applyXrefs(real, new Map([["x1", { document: origin }]]));
+    const visible: CadDocument = { ...real, xrefs: real.xrefs!.map((xref) => (xref.id === "x1" ? { ...xref, layerOverrides: {} } : xref)) };
+    const effective = applyXrefs(visible, new Map([["x1", { document: origin }]]));
 
     expect(effective.layers.some((layer) => layer.xref !== undefined)).toBe(true);
 
@@ -102,7 +104,12 @@ describe("SVG com referências externas", () => {
     expect(svg).toContain('data-layer-id="xref:x1:paredes"');
     expect(parsed.layers.every((layer) => layer.xref === undefined)).toBe(true);
     expect((parsed.blocks ?? []).every((block) => block.xref === undefined)).toBe(true);
-    expect(parsed.xrefs).toEqual([cloud, file]);
+    expect(parsed.xrefs).toEqual([{ ...cloud, layerOverrides: {} }, file]);
     expect(parsed.layers.map((layer) => layer.id)).toEqual(real.layers.map((layer) => layer.id));
+
+    // Com a camada escondida neste desenho (sobrescrita do `cloud` original), a linha dela some do SVG.
+    const hidden = applyXrefs(real, new Map([["x1", { document: origin }]]));
+
+    expect(serializeCadDocumentToSvg(hidden)).not.toContain('data-layer-id="xref:x1:paredes"');
   });
 });

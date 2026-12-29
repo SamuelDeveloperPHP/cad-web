@@ -33,6 +33,12 @@ export class Api {
     return (await response.json()) as T;
   }
 
+  async put<T>(path: string, data: unknown): Promise<T> {
+    const response = await this.request.put(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${this.token}` }, data });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()) as T;
+  }
+
   async addMember(email: string): Promise<Api> {
     await this.post("/users", { email, password: PASSWORD, role: "member" });
     const response = await this.request.post(`${API_URL}/auth/login`, { data: { email, password: PASSWORD } });

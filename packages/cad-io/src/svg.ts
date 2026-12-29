@@ -333,8 +333,25 @@ function serializeImageToSvg(entity: ImageEntity, precision: number, document: C
   return `<g data-image-id="${escapeSvgAttribute(entity.imageId)}">${clip}<image href="${escapeSvgAttribute(source)}" x="0" y="0" width="${number(entity.width)}" height="${number(entity.height)}" preserveAspectRatio="none" transform="${matrix}"${clipAttribute}${opacity}${filter}/>${frame}</g>`;
 }
 
+// Camadas ocultas de cada desenho (calculado uma vez): a geometria de bloco em camada oculta, como a das referências
+// externas com a camada escondida neste desenho, não vai no SVG (a tela e o PDF também a omitem).
+const hiddenLayerIdsCache = new WeakMap<CadDocument, ReadonlySet<string>>();
+
+function hiddenLayerIdsOf(document: CadDocument): ReadonlySet<string> {
+  let hidden = hiddenLayerIdsCache.get(document);
+
+  if (hidden === undefined) {
+    hidden = new Set(document.layers.filter((layer) => !layer.visible).map((layer) => layer.id));
+    hiddenLayerIdsCache.set(document, hidden);
+  }
+
+  return hidden;
+}
+
 function serializeBlockReferenceToSvg(entity: BlockReferenceEntity, precision: number, document: CadDocument): string {
+  const hidden = hiddenLayerIdsOf(document);
   const children = expandBlockReference(document.blocks, entity, document)
+    .filter((child) => !hidden.has(child.layerId))
     .map((child) => decorateEntityElement(serializeEntityToSvg(child, precision, document), child, false, 0))
     .filter((markup) => markup !== "");
 
