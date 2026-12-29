@@ -1,5 +1,6 @@
 import type { BlockDefinition, CadDocument, CadEntity, CadLayer, CadLayout } from "./index";
 import { mergeImageDefinitions } from "./images";
+import { mergeXrefDefinitions } from "./xrefs";
 import type { CadPlatform } from "./platforms";
 import type { CadAlignment } from "./roadway";
 import { stableStringify } from "./jsonStable";
@@ -167,7 +168,10 @@ export function mergeDocuments(
   const withPlatformsMerged: CadDocument = platformMerge.items.length === 0 ? withoutPlatforms : { ...withoutPlatforms, platforms: platformMerge.items };
   const { images: _images, ...withoutImages } = withPlatformsMerged;
   const mergedImages = mergeImageDefinitions(ours.images ?? [], theirs.images ?? []);
-  const merged: CadDocument = mergedImages.length === 0 ? withoutImages : { ...withoutImages, images: mergedImages };
+  const withImagesMerged: CadDocument = mergedImages.length === 0 ? withoutImages : { ...withoutImages, images: mergedImages };
+  const { xrefs: _xrefs, ...withoutXrefs } = withImagesMerged;
+  const mergedXrefs = mergeXrefDefinitions(ours.xrefs ?? [], theirs.xrefs ?? []);
+  const merged: CadDocument = mergedXrefs.length === 0 ? withoutXrefs : { ...withoutXrefs, xrefs: mergedXrefs };
 
   if (ours.blocks !== undefined || theirs.blocks !== undefined) {
     const mergedBlocks = unionBy<BlockDefinition>(

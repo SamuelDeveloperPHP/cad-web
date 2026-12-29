@@ -55,7 +55,7 @@ const MAX_DEPTH = 16;
 const MAX_EXPANDED_ENTITIES = 200_000;
 const EPSILON = 1e-9;
 // Camada "0": as entidades do bloco nela herdam a camada da referência (como no AutoCAD).
-const INHERIT_LAYER_ID = "layer_0";
+export const INHERIT_LAYER_ID = "layer_0";
 
 export function findBlockDefinition(blocks: ReadonlyArray<BlockDefinition> | undefined, name: string): BlockDefinition | undefined {
   return blocks?.find((block) => block.name === name);
