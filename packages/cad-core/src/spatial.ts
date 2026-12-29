@@ -14,6 +14,7 @@ import {
   type Point2D
 } from "@cad-web/cad-geometry";
 import { annotationPrimitives, type AnnotationEntity } from "./annotations";
+import type { AnnotationContext } from "./multileaders";
 import { expandBlockReference, type BlockAnnotationContext } from "./blocks";
 import { hatchBoundingBox } from "./hatchEntity";
 import { imageBoundingBox } from "./images";
@@ -59,6 +60,11 @@ const blockBoundingBoxCache = new WeakMap<ReadonlyArray<CadEntity>, BoundingBox>
 export function entityBoundingBox(entity: CadEntity, blocks?: ReadonlyArray<BlockDefinition>, context?: BlockAnnotationContext): BoundingBox {
   if (entity.type === "block") {
     return blockReferenceBoundingBox(entity, blocks, context);
+  }
+
+  // A chamada com bloco no conteúdo só tem a caixa completa com as definições de bloco do documento.
+  if (entity.type === "annotation" && entity.kind === "multileader" && entity.content.kind === "block" && blocks !== undefined) {
+    return annotationBoundingBox(entity, { ...context, blocks });
   }
 
   const cached = boundingBoxCache.get(entity);
@@ -211,13 +217,15 @@ function computeEntityBoundingBox(entity: CadEntity): BoundingBox {
 const annotationBoundingBoxCache = new WeakMap<AnnotationEntity, BoundingBox>();
 
 // A anotação ocupa o que o desenho derivado dela ocupa.
-function annotationBoundingBox(entity: AnnotationEntity): BoundingBox {
-  let bounds = annotationBoundingBoxCache.get(entity);
+function annotationBoundingBox(entity: AnnotationEntity, context?: AnnotationContext): BoundingBox {
+  const cacheable = context === undefined;
+  let bounds = cacheable ? annotationBoundingBoxCache.get(entity) : undefined;
 
   if (bounds === undefined) {
-    const boxes = annotationPrimitives(entity).map((part) => (part.type === "polyline" ? polylineBoundingBox(part.points) : part.type === "line" ? polylineBoundingBox([part.start, part.end]) : part.type === "circle" ? { minX: part.center.x - part.radius, minY: part.center.y - part.radius, maxX: part.center.x + part.radius, maxY: part.center.y + part.radius } : entityBoundingBox(part)));
+    const boxes = annotationPrimitives(entity, context).map((part) => (part.type === "polyline" ? polylineBoundingBox(part.points) : part.type === "line" ? polylineBoundingBox([part.start, part.end]) : part.type === "circle" ? { minX: part.center.x - part.radius, minY: part.center.y - part.radius, maxX: part.center.x + part.radius, maxY: part.center.y + part.radius } : entityBoundingBox(part, context?.blocks, context)));
     bounds = boxes.reduce((total, box) => ({ minX: Math.min(total.minX, box.minX), minY: Math.min(total.minY, box.minY), maxX: Math.max(total.maxX, box.maxX), maxY: Math.max(total.maxY, box.maxY) }));
-    annotationBoundingBoxCache.set(entity, bounds);
+
+    if (cacheable) annotationBoundingBoxCache.set(entity, bounds);
   }
 
   return bounds;

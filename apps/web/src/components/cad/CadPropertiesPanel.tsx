@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from "react";
-import { restrictedLayerIds, VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportToBounds, isClippedViewport, viewportToRectangle, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, imageDefinitionOf, imageRotation, imageSize, resizeImageWidth, rotateImageAboutInsertion, blockReferenceScale, findBlockDefinition, findXrefByName, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type ImageEntity, type SplineEntity, type TextEntity, type ViewportEntity, ownLayers} from "@cad-web/cad-core";
+import { restrictedLayerIds, VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportToBounds, isClippedViewport, viewportToRectangle, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, imageDefinitionOf, imageRotation, imageSize, resizeImageWidth, rotateImageAboutInsertion, blockReferenceScale, findBlockDefinition, findXrefByName, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type MultiLeaderEntity, type GridTableEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type ImageEntity, type SplineEntity, type TextEntity, type ViewportEntity, ownLayers} from "@cad-web/cad-core";
 import { HATCH_PATTERNS, formatDecimal, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
 import { downloadCoordinateTableCsv } from "../../services/surveyFiles";
 import { workingLengthFormat } from "../../services/workingUnits";
+import { PropertyInput, PropertyRow, PropertyTextArea, selectStyle } from "./CadPropertyFields";
+import { GridTableProperties, MultiLeaderProperties } from "./CadCalloutProperties";
 
 // Rótulos dos terminadores de cota exibidos no seletor de setas.
 const ARROW_TYPE_LABELS: Record<DimensionArrowType, string> = {
@@ -29,67 +31,6 @@ function visualSegmentAngle(start: { x: number; y: number }, end: { x: number; y
   return worldRadiansToVisualDegrees(Math.atan2(end.y - start.y, end.x - start.x));
 }
 
-const selectStyle = (disabled: boolean): React.CSSProperties => ({
-  width: '100%',
-  background: disabled ? 'transparent' : 'var(--cad-bg-dark)',
-  color: 'var(--cad-text)',
-  border: disabled ? 'none' : '1px solid var(--cad-border)',
-  fontSize: '11px',
-  padding: '2px'
-});
-
-// Área de texto de várias linhas que confirma no blur ou com Ctrl+Enter (Enter sozinho quebra a linha).
-function PropertyTextArea({ value, readOnly, allowEmpty, onChange }: { value: string, readOnly?: boolean, allowEmpty?: boolean, onChange: (val: string) => void }) {
-  const [localValue, setLocalValue] = useState(value);
-
-  useEffect(() => {
-    setLocalValue(value);
-  }, [value]);
-
-  const commit = () => {
-    // O texto não pode ficar vazio (o formato exige conteúdo); nesse caso o valor anterior volta.
-    // Valores de atributo (allowEmpty) podem ficar vazios.
-    if (localValue.trim() === "" && allowEmpty !== true) {
-      setLocalValue(value);
-      return;
-    }
-    if (localValue !== value) {
-      onChange(localValue);
-    }
-  };
-
-  return (
-    <textarea
-      value={localValue}
-      readOnly={readOnly}
-      rows={Math.min(6, Math.max(2, localValue.split("\n").length))}
-      onChange={e => setLocalValue(e.target.value)}
-      onBlur={commit}
-      onKeyDown={e => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-          e.preventDefault();
-          commit();
-        }
-        if (e.key === 'Escape') {
-          setLocalValue(value);
-        }
-      }}
-      style={{
-        width: '100%',
-        padding: '4px',
-        background: readOnly ? 'transparent' : 'var(--cad-bg-dark)',
-        border: readOnly ? 'none' : '1px solid var(--cad-border)',
-        color: 'var(--cad-text)',
-        fontSize: '11px',
-        outline: 'none',
-        borderRadius: '2px',
-        resize: 'vertical',
-        fontFamily: 'inherit'
-      }}
-    />
-  );
-}
-
 const XREF_STATUS_TEXT: Readonly<Record<string, string>> = {
   loading: "Carregando…",
   loaded: "Carregada",
@@ -106,60 +47,6 @@ function xrefStatusText(status: string | undefined, unloaded: boolean): string {
   return unloaded ? XREF_STATUS_TEXT.unloaded! : status === undefined ? "—" : XREF_STATUS_TEXT[status] ?? status;
 }
 
-function PropertyRow({ label, children }: { label: string, children: React.ReactNode }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 8px', borderBottom: '1px solid var(--cad-border)' }}>
-      <span style={{ fontSize: '11px', color: 'var(--cad-text-muted)' }}>{label}</span>
-      <div style={{ width: '60%' }}>{children}</div>
-    </div>
-  );
-}
-
-function PropertyInput({ value, readOnly, onChange, type = "text" }: { value: string | number, readOnly?: boolean, onChange?: (val: string) => void, type?: string }) {
-  const [localValue, setLocalValue] = useState(String(value));
-
-  useEffect(() => {
-    setLocalValue(String(value));
-  }, [value]);
-
-  const handleBlur = () => {
-    if (localValue !== String(value) && onChange) {
-      onChange(localValue);
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      handleBlur();
-    }
-    if (e.key === 'Escape') {
-      setLocalValue(String(value));
-    }
-  };
-
-  return (
-    <input
-      type={type}
-      value={localValue}
-      onChange={e => setLocalValue(e.target.value)}
-      onBlur={handleBlur}
-      onKeyDown={handleKeyDown}
-      readOnly={readOnly}
-      style={{
-        width: '100%',
-        padding: '4px',
-        background: readOnly ? 'transparent' : 'var(--cad-bg-dark)',
-        border: readOnly ? 'none' : '1px solid var(--cad-border)',
-        color: readOnly ? 'var(--cad-text-muted)' : 'var(--cad-text)',
-        fontSize: '11px',
-        outline: 'none',
-        borderRadius: '2px',
-        textAlign: type === "number" ? "right" : "left"
-      }}
-    />
-  );
-}
-
 import type { CadStore } from "../../state/useCadStore";
 
 // Rótulo do tipo de linha herdado da camada, mostrado na opção "Por camada".
@@ -168,7 +55,7 @@ function layerLineTypeLabel(type: Parameters<typeof lineTypeInfo>[0]): string {
 }
 
 // Cota de nível, declividade e tabela de coordenadas: os textos são derivados; aqui se editam os dados.
-function AnnotationProperties({ cad, entity, locked, onUpdate }: { cad: CadStore; entity: AnnotationEntity; locked: boolean; onUpdate(patch: Partial<CadEntity>): void }) {
+function SurveyAnnotationProperties({ cad, entity, locked, onUpdate }: { cad: CadStore; entity: Exclude<AnnotationEntity, MultiLeaderEntity | GridTableEntity>; locked: boolean; onUpdate(patch: Partial<CadEntity>): void }) {
   const len = workingLengthFormat(cad.document);
   const update = (patch: Record<string, unknown>) => onUpdate(patch as Partial<CadEntity>);
   const number = (text: string): number | null => {
@@ -270,6 +157,19 @@ function AnnotationProperties({ cad, entity, locked, onUpdate }: { cad: CadStore
       </PropertyRow>
     </>
   );
+}
+
+// Cada tipo de anotação tem a sua janela de propriedades: chamada múltipla, tabela em grade e as da topografia.
+function AnnotationProperties({ cad, entity, locked, onUpdate }: { cad: CadStore; entity: AnnotationEntity; locked: boolean; onUpdate(patch: Partial<CadEntity>): void }) {
+  if (entity.kind === "multileader") {
+    return <MultiLeaderProperties cad={cad} entity={entity} locked={locked} onUpdate={onUpdate} />;
+  }
+
+  if (entity.kind === "gridTable") {
+    return <GridTableProperties cad={cad} entity={entity} locked={locked} onUpdate={onUpdate} />;
+  }
+
+  return <SurveyAnnotationProperties cad={cad} entity={entity} locked={locked} onUpdate={onUpdate} />;
 }
 
 // Seleção com objeto de outra disciplina: o aviso vem antes das propriedades (as alterações são recusadas).

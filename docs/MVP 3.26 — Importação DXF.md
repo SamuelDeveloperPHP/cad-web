@@ -23,7 +23,7 @@ Item 5.3 do roadmap: abrir desenhos e **bibliotecas de blocos** da empresa vindo
 | Tipos de linha | `CONTINUOUS` = sólido; `DASH*`, `HIDDEN`, `CENTER`, `PHANTOM`, `DIVIDE`, `BORDER` = tracejado; `DOT` = pontilhado; o tipo da camada vale para as entidades "por camada" |
 | Cores | ACI 1–255 (tabela do AutoCAD) e cor verdadeira (420); preto e ACI 7 viram branco (fundo escuro); "por camada"/"por bloco" não definem cor própria |
 
-Ignoradas e contadas no relatório: `POINT`, `XLINE`, `RAY`, `ATTRIB`/`ATTDEF` (atributos: MVP 5.1), `MLEADER`, `IMAGE`, `3DFACE`, sólidos 3D, etc. Entidades do **espaço papel** (67 = 1) e invisíveis (60 = 1) não entram.
+Ignoradas e contadas no relatório: `POINT`, `XLINE`, `RAY`, `ATTRIB`/`ATTDEF` (atributos: MVP 5.1), `IMAGE` (MVP 5.9.1; `MULTILEADER` e `ACAD_TABLE` passaram a entrar como objetos editáveis no MVP 5.11), `3DFACE`, sólidos 3D, etc. Entidades do **espaço papel** (67 = 1) e invisíveis (60 = 1) não entram.
 
 ## Convenções
 

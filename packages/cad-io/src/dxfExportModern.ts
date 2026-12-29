@@ -46,6 +46,7 @@ import {
   convertUnit
 } from "@cad-web/cad-geometry";
 import { annotationsAsBlocks } from "./dxfAnnotations";
+import { DXF_ANNOTATION_APP, embeddedAnnotationOf, encodeAnnotationChunks } from "./dxfAnnotationData";
 import { aciToHex } from "./dxfColors";
 import { encodeCaret, DXF_MTEXT_LINE_RATIO, DXF_TEXT_CAP_RATIO } from "./dxfText";
 import { thicknessToLineweight } from "./dxfLineweight";
@@ -410,6 +411,8 @@ class DxfExporter {
   private readonly hasImages: boolean;
   // Há inserções recortadas (XCLIP): o SPATIAL_FILTER precisa da classe e dos dicionários de cada uma.
   private readonly hasClips: boolean;
+  // Há chamadas e tabelas que viajam como bloco com o objeto nos dados estendidos: o aplicativo precisa estar registrado.
+  private readonly hasEmbedded: boolean;
   private readonly clipFilters: Array<Readonly<{ insert: string; extension: string; filterDictionary: string; filter: string; points: ReadonlyArray<Point2D>; inverse: ReadonlyArray<number>; forward: ReadonlyArray<number> }>> = [];
   private readonly frameVisible: boolean;
 
@@ -426,6 +429,7 @@ class DxfExporter {
     this.frameVisible = images.some((image) => image.showFrame !== false);
     this.xrefPathOf = options.xrefPath ?? ((xref) => (xref.source.kind === "file" ? xref.source.path ?? xref.source.fileName : `${xrefFileName(xref.source.name).replace(/\.[^.]*$/, "") || xref.name}.dxf`));
     this.hasClips = hasBlockClips(document);
+    this.hasEmbedded = (document.blocks ?? []).some((block) => embeddedAnnotationOf(block) !== undefined);
     this.imagePathOf = options.imagePath ?? ((definition) => (definition.hash === undefined ? definition.path ?? definition.name : definition.name));
   }
 
@@ -1078,10 +1082,17 @@ class DxfExporter {
     this.tableStart("UCS", H.ucsTable, 0);
     this.g(0, "ENDTAB");
 
-    this.tableStart("APPID", H.appidTable, 1);
+    this.tableStart("APPID", H.appidTable, this.hasEmbedded ? 2 : 1);
     this.tableRecord("APPID", H.appidAcad, H.appidTable, "AcDbRegAppTableRecord");
     this.g(2, "ACAD");
     this.g(70, 0);
+
+    if (this.hasEmbedded) {
+      this.tableRecord("APPID", this.handle(), H.appidTable, "AcDbRegAppTableRecord");
+      this.g(2, DXF_ANNOTATION_APP);
+      this.g(70, 0);
+    }
+
     this.g(0, "ENDTAB");
 
     this.writeDimensionStyles();
@@ -1676,6 +1687,17 @@ class DxfExporter {
         this.gn(42, (entity.scaleY ?? 1) * unitFactor);
         this.gn(43, unitFactor);
         this.gn(50, worldRadiansToVisualDegrees(entity.rotation ?? 0));
+
+        // Chamada ou tabela do CAD-WEB: o objeto editável segue nos dados estendidos da inserção.
+        const embedded = embeddedAnnotationOf(definition);
+
+        if (embedded !== undefined) {
+          this.g(1001, DXF_ANNOTATION_APP);
+
+          for (const chunk of encodeAnnotationChunks(embedded, this.p.scale)) {
+            this.g(1000, chunk);
+          }
+        }
 
         if (definition !== undefined && attributes.length > 0) {
           this.attributes(entity, definition, attributes, insertHandle, layer);

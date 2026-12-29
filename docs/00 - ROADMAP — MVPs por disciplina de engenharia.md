@@ -48,6 +48,7 @@ Cada MVP indica o agente responsável (`.claude/agents/`). O `mvp-planner` detal
 | 5.9 ✅ | Abertura de DWG | Leitura de DWG no navegador (acadrust em WebAssembly), sem serviço externo, no editor e na migração da biblioteca; gravação em DWG fica fora | cad-dwg (pacote novo), cad-io, web-ui |
 | 5.9.1 ✅ | Fidelidade DWG e DXF | Imagens raster (`IMAGE`/`IMAGEDEF`) como entidade com arquivos no navegador e na nuvem, padrões de hachura com aresta spline e fonte TrueType embutida no PDF (grego, cirílico, símbolos; árabe e CJK como imagem) | cad-core, cad-io, cad-renderer, cad-tools, api-express, web-ui |
 | 5.10 ✅ | Referências externas (XREF) e recorte (XCLIP) | Usar outro desenho como referência (nuvem, versão fixa ou arquivo DXF/DWG/JSON) sem copiá-lo: camadas virtuais com sobrescritas, aviso de mudança, incorporar e desanexar; recorte de blocos e referências; `XREF`/`SPATIAL_FILTER` em DXF/DWG | cad-geometry, cad-core, cad-io, cad-tools, api-express, web-ui |
+| 5.11 ✅ | Chamadas múltiplas (MLEADER) e tabelas em grade (TABLE) | Chamada com várias linhas, seta, texto ou bloco e tabela com células mescladas, bordas e CSV, como objetos editáveis com um desfazer por edição; JSON, SVG e PDF; DXF R2000/R2018 grava bloco + dados estendidos (reabre editável no CAD-WEB) e lê `MULTILEADER` e `ACAD_TABLE` nativos; sem gravação nativa desses objetos nem de DWG | cad-geometry, cad-core, cad-io, cad-renderer, cad-tools, web-ui |
 
 ## Fase 3 — Civil e terraplanagem
 

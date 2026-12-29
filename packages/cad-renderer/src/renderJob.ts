@@ -360,7 +360,7 @@ export class DocumentRenderJob {
 
     // Cota de nível, declividade e tabela: desenhadas pelas linhas e textos derivados.
     if (entity.type === "annotation") {
-      for (const part of annotationPrimitives(entity)) {
+      for (const part of annotationPrimitives(entity, this.document)) {
         this.classifyEntity(part);
       }
       return;

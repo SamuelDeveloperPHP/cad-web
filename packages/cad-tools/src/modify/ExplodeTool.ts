@@ -1,6 +1,6 @@
 import {
   ExplodeEntitiesCommand,
-  annotationPrimitives, explodeBlockReference,
+  annotationPrimitives, explodeBlockReference, multiLeaderBlockReference,
   findXrefByName,
   hatchPatternFill,
   type CadDocument,
@@ -222,8 +222,11 @@ function explodeEntityToPair(entity: CadEntity, document: CadDocument, burst = f
   }
 
   if (entity.type === "annotation") {
+    // Chamada com bloco no conteúdo: o bloco segue como referência (um nível, como no AutoCAD).
+    const blockContent = entity.kind === "multileader" ? multiLeaderBlockReference(entity) : undefined;
     // Cota, declividade e tabela viram o seu desenho em linhas e textos.
-    const results = annotationPrimitives(entity).map((part, index) => ({ ...part, id: createExplodeId(part.type, entity.id, index) }) as CadEntity);
+    const parts = blockContent === undefined ? annotationPrimitives(entity) : [...annotationPrimitives(entity), blockContent];
+    const results = parts.map((part, index) => ({ ...part, id: createExplodeId(part.type, entity.id, index) }) as CadEntity);
     return { originalEntity: entity, resultEntities: results };
   }
 

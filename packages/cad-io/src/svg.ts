@@ -362,7 +362,7 @@ function serializeBlockReferenceToSvg(entity: BlockReferenceEntity, precision: n
 // A cota de nível, a declividade e a tabela saem como um grupo com o desenho derivado (o JSON da entidade, em
 // data-cad-entity, garante a ida e volta exata).
 function serializeAnnotationToSvg(entity: AnnotationEntity, precision: number, document: CadDocument): string {
-  const children = annotationPrimitives(entity)
+  const children = annotationPrimitives(entity, document)
     .map((child) => decorateEntityElement(serializeEntityToSvg(child, precision, document), child, false, 0))
     .filter((markup) => markup !== "");
 

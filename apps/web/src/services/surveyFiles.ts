@@ -1,5 +1,5 @@
 import type { SurveyPointInput } from "@cad-web/cad-core";
-import { serializeCoordinateTableToCsv, serializeSurveyPointsToCsv } from "@cad-web/cad-io";
+import { serializeCoordinateTableToCsv, serializeGridTableToCsv, serializeSurveyPointsToCsv } from "@cad-web/cad-io";
 import { downloadBlob } from "./dxfExportService";
 
 /**
@@ -29,4 +29,9 @@ export function downloadSurveyPointsCsv(points: ReadonlyArray<SurveyPointInput>,
 /** Planilha da tabela de coordenadas (o texto já traz a marca de ordem de bytes). */
 export function downloadCoordinateTableCsv(table: Parameters<typeof serializeCoordinateTableToCsv>[0], filename = "cad-web-coordenadas.csv"): void {
   downloadBlob(new Blob([serializeCoordinateTableToCsv(table)], { type: "text/csv;charset=utf-8" }), filename);
+}
+
+// Conteúdo da tabela em grade em CSV para planilhas (UTF-8 com BOM, ";").
+export function downloadGridTableCsv(table: Parameters<typeof serializeGridTableToCsv>[0], filename = "cad-web-tabela.csv"): void {
+  downloadBlob(new Blob([serializeGridTableToCsv(table)], { type: "text/csv;charset=utf-8" }), filename);
 }

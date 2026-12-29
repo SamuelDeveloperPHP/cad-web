@@ -78,6 +78,10 @@ import {
   type GradeLineTool,
   type CoordinateTableTool,
   type CoordinateTableSpec,
+  type MultiLeaderTool,
+  type MultiLeaderPreset,
+  type GridTableTool,
+  type GridTableSpec,
   ObjectSnapService,
   type AttributeDefinitionRequest,
   type HatchSettingsRequest,
@@ -113,7 +117,7 @@ import { createWebToolRegistry } from "../tools/toolRegistry";
 import { downloadAttributesCsv } from "../services/cadJsonExport";
 import { prepareImageFile } from "../services/imageAttach";
 
-export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "levelMark" | "slopeMark" | "coordTable" | "insertImage" | "imageClip" | "xclip";
+export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "levelMark" | "slopeMark" | "coordTable" | "insertImage" | "imageClip" | "xclip" | "mleader" | "mleaderadd" | "mleaderremove" | "gridTable";
 
 // Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
 // definição ou dos atributos de uma inserção.
@@ -126,6 +130,13 @@ export interface CloudDrawingInfo {
 }
 
 export type XrefDialogMode = "manager" | "attach";
+
+// Janelas das chamadas múltiplas e das tabelas em grade: aparência antes de posicionar, nova tabela e edições.
+export type CalloutDialog =
+  | Readonly<{ kind: "leaderStyle" }>
+  | Readonly<{ kind: "newTable" }>
+  | Readonly<{ kind: "editTable"; entityId: string }>
+  | Readonly<{ kind: "editLeader"; entityId: string }>;
 
 export type SurveyDialogKind = "georeference" | "convertGeoreference" | "import" | "surface" | "alignment" | "volumes" | "coordinates" | "surfaceVolume" | "terrain" | "exportPoints" | "platform" | "curves" | "superelevation" | "traverse";
 
@@ -182,7 +193,11 @@ const ACTIVE_CAD_TOOLS: ReadonlySet<string> = new Set<ActiveCadTool>([
   "coordTable",
   "insertImage",
   "imageClip",
-  "xclip"
+  "xclip",
+  "mleader",
+  "mleaderadd",
+  "mleaderremove",
+  "gridTable"
 ]);
 
 // Um nível do editor de blocos: o documento de trabalho tem o seu próprio histórico.
@@ -354,6 +369,13 @@ export type CadStore = Readonly<{
   startGradeLine(alignmentId: string): void;
   // Ativa a ferramenta que posiciona a tabela de coordenadas preparada pela janela.
   startCoordinateTable(spec: CoordinateTableSpec): void;
+  // Ativa a chamada múltipla com a aparência escolhida na janela.
+  startMultiLeader(preset: MultiLeaderPreset): void;
+  // Ativa a tabela em grade preparada pela janela de nova tabela.
+  startGridTable(spec: GridTableSpec): void;
+  calloutDialog: CalloutDialog | null;
+  openCalloutDialog(dialog: CalloutDialog): boolean;
+  closeCalloutDialog(): void;
   // Relê o terreno e os objetos de origem das cotas, declividades e tabelas (ATUALIZARCOTAS).
   refreshAnnotations(): void;
   closeSurveyDialog(): void;
@@ -855,7 +877,7 @@ export function useCadStore(): CadStore {
     }
 
     // A tabela de coordenadas, a imagem inserida e o recorte são feitos uma vez e devolvem o controle à seleção.
-    if (result.type === "complete" && (activeTool === "coordTable" || activeTool === "insertImage" || activeTool === "imageClip" || activeTool === "xclip")) {
+    if (result.type === "complete" && (activeTool === "coordTable" || activeTool === "insertImage" || activeTool === "imageClip" || activeTool === "xclip" || activeTool === "mleader" || activeTool === "mleaderadd" || activeTool === "mleaderremove" || activeTool === "gridTable")) {
       setActiveToolState("select");
       setSnapResult(null);
     }
@@ -1972,6 +1994,61 @@ export function useCadStore(): CadStore {
     }
   }, [pendingGradeLine, setActiveTool, toolRegistry]);
 
+  const [calloutDialog, setCalloutDialog] = useState<CalloutDialog | null>(null);
+  const [pendingMultiLeader, setPendingMultiLeader] = useState<MultiLeaderPreset | null>(null);
+  const [pendingGridTable, setPendingGridTable] = useState<GridTableSpec | null>(null);
+
+  const openCalloutDialog = useCallback((dialog: CalloutDialog) => {
+    if (isBlockedByBlockEdit()) {
+      return false;
+    }
+
+    setCalloutDialog(dialog);
+    return true;
+  }, [isBlockedByBlockEdit]);
+
+  const closeCalloutDialog = useCallback(() => setCalloutDialog(null), []);
+
+  const startMultiLeader = useCallback((preset: MultiLeaderPreset) => {
+    if (!isBlockedByBlockEdit()) {
+      setPendingMultiLeader(preset);
+    }
+  }, [isBlockedByBlockEdit]);
+
+  const startGridTable = useCallback((spec: GridTableSpec) => {
+    if (!isBlockedByBlockEdit()) {
+      setPendingGridTable(spec);
+    }
+  }, [isBlockedByBlockEdit]);
+
+  useEffect(() => {
+    if (pendingMultiLeader === null) {
+      return;
+    }
+
+    const tool = toolRegistry.resolve("mleader");
+    setPendingMultiLeader(null);
+
+    if (tool !== null && "presetLeader" in tool) {
+      (tool as MultiLeaderTool).presetLeader(pendingMultiLeader);
+      setActiveTool("mleader");
+    }
+  }, [pendingMultiLeader, setActiveTool, toolRegistry]);
+
+  useEffect(() => {
+    if (pendingGridTable === null) {
+      return;
+    }
+
+    const tool = toolRegistry.resolve("gridTable");
+    setPendingGridTable(null);
+
+    if (tool !== null && "presetTable" in tool) {
+      (tool as GridTableTool).presetTable(pendingGridTable);
+      setActiveTool("gridTable");
+    }
+  }, [pendingGridTable, setActiveTool, toolRegistry]);
+
   const [pendingCoordinateTable, setPendingCoordinateTable] = useState<CoordinateTableSpec | null>(null);
 
   const startCoordinateTable = useCallback((spec: CoordinateTableSpec) => {
@@ -2177,6 +2254,40 @@ export function useCadStore(): CadStore {
         return;
       }
 
+      // Chamadas e tabelas em grade: TABLE abre a janela de nova tabela; MLEADERSTYLE, a aparência da chamada;
+      // TABLEEDIT e MLEADEREDIT, o editor do objeto selecionado.
+      if (["table", "tbl", "tabelagrade", "tabelagrid", "novatabela"].includes(normalizedCommand)) {
+        openCalloutDialog({ kind: "newTable" });
+        return;
+      }
+
+      if (["mleaderstyle", "estilochamada", "chamadaestilo", "estilodachamada"].includes(normalizedCommand)) {
+        openCalloutDialog({ kind: "leaderStyle" });
+        return;
+      }
+
+      if (["tableedit", "tabedit", "editartabela", "tabelaedit"].includes(normalizedCommand)) {
+        const target = document.entities.find((entity) => entity.type === "annotation" && entity.kind === "gridTable" && selectedEntityIds.includes(entity.id));
+
+        if (target === undefined) {
+          showMessage("Selecione uma tabela em grade para editar.");
+        } else {
+          openCalloutDialog({ kind: "editTable", entityId: target.id });
+        }
+        return;
+      }
+
+      if (["mleaderedit", "editarchamada", "chamadaedit", "editartextochamada"].includes(normalizedCommand)) {
+        const target = document.entities.find((entity) => entity.type === "annotation" && entity.kind === "multileader" && selectedEntityIds.includes(entity.id));
+
+        if (target === undefined) {
+          showMessage("Selecione uma chamada múltipla para editar o texto.");
+        } else {
+          openCalloutDialog({ kind: "editLeader", entityId: target.id });
+        }
+        return;
+      }
+
       // Referências externas: XREF (gerenciador) e XATTACH (anexar uma origem nova).
       if (["xref", "xr", "xrefs", "referencias", "referenciasexternas", "referenciaexterna"].includes(normalizedCommand)) {
         openXrefDialog("manager");
@@ -2318,7 +2429,7 @@ export function useCadStore(): CadStore {
         processToolResult(toolRegistry.resolve(activeTool)?.onCommandInput(command, context) ?? { type: "none" });
       }
     },
-    [activeTool, activeHistory, enterModelSpace, leaveModelSpace, cancelBlockEditor, markBreaklines, refreshAnnotations, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, openXrefDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
+    [activeTool, activeHistory, enterModelSpace, leaveModelSpace, cancelBlockEditor, markBreaklines, refreshAnnotations, modelDocument.layouts, openLayout, openBlockEditor, openSurveyDialog, openCalloutDialog, openXrefDialog, saveBlockEditor, runAttributeCommand, selectedEntityIds, document, clearDocument, createToolContext, document.entities.length, processToolResult, redo, runEraseTool, setActiveTool, showMessage, toggleAxisLines, toggleCursorGuides, toggleDynamicInput, toolRegistry, undo, zoomToExtents, zoomPrevious]
   );
 
   const getActiveToolContextMenu = useCallback((): ReadonlyArray<ToolMenuItem> | null => {
@@ -2437,6 +2548,11 @@ export function useCadStore(): CadStore {
       markBreaklines,
       startGradeLine,
       startCoordinateTable,
+      startMultiLeader,
+      startGridTable,
+      calloutDialog,
+      openCalloutDialog,
+      closeCalloutDialog,
       refreshAnnotations,
       closeSurveyDialog,
       isBlockedByBlockEdit,
@@ -2505,6 +2621,11 @@ export function useCadStore(): CadStore {
       markBreaklines,
       startGradeLine,
       startCoordinateTable,
+      startMultiLeader,
+      startGridTable,
+      calloutDialog,
+      openCalloutDialog,
+      closeCalloutDialog,
       refreshAnnotations,
       closeSurveyDialog,
       saveBlockEditor,

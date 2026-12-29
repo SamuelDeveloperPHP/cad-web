@@ -3,7 +3,10 @@ import { curveOfEntity, spanEndpoints, wrapAngle, curvePointAt } from "./curveTr
 import { ellipseParamAtPoint, ellipsePointAtParam, normalizeEllipseAxes, normalizeEllipseSweep } from "./ellipse";
 import { getRectangleCorners } from "./explode";
 import { fitPointsToBezierChain } from "./spline";
+import { gridTableLayout, type GridTableInput } from "./gridTable";
+import { multiLeaderConnection, hasDogleg } from "./multileader";
 import { isValidOutline } from "./simplePolygon";
+import { textAxes } from "./text";
 import { getSplineGripPoints, splineUsesFitGrips, updateSplineByGrip } from "./splineGrips";
 import type { Point2D } from "./types";
 
@@ -65,7 +68,17 @@ type SplineShape = Readonly<{
 type AnnotationGripShape =
   | Readonly<{ type: "annotation"; kind: "level"; position: Point2D; textPoint: Point2D }>
   | Readonly<{ type: "annotation"; kind: "slope"; start: Point2D; end: Point2D; labelPoint?: Point2D | undefined }>
-  | Readonly<{ type: "annotation"; kind: "table"; position: Point2D }>;
+  | Readonly<{ type: "annotation"; kind: "table"; position: Point2D }>
+  // Chamada múltipla: pontas, vértices, junções e texto.
+  | Readonly<{
+      type: "annotation";
+      kind: "multileader";
+      roots: ReadonlyArray<Readonly<{ joint: Point2D; lines: ReadonlyArray<ReadonlyArray<Point2D>>; dogleg?: Point2D | undefined }>>;
+      // Ponto de inserção do texto ou do bloco; ausente = sem conteúdo.
+      contentPosition?: Point2D | undefined;
+    }>
+  // Tabela em grade: o canto (move) e as bordas de cada coluna e de cada linha (redimensionam).
+  | (Readonly<{ type: "annotation"; kind: "gridTable" }> & GridTableInput);
 
 export type GripEntityShape = AnnotationGripShape | LineShape | CircleShape | ArcShape | EllipseShape | PolylineShape | RectangleShape | ViewportShape | ImageShape | TextShape | PointShape | SplineShape;
 
@@ -126,6 +139,8 @@ export function getEntityGripPoints(entity: GripEntityShape): ReadonlyArray<Enti
     case "annotation":
       if (entity.kind === "level") return [square("anchor", entity.position), square("text", entity.textPoint)];
       if (entity.kind === "table") return [square("insert", entity.position)];
+      if (entity.kind === "multileader") return multiLeaderGrips(entity);
+      if (entity.kind === "gridTable") return gridTableGrips(entity);
       return [square("start", entity.start), square("end", entity.end), square("label", entity.labelPoint ?? midpoint(entity.start, entity.end))];
     case "spline":
       return getSplineGripPoints(entity).map((grip) => ({
@@ -188,6 +203,8 @@ function updateShape(entity: GripEntityShape, gripId: string, point: Point2D): P
         return gripId === "anchor" ? { position: copy(point), textPoint: add(entity.textPoint, subtract(point, entity.position)) } : null;
       }
       if (entity.kind === "table") return gripId === "insert" ? { position: copy(point) } : null;
+      if (entity.kind === "multileader") return updateMultiLeader(entity, gripId, point);
+      if (entity.kind === "gridTable") return updateGridTable(entity, gripId, point);
       if (gripId === "label") return { labelPoint: copy(point) };
       if (gripId !== "start" && gripId !== "end") return null;
       const other = gripId === "start" ? entity.end : entity.start;
@@ -531,4 +548,142 @@ function distance(a: Point2D, b: Point2D): number {
 
 function copy(point: Point2D): Point2D {
   return { x: point.x, y: point.y };
+}
+
+
+// ------------------------------------------------------------------------------------------------
+// Chamada múltipla
+// ------------------------------------------------------------------------------------------------
+
+type MultiLeaderGrips = Extract<AnnotationGripShape, { kind: "multileader" }>;
+type GridTableGrips = Extract<AnnotationGripShape, { kind: "gridTable" }>;
+
+function multiLeaderGrips(entity: MultiLeaderGrips): EntityGrip[] {
+  const grips: EntityGrip[] = [];
+
+  entity.roots.forEach((root, rootIndex) => {
+    root.lines.forEach((line, lineIndex) => {
+      line.forEach((vertex, vertexIndex) => {
+        grips.push(vertexIndex === 0 ? square(`tip:${rootIndex}:${lineIndex}`, vertex) : { id: `v:${rootIndex}:${lineIndex}:${vertexIndex}`, point: vertex, shape: "circle" });
+      });
+    });
+    grips.push(square(`joint:${rootIndex}`, root.joint));
+  });
+
+  if (entity.contentPosition !== undefined) grips.push(square("content", entity.contentPosition));
+
+  return grips;
+}
+
+function updateMultiLeader(entity: MultiLeaderGrips, gripId: string, point: Point2D): Partial<GripEntityShape> | null {
+  const roots = entity.roots.map((root) => ({ ...root, lines: root.lines.map((line) => [...line]) }));
+  const parts = gripId.split(":");
+
+  if (parts[0] === "content") {
+    // O texto leva as junções junto: as pontas ficam e as linhas se esticam.
+    if (entity.contentPosition === undefined) return null;
+
+    const delta = subtract(point, entity.contentPosition);
+
+    return {
+      contentPosition: copy(point),
+      roots: roots.map((root) => ({ ...root, joint: add(root.joint, delta) }))
+    } as Partial<GripEntityShape>;
+  }
+
+  const rootIndex = Number(parts[1]);
+  const root = roots[rootIndex];
+
+  if (root === undefined) return null;
+
+  if (parts[0] === "joint") {
+    // Com apoio, a ligação com o texto fica onde está: a junção anda e o vetor de apoio se ajusta.
+    if (hasDogleg(root.dogleg)) {
+      const connection = multiLeaderConnection(root);
+      const dogleg = subtract(connection, point);
+
+      roots[rootIndex] = { ...root, joint: copy(point), dogleg: hasDogleg(dogleg) ? dogleg : root.dogleg };
+    } else {
+      roots[rootIndex] = { ...root, joint: copy(point) };
+    }
+
+    return { roots } as Partial<GripEntityShape>;
+  }
+
+  const lineIndex = Number(parts[2]);
+  const line = root.lines[lineIndex];
+
+  if ((parts[0] !== "tip" && parts[0] !== "v") || line === undefined) return null;
+
+  const vertexIndex = parts[0] === "tip" ? 0 : Number(parts[3]);
+
+  if (!Number.isInteger(vertexIndex) || vertexIndex < 0 || vertexIndex >= line.length) return null;
+
+  line[vertexIndex] = copy(point);
+
+  return { roots } as Partial<GripEntityShape>;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Tabela em grade
+// ------------------------------------------------------------------------------------------------
+
+function gridTableOrigin(entity: GridTableGrips, x: number, y: number): Point2D {
+  const axes = textAxes(entity.rotation ?? 0);
+
+  return {
+    x: entity.position.x + x * axes.direction.x - y * axes.up.x,
+    y: entity.position.y + x * axes.direction.y - y * axes.up.y
+  };
+}
+
+function gridTableGrips(entity: GridTableGrips): EntityGrip[] {
+  const layout = gridTableLayout(entity);
+  const grips: EntityGrip[] = [square("insert", entity.position)];
+
+  // Borda direita de cada coluna (no topo) e borda de baixo de cada linha (à esquerda).
+  for (let column = 1; column < layout.columnX.length; column += 1) {
+    grips.push({ id: `col:${column - 1}`, point: gridTableOrigin(entity, layout.columnX[column]!, 0), shape: "segment" });
+  }
+
+  for (let row = 1; row < layout.rowY.length; row += 1) {
+    grips.push({ id: `row:${row - 1}`, point: gridTableOrigin(entity, 0, layout.rowY[row]!), shape: "segment" });
+  }
+
+  return grips;
+}
+
+const MIN_GRID_SIZE = 1e-3;
+
+function updateGridTable(entity: GridTableGrips, gripId: string, point: Point2D): Partial<GripEntityShape> | null {
+  if (gripId === "insert") return { position: copy(point) } as Partial<GripEntityShape>;
+
+  const layout = gridTableLayout(entity);
+  const axes = textAxes(entity.rotation ?? 0);
+  const dx = point.x - entity.position.x;
+  const dy = point.y - entity.position.y;
+  // Coordenadas locais do ponto: x na leitura, y para baixo.
+  const x = dx * axes.direction.x + dy * axes.direction.y;
+  const y = -(dx * axes.up.x + dy * axes.up.y);
+  const column = parseIndexedId(gripId, "col");
+
+  if (column !== null && column < layout.columnX.length - 1) {
+    const width = x - layout.columnX[column]!;
+
+    if (!(width > MIN_GRID_SIZE)) return null;
+
+    return { columnWidths: entity.columnWidths.map((value, index) => (index === column ? width : value)) } as Partial<GripEntityShape>;
+  }
+
+  const row = parseIndexedId(gripId, "row");
+
+  if (row !== null && row < layout.rowY.length - 1) {
+    const height = y - layout.rowY[row]!;
+
+    if (!(height > MIN_GRID_SIZE)) return null;
+
+    return { rowHeights: entity.rowHeights.map((value, index) => (index === row ? height : value)) } as Partial<GripEntityShape>;
+  }
+
+  return null;
 }
