@@ -1,5 +1,7 @@
 import {
+  annotationAnchors,
   attributeDefinitions,
+  transformAnnotation,
   type LineType,
   attributeInDrawing,
   blockReferenceMatrix,
@@ -30,6 +32,7 @@ import {
   type TextEntity
 } from "@cad-web/cad-core";
 import { fitPointsToBezierChain, flattenHatchLoop, hatchLoopsFromPaths, hatchOuterLoops, textLayout, visualDegreesToWorldRadians, type HatchBoundaryPath, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
+import { DXF_ANNOTATION_BLOCK_PREFIX, decodeAnnotationXdata, type EmbeddedAnnotation } from "./dxfAnnotationData";
 import { imageFromDxf, readImage, readImageDefinition, type RawImageDefinition } from "./dxfImage";
 import { dimStyleId, readDimStyle, readDimensionDefinition, readDimensionOverrides } from "./dxfDimensionImport";
 import { buildDimensionExport } from "./dxfDimension";
@@ -772,7 +775,12 @@ class DxfConverter {
 
   // ---- entidades ----
 
+  // A entidade em conversão está no espaço papel (as chamadas e tabelas do CAD-WEB só voltam como objeto no modelo).
+  private inPaper = false;
+
   convert(record: DxfRecord, children: ReadonlyArray<DxfRecord> = [], paper = false): CadEntity[] {
+    this.inPaper = paper;
+
     if (!paper && record.num(67, 0) === 1) {
       this.skip("objetos das folhas (espaço papel)");
       return [];
@@ -1426,6 +1434,34 @@ class DxfConverter {
     }];
   }
 
+  /**
+   * A entidade guardada nos dados estendidos da inserção, levada à posição, ao giro e à escala que a inserção tem
+   * agora (o bloco foi gravado com a inserção no ponto de âncora, sem giro nem escala). null quando a escala não é
+   * uniforme: a inserção segue como bloco, com o desenho gravado.
+   */
+  private restoreEmbedded(record: DxfRecord, embedded: EmbeddedAnnotation, linear: Readonly<{ rotation: number; scaleX: number; scaleY: number }>): CadEntity | null {
+    const anchor = annotationAnchors(embedded.entity)[0];
+
+    if (anchor === undefined || Math.abs(Math.abs(linear.scaleX) - Math.abs(linear.scaleY)) > 1e-6 * Math.max(1, Math.abs(linear.scaleX))) {
+      return null;
+    }
+
+    // O bloco gravado tinha o desenho em unidades do arquivo (mm / divisor); a leitura as devolve a mm pela escala atual.
+    const ratio = this.scale / embedded.unitDivisor;
+    const position = this.point(record.num(10, 0), record.num(20, 0));
+    const cos = Math.cos(linear.rotation);
+    const sin = Math.sin(linear.rotation);
+    const map = (point: Point2D): Point2D => {
+      const dx = (point.x - anchor.x) * ratio * linear.scaleX;
+      const dy = (point.y - anchor.y) * ratio * linear.scaleY;
+
+      return { x: position.x + cos * dx - sin * dy, y: position.y + sin * dx + cos * dy };
+    };
+    const moved = transformAnnotation(embedded.entity, map, { scale: Math.abs(linear.scaleX) * ratio });
+
+    return { ...moved, ...this.base(record, "insert") } as CadEntity;
+  }
+
   private insert(record: DxfRecord, flip: boolean, children: ReadonlyArray<DxfRecord>): CadEntity[] {
     const name = decodeDxfName(record.str(2) ?? "").trim();
 
@@ -1457,6 +1493,16 @@ class DxfConverter {
     if (decomposed === null) {
       this.skip("INSERT (transformação sem suporte)");
       return [];
+    }
+
+    // Chamada ou tabela do CAD-WEB gravada num DXF: volta como o objeto editável, levando o que foi feito à inserção.
+    if (!flip && !this.inPaper && columns * rows === 1) {
+      const embedded = decodeAnnotationXdata(record.codes, record.values);
+      const restored = embedded === null ? null : this.restoreEmbedded(record, embedded, decomposed);
+
+      if (restored !== null) {
+        return [restored];
+      }
     }
 
     const results: CadEntity[] = [];
@@ -1757,7 +1803,8 @@ function dropUnusedAnonymousBlocks(blocks: ReadonlyArray<BlockDefinition>, entit
   visit(entities);
   blocks.forEach((block) => visit(block.entities));
 
-  return blocks.filter((block) => !/^\*d\d*$/i.test(block.name) || used.has(block.name));
+  // Os blocos gerados para chamadas e tabelas do CAD-WEB também: o objeto voltou a ser editável.
+  return blocks.filter((block) => (!/^\*d\d*$/i.test(block.name) && !block.name.startsWith(DXF_ANNOTATION_BLOCK_PREFIX)) || used.has(block.name));
 }
 
 function pairPoints(xs: ReadonlyArray<number>, ys: ReadonlyArray<number>): Point2D[] {

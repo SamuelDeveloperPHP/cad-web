@@ -40,6 +40,7 @@ import {
   type Point2D
 } from "@cad-web/cad-geometry";
 import { annotationsAsBlocks } from "./dxfAnnotations";
+import { DXF_ANNOTATION_APP, embeddedAnnotationOf, encodeAnnotationChunks } from "./dxfAnnotationData";
 import { aciToHex } from "./dxfColors";
 import { DXF_DEFAULT_TEXT_STYLE, DXF_TEXT_CAP_RATIO, DXF_TEXT_STYLE_PREFIX } from "./dxfText";
 
@@ -282,6 +283,18 @@ function writeTables(
   writer.tag(0, "ENDTAB");
   writeTextStyleTable(writer, document, dimensions);
   writeDimensionStyleTable(writer, dimensions);
+
+  // Chamadas e tabelas do CAD-WEB levam o objeto editável nos dados estendidos da inserção: o aplicativo é registrado.
+  if ((document.blocks ?? []).some((block) => embeddedAnnotationOf(block) !== undefined)) {
+    writer.tag(0, "TABLE");
+    writer.tag(2, "APPID");
+    writer.tag(70, 1);
+    writer.tag(0, "APPID");
+    writer.tag(2, DXF_ANNOTATION_APP);
+    writer.tag(70, 0);
+    writer.tag(0, "ENDTAB");
+  }
+
   writer.tag(0, "ENDSEC");
 }
 
@@ -498,6 +511,16 @@ function writeInsert(writer: DxfWriter, entity: BlockReferenceEntity, context: E
   const rotation = toDxfDegrees(-(entity.rotation ?? 0));
   if (rotation !== 0) {
     writer.tag(50, rotation);
+  }
+
+  const embedded = embeddedAnnotationOf(definition);
+
+  if (embedded !== undefined) {
+    writer.tag(1001, DXF_ANNOTATION_APP);
+
+    for (const chunk of encodeAnnotationChunks(embedded, 1)) {
+      writer.tag(1000, chunk);
+    }
   }
 
   if (attributes.length === 0) {

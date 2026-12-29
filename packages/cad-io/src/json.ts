@@ -1461,8 +1461,225 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 // Anotações de nível, inclinação e coordenadas: só os pontos e valores são gravados; o desenho é derivado.
+const TABLE_ALIGN_VALUES = ["topLeft", "topCenter", "topRight", "middleLeft", "middleCenter", "middleRight", "bottomLeft", "bottomCenter", "bottomRight"];
+const MAX_TABLE_CELLS = 250_000;
+const MAX_MULTILEADER_ROOTS = 64;
+const MAX_MULTILEADER_POINTS = 4096;
+
+function assertOptionalPositiveNumber(value: unknown, path: string): void {
+  if (value !== undefined) {
+    assertPositiveNumber(value, path);
+  }
+}
+
+function assertOptionalFiniteNumber(value: unknown, path: string): void {
+  if (value !== undefined) {
+    assertFiniteNumber(value, path);
+  }
+}
+
+function assertAttachment(value: unknown, path: string): void {
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 8) {
+    throw new CadIoValidationError("Attachment must be an integer between 0 and 8", path);
+  }
+}
+
+// Chamada múltipla: raízes (junção, linhas e apoio), conteúdo (texto, bloco ou nada) e estilo da linha e da seta.
+function validateMultiLeader(entity: Record<string, unknown>, path: string): void {
+  const roots = entity.roots;
+
+  if (!Array.isArray(roots) || roots.length === 0 || roots.length > MAX_MULTILEADER_ROOTS) {
+    throw new CadIoValidationError("Multileader roots must be a non-empty array", `${path}.roots`);
+  }
+
+  let points = 0;
+
+  roots.forEach((rootValue: unknown, rootIndex: number) => {
+    const rootPath = `${path}.roots[${rootIndex}]`;
+    const root = assertRecord(rootValue, rootPath);
+
+    validatePoint(root.joint, `${rootPath}.joint`);
+
+    if (root.dogleg !== undefined) {
+      validatePoint(root.dogleg, `${rootPath}.dogleg`);
+    }
+
+    if (!Array.isArray(root.lines) || root.lines.length === 0) {
+      throw new CadIoValidationError("Multileader root lines must be a non-empty array", `${rootPath}.lines`);
+    }
+
+    root.lines.forEach((line: unknown, lineIndex: number) => {
+      if (!Array.isArray(line) || line.length === 0) {
+        throw new CadIoValidationError("Multileader line must be a non-empty array of points", `${rootPath}.lines[${lineIndex}]`);
+      }
+
+      points += line.length;
+
+      if (points > MAX_MULTILEADER_POINTS) {
+        throw new CadIoValidationError("Multileader has too many points", `${rootPath}.lines`);
+      }
+
+      line.forEach((point: unknown, pointIndex: number) => validatePoint(point, `${rootPath}.lines[${lineIndex}][${pointIndex}]`));
+    });
+  });
+
+  const content = assertRecord(entity.content, `${path}.content`);
+
+  assertRequiredOneOf(content.kind, ["text", "block", "none"], `${path}.content.kind`);
+
+  if (content.kind === "text") {
+    assertString(content.text, `${path}.content.text`);
+    validatePoint(content.position, `${path}.content.position`);
+    assertPositiveNumber(content.height, `${path}.content.height`);
+    assertOptionalFiniteNumber(content.rotation, `${path}.content.rotation`);
+    assertRequiredOneOf(content.align, ["left", "center", "right"], `${path}.content.align`);
+    assertOptionalPositiveNumber(content.lineSpacing, `${path}.content.lineSpacing`);
+    assertOneOf(content.frame, ["rectangle", "circle"], `${path}.content.frame`);
+    assertOptionalBoolean(content.bold, `${path}.content.bold`);
+    assertOptionalString(content.color, `${path}.content.color`);
+  } else if (content.kind === "block") {
+    assertString(content.name, `${path}.content.name`);
+    validatePoint(content.position, `${path}.content.position`);
+    assertPositiveNumber(content.scale, `${path}.content.scale`);
+    assertOptionalFiniteNumber(content.rotation, `${path}.content.rotation`);
+
+    if (content.attributes !== undefined) {
+      const attributes = assertRecord(content.attributes, `${path}.content.attributes`);
+
+      for (const [tag, value] of Object.entries(attributes)) {
+        if (typeof value !== "string") {
+          throw new CadIoValidationError("Multileader block attribute must be a string", `${path}.content.attributes.${tag}`);
+        }
+      }
+    }
+  }
+
+  assertRequiredOneOf(entity.leaderType, ["straight", "spline", "none"], `${path}.leaderType`);
+  assertRequiredOneOf(entity.arrowType, ["arrow", "tick", "open", "dot", "none"], `${path}.arrowType`);
+  assertFiniteNumber(entity.arrowSize, `${path}.arrowSize`);
+
+  if ((entity.arrowSize as number) < 0) {
+    throw new CadIoValidationError("Value must not be negative", `${path}.arrowSize`);
+  }
+
+  assertFiniteNumber(entity.gap, `${path}.gap`);
+  assertAttachment(entity.leftAttachment, `${path}.leftAttachment`);
+  assertAttachment(entity.rightAttachment, `${path}.rightAttachment`);
+}
+
+function validateTableRoleStyle(value: unknown, path: string): void {
+  const style = assertRecord(value, path);
+
+  assertPositiveNumber(style.textHeight, `${path}.textHeight`);
+  assertRequiredOneOf(style.align, TABLE_ALIGN_VALUES, `${path}.align`);
+  assertOptionalBoolean(style.bold, `${path}.bold`);
+  assertOptionalString(style.color, `${path}.color`);
+  assertOptionalString(style.fill, `${path}.fill`);
+}
+
+// Tabela em grade: medidas das colunas e linhas, células completas (linhas × colunas), mesclagens e estilos.
+function validateGridTable(entity: Record<string, unknown>, path: string): void {
+  validatePoint(entity.position, `${path}.position`);
+  assertOptionalFiniteNumber(entity.rotation, `${path}.rotation`);
+
+  const widths = entity.columnWidths;
+  const heights = entity.rowHeights;
+
+  if (!Array.isArray(widths) || widths.length === 0) {
+    throw new CadIoValidationError("Table columnWidths must be a non-empty array", `${path}.columnWidths`);
+  }
+
+  if (!Array.isArray(heights) || heights.length === 0) {
+    throw new CadIoValidationError("Table rowHeights must be a non-empty array", `${path}.rowHeights`);
+  }
+
+  if (widths.length * heights.length > MAX_TABLE_CELLS) {
+    throw new CadIoValidationError("Table is too large", `${path}.cells`);
+  }
+
+  widths.forEach((value: unknown, index: number) => assertPositiveNumber(value, `${path}.columnWidths[${index}]`));
+  heights.forEach((value: unknown, index: number) => assertPositiveNumber(value, `${path}.rowHeights[${index}]`));
+
+  if (!Array.isArray(entity.cells) || entity.cells.length !== heights.length) {
+    throw new CadIoValidationError("Table cells must have one row per row height", `${path}.cells`);
+  }
+
+  entity.cells.forEach((row: unknown, rowIndex: number) => {
+    const rowPath = `${path}.cells[${rowIndex}]`;
+
+    if (!Array.isArray(row) || row.length !== widths.length) {
+      throw new CadIoValidationError("Table row must have one cell per column", rowPath);
+    }
+
+    row.forEach((cellValue: unknown, colIndex: number) => {
+      const cellPath = `${rowPath}[${colIndex}]`;
+      const cell = assertRecord(cellValue, cellPath);
+
+      if (typeof cell.text !== "string") {
+        throw new CadIoValidationError("Table cell text must be a string", `${cellPath}.text`);
+      }
+
+      assertOneOf(cell.align, TABLE_ALIGN_VALUES, `${cellPath}.align`);
+      assertOptionalPositiveNumber(cell.textHeight, `${cellPath}.textHeight`);
+      assertOptionalBoolean(cell.bold, `${cellPath}.bold`);
+      assertOptionalString(cell.color, `${cellPath}.color`);
+      assertOptionalString(cell.fill, `${cellPath}.fill`);
+    });
+  });
+
+  if (!Array.isArray(entity.merges)) {
+    throw new CadIoValidationError("Table merges must be an array", `${path}.merges`);
+  }
+
+  entity.merges.forEach((mergeValue: unknown, index: number) => {
+    const mergePath = `${path}.merges[${index}]`;
+    const merge = assertRecord(mergeValue, mergePath);
+
+    for (const key of ["row", "col", "rowSpan", "colSpan"]) {
+      if (!Number.isInteger(merge[key]) || (merge[key] as number) < 0) {
+        throw new CadIoValidationError("Merge values must be non-negative integers", `${mergePath}.${key}`);
+      }
+    }
+
+    if ((merge.rowSpan as number) < 1 || (merge.colSpan as number) < 1
+      || (merge.row as number) + (merge.rowSpan as number) > heights.length
+      || (merge.col as number) + (merge.colSpan as number) > widths.length) {
+      throw new CadIoValidationError("Merge must be inside the table", mergePath);
+    }
+  });
+
+  for (const key of ["marginX", "marginY"]) {
+    assertFiniteNumber(entity[key], `${path}.${key}`);
+
+    if ((entity[key] as number) < 0) {
+      throw new CadIoValidationError("Value must not be negative", `${path}.${key}`);
+    }
+  }
+
+  for (const key of ["titleRow", "headerRow", "outerBorder", "innerBorder"]) {
+    if (typeof entity[key] !== "boolean") {
+      throw new CadIoValidationError("Value must be a boolean", `${path}.${key}`);
+    }
+  }
+
+  validateTableRoleStyle(entity.title, `${path}.title`);
+  validateTableRoleStyle(entity.header, `${path}.header`);
+  validateTableRoleStyle(entity.data, `${path}.data`);
+}
+
 function validateAnnotation(entity: Record<string, unknown>, path: string): void {
-  assertRequiredOneOf(entity.kind, ["level", "slope", "table"], `${path}.kind`);
+  assertRequiredOneOf(entity.kind, ["level", "slope", "table", "multileader", "gridTable"], `${path}.kind`);
+
+  if (entity.kind === "multileader") {
+    validateMultiLeader(entity, path);
+    return;
+  }
+
+  if (entity.kind === "gridTable") {
+    validateGridTable(entity, path);
+    return;
+  }
+
   assertPositiveNumber(entity.textHeight, `${path}.textHeight`);
   assertDecimals(entity.decimals, `${path}.decimals`);
   assertOptionalString(entity.prefix, `${path}.prefix`);

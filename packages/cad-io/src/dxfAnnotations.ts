@@ -1,10 +1,14 @@
 import { annotationAnchors, annotationPrimitives, type AnnotationEntity, type BlockDefinition, type CadDocument, type CadEntity } from "@cad-web/cad-core";
+import { DXF_ANNOTATION_BLOCK_PREFIX, isEmbeddedKind, rememberEmbeddedAnnotation } from "./dxfAnnotationData";
 
-// Nome-base do bloco gerado para cada tipo de anotação.
+// Nome-base do bloco gerado para cada tipo de anotação. A chamada múltipla e a tabela em grade levam o objeto
+// editável nos dados estendidos da inserção (ver dxfAnnotationData).
 const BLOCK_PREFIXES: Readonly<Record<AnnotationEntity["kind"], string>> = {
   level: "CADWEB_COTA",
   slope: "CADWEB_DECLIVIDADE",
-  table: "CADWEB_TABELA"
+  table: "CADWEB_TABELA",
+  multileader: `${DXF_ANNOTATION_BLOCK_PREFIX}CHAMADA`,
+  gridTable: `${DXF_ANNOTATION_BLOCK_PREFIX}TABELA`
 };
 
 /**
@@ -16,7 +20,7 @@ export function annotationsAsBlocks(document: CadDocument): CadDocument {
   const definitions = document.blocks ?? [];
   const used = new Set(definitions.map((block) => block.name.toUpperCase()));
   const generated: BlockDefinition[] = [];
-  const counters: Record<AnnotationEntity["kind"], number> = { level: 0, slope: 0, table: 0 };
+  const counters: Record<AnnotationEntity["kind"], number> = { level: 0, slope: 0, table: 0, multileader: 0, gridTable: 0 };
 
   const nextName = (kind: AnnotationEntity["kind"]): string => {
     let name: string;
@@ -43,7 +47,11 @@ export function annotationsAsBlocks(document: CadDocument): CadDocument {
       const name = nextName(entity.kind);
       const anchor = annotationAnchors(entity)[0]!;
 
-      generated.push({ name, basePoint: anchor, entities: annotationPrimitives(entity) });
+      const definition: BlockDefinition = { name, basePoint: anchor, entities: annotationPrimitives(entity, { ...document, blocks: definitions }) };
+
+      if (isEmbeddedKind(entity.kind)) rememberEmbeddedAnnotation(definition, entity);
+
+      generated.push(definition);
 
       return { id: entity.id, layerId: entity.layerId, type: "block", blockName: name, position: anchor };
     });
