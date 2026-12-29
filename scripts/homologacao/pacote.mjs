@@ -175,6 +175,8 @@ function acceptance(roteiro) {
 function readme(roteiro, { endereco, date, files }) {
   const total = [...roteiro.sections.values()].reduce((sum, section) => sum + section.steps.length, 0);
   // No pacote cada disciplina já tem a sua cópia: a frase do roteiro sobre "uma cópia deste arquivo" não se aplica.
+  // O comando da conferência automática já sai com o endereço do ambiente, quando ele foi informado.
+  const alvo = endereco ?? "https://endereco-do-ambiente";
   const howText = roteiro.how.text.replace(/^Uma cópia deste arquivo por disciplina\.\s*/, "");
   const table = files.map((file) => `| \`${file.name}\` | ${file.who} | ${file.what} |`).join("\n");
 
@@ -218,7 +220,7 @@ Faça **antes** de a equipe começar. O teste ponta a ponta **cria empresas de t
 do projeto (com \`npm ci\` e \`npx tsc -b\` feitos):
 
 \`\`\`powershell
-$env:E2E_BASE_URL="https://endereco-do-ambiente"; npx playwright test
+$env:E2E_BASE_URL="${alvo}"; npx playwright test
 npm run homologacao:desenhos -- C:\\desenhos --saida C:\\conferencia
 \`\`\`
 
