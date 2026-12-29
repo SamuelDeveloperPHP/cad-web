@@ -120,7 +120,7 @@ export interface CloudDrawingInfo {
   permissions: string[];
 }
 
-export type SurveyDialogKind = "georeference" | "import" | "surface" | "alignment" | "volumes" | "coordinates" | "surfaceVolume" | "terrain" | "exportPoints" | "platform" | "curves" | "superelevation";
+export type SurveyDialogKind = "georeference" | "convertGeoreference" | "import" | "surface" | "alignment" | "volumes" | "coordinates" | "surfaceVolume" | "terrain" | "exportPoints" | "platform" | "curves" | "superelevation";
 
 export type AttributeDialog =
   | Readonly<{ kind: "values"; request: AttributeValuesRequest }>
@@ -2091,6 +2091,7 @@ export function useCadStore(): CadStore {
       // Topografia: GEOREF (georreferência), PONTOS (importar pontos) e CURVAS (superfície e curvas de nível).
       const surveyCommands: Readonly<Record<string, SurveyDialogKind>> = {
         georef: "georeference", georreferencia: "georeference", georreferenciar: "georeference",
+        converterdatum: "convertGeoreference", datum: "convertGeoreference", converterfuso: "convertGeoreference", mudardatum: "convertGeoreference", converterdatumfuso: "convertGeoreference", converterdatumoufuso: "convertGeoreference",
         pontos: "import", importpts: "import", importarpontos: "import",
         curvas: "surface", curvasdenivel: "surface", contour: "surface", contours: "surface", superficie: "surface",
         alinhamento: "alignment", eixo: "alignment", alignment: "alignment", perfil: "alignment", secoes: "alignment", "seções": "alignment", greide: "alignment",

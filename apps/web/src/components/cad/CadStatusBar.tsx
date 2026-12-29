@@ -21,6 +21,8 @@ type CadStatusBarProps = Readonly<{
   documentUnits: string;
   // Coordenadas UTM (E, N em metros) sob o cursor; null quando o desenho não está georreferenciado.
   utm: Readonly<{ easting: number; northing: number }> | null;
+  // Datum e fuso em que o E/N está ("SIRGAS 2000 · fuso 23S"); null sem georreferência.
+  utmSystem?: string | null;
   onSnapSettingsChange(settings: SnapSettings): void;
   onToggleCursorGuides(): void;
   onToggleAxisLines(): void;
@@ -97,6 +99,7 @@ export function CadStatusBar({
   guideSettings,
   mouseWorld,
   utm,
+  utmSystem = null,
   onDisplayUnitChange,
   onSnapSettingsChange,
   onToggleAxisLines,
@@ -132,6 +135,7 @@ export function CadStatusBar({
         <StatusItem label="Y" value={formatCoord(mouseWorld.y === 0 ? 0 : -mouseWorld.y)} monospace />
         {utm !== null && (
           <>
+            {utmSystem !== null && <StatusItem label="UTM" value={utmSystem} />}
             <StatusItem label="E" value={`${utm.easting.toFixed(3)} m`} monospace />
             <StatusItem label="N" value={`${utm.northing.toFixed(3)} m`} monospace />
           </>

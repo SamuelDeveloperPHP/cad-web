@@ -38,16 +38,20 @@ export type GeoReferenceConversionPlan = Readonly<{
   /** Giro (rad) e fator de escala que a troca acrescentou à georreferência. */
   rotationChange: number;
   scaleChange: number;
-  /** Maior distância (m) entre a conversão ponto a ponto e a guardada, nos cantos, meios das bordas e centro da área desenhada. */
+  /** Maior distância (m) entre a conversão ponto a ponto e a guardada, nos cantos, meios das bordas e centro da área conferida. */
   maxDeviation: number;
   /** A mesma medida se só a origem mudasse (para mostrar o que o giro e a escala corrigem). */
   translationOnlyDeviation: number;
-  /** Lado maior (m) da área desenhada usada nas medidas; 0 para desenho vazio. */
+  /** Lado maior (m) da área desenhada; 0 para desenho vazio. */
   extent: number;
+  /** Meio lado (m) da área em que `maxDeviation` foi medido: a desenhada ou 1 km, o que for maior. */
+  checkedRadius: number;
   warnings: ReadonlyArray<string>;
 }>;
 
 const DEFAULT_TRANSLATION_TOLERANCE = 0.01;
+/** Meio lado mínimo (m) da área em que a conversão é conferida. */
+const MINIMUM_CHECKED_RADIUS_METERS = 1000;
 const DEVIATION_WARNING_METERS = 0.05;
 
 /** Valor com ruído numérico abaixo de 1e-12 vira o neutro (para o documento não ganhar `rotation: 1e-16`). */
@@ -83,14 +87,18 @@ export function planGeoReferenceConversion(document: CadDocument, target: GeoRef
 
   const bounds = documentBoundingBox(document);
   const center = bounds === null ? { x: 0, y: 0 } : { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 };
-  const samples =
-    bounds === null
-      ? [center]
-      : [
-          center,
-          { x: bounds.minX, y: bounds.minY }, { x: bounds.maxX, y: bounds.minY }, { x: bounds.maxX, y: bounds.maxY }, { x: bounds.minX, y: bounds.maxY },
-          { x: center.x, y: bounds.minY }, { x: bounds.maxX, y: center.y }, { x: center.x, y: bounds.maxY }, { x: bounds.minX, y: center.y }
-        ];
+  // Área em que a georreferência nova é conferida: a desenhada, ou um quadrado de 2 km de lado se ela for menor.
+  // Sem esse piso, um desenho de um ponto só (ou vazio) "provaria" que o giro de uma troca de fuso não importa,
+  // e o que fosse desenhado depois ficaria 2° fora da quadrícula nova.
+  const minimumHalfSide = convertUnit(MINIMUM_CHECKED_RADIUS_METERS, "m", document.units);
+  const halfWidth = Math.max(bounds === null ? 0 : (bounds.maxX - bounds.minX) / 2, minimumHalfSide);
+  const halfHeight = Math.max(bounds === null ? 0 : (bounds.maxY - bounds.minY) / 2, minimumHalfSide);
+  const box = { minX: center.x - halfWidth, maxX: center.x + halfWidth, minY: center.y - halfHeight, maxY: center.y + halfHeight };
+  const samples = [
+    center,
+    { x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY }, { x: box.maxX, y: box.maxY }, { x: box.minX, y: box.maxY },
+    { x: center.x, y: box.minY }, { x: box.maxX, y: center.y }, { x: center.x, y: box.maxY }, { x: box.minX, y: center.y }
+  ];
   const centerUtm = modelToUtm(document, center)!;
   const centerSource: UtmCoordinate = { zone: from.zone, hemisphere: from.hemisphere, easting: centerUtm.easting, northing: centerUtm.northing };
   const gridOptions = options.grids !== undefined ? { grids: options.grids } : {};
@@ -157,6 +165,7 @@ export function planGeoReferenceConversion(document: CadDocument, target: GeoRef
     maxDeviation,
     translationOnlyDeviation,
     extent: bounds === null ? 0 : Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) * convertUnit(1, document.units, "m"),
+    checkedRadius: Math.max(halfWidth, halfHeight) * convertUnit(1, document.units, "m"),
     warnings
   };
 }

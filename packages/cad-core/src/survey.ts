@@ -521,6 +521,44 @@ export function convertSurveyPoints(
   return { points: converted, report: { from, to, method, points: points.length, gridMisses, maxShiftMeters: maxShift } };
 }
 
+/**
+ * Prévia barata da conversão de um levantamento: converte só uma amostra (os pontos de maior e menor E/N e outros espaçados)
+ * para dizer, antes de importar, o deslocamento esperado e se parte dos pontos cai fora da grade NTv2.
+ * `gridMisses` e `points` do relatório valem para a amostra, não para o levantamento todo.
+ */
+export function previewSurveyConversion(
+  points: ReadonlyArray<SurveyPointInput>,
+  from: GeoReferenceSystem,
+  to: GeoReferenceSystem,
+  grids?: DatumGrids,
+  sampleSize = 256
+): SurveyConversionReport {
+  const step = Math.max(1, Math.floor(points.length / sampleSize));
+  const sample: SurveyPointInput[] = [];
+  let extremes: Array<SurveyPointInput | undefined> = [undefined, undefined, undefined, undefined];
+
+  points.forEach((point, index) => {
+    if (index % step === 0) {
+      sample.push(point);
+    }
+
+    extremes = [
+      extremes[0] === undefined || point.easting < extremes[0].easting ? point : extremes[0],
+      extremes[1] === undefined || point.easting > extremes[1].easting ? point : extremes[1],
+      extremes[2] === undefined || point.northing < extremes[2].northing ? point : extremes[2],
+      extremes[3] === undefined || point.northing > extremes[3].northing ? point : extremes[3]
+    ];
+  });
+
+  for (const extreme of extremes) {
+    if (extreme !== undefined) {
+      sample.push(extreme);
+    }
+  }
+
+  return convertSurveyPoints(sample, from, to, grids).report;
+}
+
 /** Pontos UTM (metros) → entidades `point` do desenho, convertidas pela georreferência. */
 export function planSurveyImport(document: CadDocument, points: ReadonlyArray<SurveyPointInput>, options: SurveyImportOptions): SurveyImportPlan {
   let minE = Infinity;

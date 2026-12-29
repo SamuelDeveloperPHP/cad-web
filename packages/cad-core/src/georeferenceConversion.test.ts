@@ -9,6 +9,7 @@ import {
   modelToLatLon,
   modelToUtm,
   planSurveyImport,
+  previewSurveyConversion,
   surveyPointsInSystem,
   translateDocumentToUtm,
   utmToModel,
@@ -190,8 +191,27 @@ describe("converter a georreferência do desenho", () => {
     const empty = planGeoReferenceConversion(documentAt(sad69), { datum: "SIRGAS2000", zone: 23, hemisphere: "S" })!;
 
     expect(empty.extent).toBe(0);
+    expect(empty.checkedRadius).toBe(1000);
     expect(empty.kind).toBe("translation");
     expect(Math.hypot(empty.to.originEasting - sad69.originEasting, empty.to.originNorthing - sad69.originNorthing)).toBeGreaterThan(40);
+  });
+
+  it("um desenho de um ponto só também recebe o giro da troca de fuso (a área conferida tem no mínimo 1 km)", () => {
+    const reference: GeoReference = { datum: "SIRGAS2000", zone: 22, hemisphere: "S", originEasting: FUSO_22.easting - 100, originNorthing: FUSO_22.northing - 100 };
+    const point: PointEntity = { id: "p", type: "point", layerId: "layer_0", position: { x: 100, y: -100 }, elevation: 1 };
+    const plan = planGeoReferenceConversion(documentAt(reference, [point]), { datum: "SIRGAS2000", zone: 23, hemisphere: "S" })!;
+
+    expect(plan.kind).toBe("similarity");
+    expect(plan.extent).toBe(0);
+    expect(plan.checkedRadius).toBe(1000);
+    expect(plan.to.rotation!).toBeGreaterThan(0.034);
+    expect(plan.to.rotation!).toBeLessThan(0.038);
+    expect(plan.maxDeviation).toBeLessThan(0.02);
+
+    const placed = modelToUtm({ ...documentAt(reference), georeference: plan.to }, { x: 100, y: -100 })!;
+
+    expect(Math.abs(placed.easting - FUSO_23.easting)).toBeLessThan(0.005);
+    expect(Math.abs(placed.northing - FUSO_23.northing)).toBeLessThan(0.005);
   });
 
   it("SIRGAS 2000 → WGS 84 só troca o rótulo do datum", () => {
@@ -304,6 +324,20 @@ describe("pontos em outro datum ou fuso", () => {
     expect(sad.points[0]!.northing).toBeCloseTo(SAO_PAULO_SAD69.northing, 3);
     expect(sad.points[0]!.elevation).toBe(760);
     expect(sad.points[0]!.name).toBe("P1");
+  });
+
+  it("a prévia converte só uma amostra e informa deslocamento e pontos fora da grade", () => {
+    const system = { datum: "SAD69" as const, zone: 23, hemisphere: "S" as const };
+    const target = { datum: "SIRGAS2000" as const, zone: 23, hemisphere: "S" as const };
+    const many: SurveyPointInput[] = Array.from({ length: 5000 }, (_, index) => ({ easting: 333000 + (index % 100) * 10, northing: 7394000 + Math.floor(index / 100) * 10, elevation: 1 }));
+    const report = previewSurveyConversion(many, system, target);
+
+    expect(report.points).toBeLessThan(300);
+    expect(report.method).toBe("translations");
+    expect(report.maxShiftMeters).toBeGreaterThan(55);
+    expect(report.maxShiftMeters).toBeLessThan(75);
+    expect(previewSurveyConversion([], system, target).points).toBe(0);
+    expect(previewSurveyConversion(many, target, target).method).toBe("identity");
   });
 
   it("converter e voltar devolve os pontos (< 1 mm) e conta quem ficou fora da grade", () => {
