@@ -7,15 +7,24 @@ import {
   convertUnit,
   filterTin,
   generateContours,
+  isGeodeticDatum,
   latLonToUtm,
+  multiplyMatrices,
   planContourLabels,
   polylineLength,
+  rotationMatrix,
+  scaleMatrix,
   simplifyContour,
   surfaceElevationRange,
+  transformGeodetic,
+  transformUtm,
   translateAlignmentSegment,
   tinSurfaceEdges,
+  translationMatrix,
   utmToLatLon,
   type ContourLine,
+  type DatumGrids,
+  type DatumTransformMethod,
   type GeodeticDatum,
   type LatLon,
   type Point2D,
@@ -24,7 +33,8 @@ import {
   type UtmCoordinate
 } from "@cad-web/cad-geometry";
 import { NO_PROGRESS, type ProgressReporter } from "./progress";
-import { moveEntity, type CadCommand, type CadDocument, type CadEntity, type CadLayer, type GeoReference, type PointEntity, type PolylineEntity, type SplineEntity, type TextEntity } from "./index";
+import { transformEntityByMatrix } from "./blocks";
+import { moveEntity, rotateEntity, scaleEntity, type CadCommand, type CadDocument, type CadEntity, type CadLayer, type GeoReference, type PointEntity, type PolylineEntity, type SplineEntity, type TextEntity } from "./index";
 
 /**
  * Topografia: georreferência (UTM), pontos topográficos e geração de curvas de nível sobre a TIN.
@@ -37,7 +47,26 @@ import { moveEntity, type CadCommand, type CadDocument, type CadEntity, type Cad
 
 const unitToMeters = (document: CadDocument): number => convertUnit(1, document.units, "m");
 
-/** Coordenada UTM (metros) de um ponto do desenho; null quando o desenho não está georreferenciado. */
+/** Datum, fuso e hemisfério de um sistema de coordenadas UTM (o que um arquivo de pontos ou o desenho declaram). */
+export type GeoReferenceSystem = Readonly<{ datum: GeodeticDatum; zone: number; hemisphere: "N" | "S" }>;
+
+export function systemOfGeoReference(reference: GeoReference): GeoReferenceSystem {
+  return { datum: reference.datum, zone: reference.zone, hemisphere: reference.hemisphere };
+}
+
+export function sameGeoReferenceSystem(left: GeoReferenceSystem, right: GeoReferenceSystem): boolean {
+  return left.datum === right.datum && left.zone === right.zone && left.hemisphere === right.hemisphere;
+}
+
+/** Giro e escala efetivos da georreferência (ausentes valem 0 e 1). */
+export function geoReferenceFrame(reference: GeoReference): Readonly<{ rotation: number; scale: number }> {
+  return { rotation: reference.rotation ?? 0, scale: reference.scale ?? 1 };
+}
+
+/**
+ * Coordenada UTM (metros) de um ponto do desenho; null quando o desenho não está georreferenciado.
+ * O vetor da origem até o ponto (x·k, −y·k, com o Norte para cima) gira `rotation` e cresce `scale` vezes.
+ */
 export function modelToUtm(document: CadDocument, point: Point2D): Readonly<{ easting: number; northing: number }> | null {
   const reference = document.georeference;
 
@@ -46,8 +75,18 @@ export function modelToUtm(document: CadDocument, point: Point2D): Readonly<{ ea
   }
 
   const k = unitToMeters(document);
+  const { rotation, scale } = geoReferenceFrame(reference);
+  const east = point.x * k;
+  const north = -point.y * k;
 
-  return { easting: reference.originEasting + point.x * k, northing: reference.originNorthing - point.y * k };
+  if (rotation === 0 && scale === 1) {
+    return { easting: reference.originEasting + east, northing: reference.originNorthing + north };
+  }
+
+  const cos = Math.cos(rotation) * scale;
+  const sin = Math.sin(rotation) * scale;
+
+  return { easting: reference.originEasting + cos * east - sin * north, northing: reference.originNorthing + sin * east + cos * north };
 }
 
 /** Ponto do desenho que corresponde a uma coordenada UTM (metros); null sem georreferência. */
@@ -59,15 +98,28 @@ export function utmToModel(document: CadDocument, easting: number, northing: num
   }
 
   const k = unitToMeters(document);
+  const { rotation, scale } = geoReferenceFrame(reference);
+  const dE = easting - reference.originEasting;
+  const dN = northing - reference.originNorthing;
+  let east = dE;
+  let north = dN;
 
-  const y = -(northing - reference.originNorthing) / k;
+  if (rotation !== 0 || scale !== 1) {
+    const cos = Math.cos(rotation) / scale;
+    const sin = Math.sin(rotation) / scale;
+
+    east = cos * dE + sin * dN;
+    north = -sin * dE + cos * dN;
+  }
+
+  const y = -north / k;
 
   // O zero positivo evita -0 (que não sobrevive à ida e volta por JSON).
-  return { x: (easting - reference.originEasting) / k, y: y === 0 ? 0 : y };
+  return { x: east / k, y: y === 0 ? 0 : y };
 }
 
-/** Latitude/longitude de um ponto do desenho (no datum da georreferência). */
-export function modelToLatLon(document: CadDocument, point: Point2D): LatLon | null {
+/** Latitude/longitude de um ponto do desenho, no datum da georreferência ou em `target` (com as grades NTv2, se houver). */
+export function modelToLatLon(document: CadDocument, point: Point2D, target?: Readonly<{ datum: GeodeticDatum; grids?: DatumGrids }>): LatLon | null {
   const reference = document.georeference;
   const utm = modelToUtm(document, point);
 
@@ -75,7 +127,15 @@ export function modelToLatLon(document: CadDocument, point: Point2D): LatLon | n
     return null;
   }
 
-  return utmToLatLon({ zone: reference.zone, hemisphere: reference.hemisphere, easting: utm.easting, northing: utm.northing }, reference.datum);
+  const own = utmToLatLon({ zone: reference.zone, hemisphere: reference.hemisphere, easting: utm.easting, northing: utm.northing }, reference.datum);
+
+  if (target === undefined || target.datum === reference.datum) {
+    return own;
+  }
+
+  const moved = transformGeodetic(own, reference.datum, target.datum, target.grids);
+
+  return { latitude: moved.latitude, longitude: moved.longitude };
 }
 
 /** Georreferência cujo (0,0) do desenho cai na latitude/longitude dada. */
@@ -90,7 +150,9 @@ export function isValidGeoReference(reference: GeoReference): boolean {
     Number.isInteger(reference.zone) && reference.zone >= 1 && reference.zone <= 60 &&
     (reference.hemisphere === "N" || reference.hemisphere === "S") &&
     Number.isFinite(reference.originEasting) && Number.isFinite(reference.originNorthing) &&
-    reference.datum in { SIRGAS2000: 1, WGS84: 1, SAD69: 1 }
+    isGeodeticDatum(reference.datum) &&
+    (reference.rotation === undefined || (Number.isFinite(reference.rotation) && Math.abs(reference.rotation) <= 2 * Math.PI)) &&
+    (reference.scale === undefined || (Number.isFinite(reference.scale) && reference.scale > 0.5 && reference.scale < 2))
   );
 }
 
@@ -123,13 +185,20 @@ export class SetGeoreferenceCommand implements CadCommand {
 /**
  * Cópia do desenho com todas as entidades deslocadas para as coordenadas UTM reais (Y para baixo = −Northing),
  * para exportar em DXF georreferenciado. Blocos ficam como estão (são locais); centros de janela dos layouts
- * acompanham o deslocamento. Sem georreferência devolve o próprio desenho.
+ * acompanham o deslocamento. Sem georreferência devolve o próprio desenho. Com giro ou escala na georreferência
+ * (troca de fuso, norte do projeto), as entidades giram e crescem junto, para que as coordenadas do arquivo sejam as UTM.
  */
 export function translateDocumentToUtm(document: CadDocument): CadDocument {
   const reference = document.georeference;
 
   if (reference === undefined) {
     return document;
+  }
+
+  const { rotation, scale } = geoReferenceFrame(reference);
+
+  if (rotation !== 0 || scale !== 1) {
+    return placeDocumentInUtm(document, reference, rotation, scale);
   }
 
   const k = unitToMeters(document);
@@ -178,6 +247,55 @@ export function translateDocumentToUtm(document: CadDocument): CadDocument {
           layouts: document.layouts.map((layout) => ({
             ...layout,
             entities: layout.entities.map((entity) => (entity.type === "viewport" ? { ...entity, center: shift(entity.center) } : entity))
+          }))
+        }
+      : {})
+  };
+}
+
+
+/**
+ * Entidades e janelas de layout levadas às coordenadas UTM quando a georreferência gira ou muda de escala. O alinhamento e as
+ * plataformas ficam como estão: não vão para o DXF (que só grava entidades e layouts).
+ */
+function placeDocumentInUtm(document: CadDocument, reference: GeoReference, rotation: number, scale: number): CadDocument {
+  const k = unitToMeters(document);
+  // O desenho tem Y para baixo: o giro anti-horário do mapa (Norte para cima) é horário no mundo, ou seja, o ângulo troca de sinal.
+  const worldRotation = -rotation;
+  const displacement = { x: reference.originEasting / k, y: -reference.originNorthing / k };
+  const matrix = multiplyMatrices(translationMatrix(displacement.x, displacement.y), multiplyMatrices(scaleMatrix(scale), rotationMatrix(worldRotation)));
+  const origin = { x: 0, y: 0 };
+  const place = (entity: CadEntity): CadEntity => {
+    if (entity.type === "viewport") {
+      return entity;
+    }
+
+    const exact = transformEntityByMatrix(entity, matrix);
+
+    if (exact !== null) {
+      return exact;
+    }
+
+    const turned = rotation === 0 ? entity : rotateEntity(entity, origin, worldRotation);
+    const grown = scale === 1 ? turned : scaleEntity(turned, origin, scale);
+
+    return moveEntity(grown, displacement);
+  };
+  const cos = Math.cos(worldRotation) * scale;
+  const sin = Math.sin(worldRotation) * scale;
+  const shift = (point: Point2D): Point2D => ({ x: displacement.x + cos * point.x - sin * point.y, y: displacement.y + sin * point.x + cos * point.y });
+
+  return {
+    ...document,
+    entities: document.entities.map(place),
+    ...(document.layouts !== undefined
+      ? {
+          layouts: document.layouts.map((layout) => ({
+            ...layout,
+            entities: layout.entities.map((entity) =>
+              // A folha continua igual: o giro do modelo é desfeito na vista e a escala da janela compensa o crescimento.
+              entity.type === "viewport" ? { ...entity, center: shift(entity.center), twist: (entity.twist ?? 0) - worldRotation, scale: entity.scale / scale } : entity
+            )
           }))
         }
       : {})
@@ -275,10 +393,28 @@ export type SurveyImportOptions = Readonly<{
   // Georreferência a gravar quando o desenho ainda não tem uma. Sem ela e sem o desenho ter, cria-se UTM
   // genérico (SIRGAS 2000, fuso 23 Sul) com a origem no canto sudoeste dos dados, arredondado a 100 m.
   georeference?: GeoReference;
+  // Sistema (datum, fuso e hemisfério) em que as coordenadas do arquivo estão. Quando o desenho já é georreferenciado e o
+  // sistema do arquivo é outro, cada ponto é convertido para o do desenho; sem ele, o arquivo é tomado como do desenho.
+  source?: GeoReferenceSystem;
+  // Grades NTv2 (por datum de origem) a usar nas conversões; sem elas valem as translações.
+  grids?: DatumGrids;
   label?: PointEntity["label"];
   marker?: PointEntity["marker"];
   // Altura do texto do rótulo em unidades do desenho.
   labelHeight?: number;
+}>;
+
+/** O que a conversão de sistema fez com um conjunto de pontos (importação ou exportação). */
+export type SurveyConversionReport = Readonly<{
+  from: GeoReferenceSystem;
+  to: GeoReferenceSystem;
+  /** Como o datum foi trocado: "identity" (mesmo sistema), "translations" (três parâmetros) ou "grid" (NTv2). */
+  method: DatumTransformMethod;
+  points: number;
+  /** Pontos que estavam fora da cobertura da grade NTv2 e usaram as translações. */
+  gridMisses: number;
+  /** Maior deslocamento horizontal (m) entre a coordenada de entrada e a convertida. */
+  maxShiftMeters: number;
 }>;
 
 /** Camada que recebe os pontos de uma importação: a que já existe no desenho ou a que será criada. */
@@ -291,6 +427,8 @@ export type SurveyImportPlan = Readonly<{
   georeference: GeoReference;
   // true quando o desenho não tinha georreferência e a importação criou uma.
   createdGeoreference: boolean;
+  // Presente quando as coordenadas do arquivo foram convertidas para o sistema do desenho.
+  conversion?: SurveyConversionReport;
   bounds: Readonly<{ minEasting: number; maxEasting: number; minNorthing: number; maxNorthing: number; minElevation: number; maxElevation: number }> | null;
 }>;
 
@@ -349,6 +487,40 @@ export function resolveSurveyLayer(document: CadDocument, requestedName?: string
   return { id, name, color: SURVEY_LAYER_COLORS[terrainLayers(document).length % SURVEY_LAYER_COLORS.length]!, existing: false };
 }
 
+/**
+ * Converte pontos UTM (metros) de um datum/fuso para outro, um a um (a conversão exata, não a semelhança do desenho). A cota não
+ * muda: o desenho é plano e as alturas são ortométricas.
+ */
+export function convertSurveyPoints(
+  points: ReadonlyArray<SurveyPointInput>,
+  from: GeoReferenceSystem,
+  to: GeoReferenceSystem,
+  grids?: DatumGrids
+): Readonly<{ points: SurveyPointInput[]; report: SurveyConversionReport }> {
+  let gridMisses = 0;
+  let maxShift = 0;
+  let shifting = 0;
+  let viaGrid = 0;
+  const converted = points.map((point) => {
+    const result = transformUtm({ zone: from.zone, hemisphere: from.hemisphere, easting: point.easting, northing: point.northing }, from.datum, to.datum, {
+      zone: to.zone,
+      hemisphere: to.hemisphere,
+      ...(grids !== undefined ? { grids } : {})
+    });
+
+    if (result.gridMiss) gridMisses += 1;
+    if (result.method !== "identity") shifting += 1;
+    if (result.method === "grid") viaGrid += 1;
+    // Só mede o deslocamento quando o fuso é o mesmo (entre fusos os números nem se comparam).
+    if (from.zone === to.zone) maxShift = Math.max(maxShift, Math.hypot(result.easting - point.easting, result.northing - point.northing));
+
+    return { ...point, easting: result.easting, northing: result.northing };
+  });
+  const method: DatumTransformMethod = shifting === 0 ? "identity" : viaGrid === shifting ? "grid" : "translations";
+
+  return { points: converted, report: { from, to, method, points: points.length, gridMisses, maxShiftMeters: maxShift } };
+}
+
 /** Pontos UTM (metros) → entidades `point` do desenho, convertidas pela georreferência. */
 export function planSurveyImport(document: CadDocument, points: ReadonlyArray<SurveyPointInput>, options: SurveyImportOptions): SurveyImportPlan {
   let minE = Infinity;
@@ -373,8 +545,14 @@ export function planSurveyImport(document: CadDocument, points: ReadonlyArray<Su
   const working: CadDocument = { ...document, georeference };
   const entities: PointEntity[] = [];
   const layer = resolveSurveyLayer(document, options.layerName);
+  // Arquivo em outro datum ou fuso: cada ponto passa pelo sistema do desenho antes de virar posição.
+  const conversion =
+    existing !== undefined && options.source !== undefined && !sameGeoReferenceSystem(options.source, systemOfGeoReference(existing))
+      ? convertSurveyPoints(points, options.source, systemOfGeoReference(existing), options.grids)
+      : null;
+  const placed = conversion?.points ?? points;
 
-  points.forEach((point, index) => {
+  placed.forEach((point, index) => {
     const position = utmToModel(working, point.easting, point.northing)!;
 
     entities.push({
@@ -396,6 +574,7 @@ export function planSurveyImport(document: CadDocument, points: ReadonlyArray<Su
     layer,
     georeference,
     createdGeoreference: existing === undefined,
+    ...(conversion !== null ? { conversion: conversion.report } : {}),
     bounds: points.length === 0 ? null : { minEasting: minE, maxEasting: maxE, minNorthing: minN, maxNorthing: maxN, minElevation: minZ, maxElevation: maxZ }
   };
 }
@@ -435,6 +614,20 @@ export class ImportSurveyPointsCommand implements CadCommand {
 
 /** Pontos do desenho como entradas UTM (para exportar CSV). Só os que têm cota. */
 export function surveyPointsOfDocument(document: CadDocument, entityIds?: ReadonlyArray<string>, layerIds?: ReadonlyArray<string>): SurveyPointInput[] {
+  return surveyPointsInSystem(document, entityIds, layerIds).points;
+}
+
+/**
+ * Pontos do desenho como entradas UTM, no sistema pedido (datum, fuso e hemisfério) em vez do do desenho. Sem `target`, ou com o
+ * mesmo sistema, saem como estão. O relatório traz o que a conversão fez.
+ */
+export function surveyPointsInSystem(
+  document: CadDocument,
+  entityIds?: ReadonlyArray<string>,
+  layerIds?: ReadonlyArray<string>,
+  target?: GeoReferenceSystem,
+  grids?: DatumGrids
+): Readonly<{ points: SurveyPointInput[]; report: SurveyConversionReport | null }> {
   const wanted = entityIds === undefined ? null : new Set(entityIds);
   const layers = layerIds !== undefined && layerIds.length > 0 ? new Set(layerIds) : null;
   const result: SurveyPointInput[] = [];
@@ -456,7 +649,15 @@ export function surveyPointsOfDocument(document: CadDocument, entityIds?: Readon
     });
   }
 
-  return result;
+  const reference = document.georeference;
+
+  if (reference === undefined || target === undefined || sameGeoReferenceSystem(target, systemOfGeoReference(reference))) {
+    return { points: result, report: null };
+  }
+
+  const converted = convertSurveyPoints(result, systemOfGeoReference(reference), target, grids);
+
+  return { points: converted.points, report: converted.report };
 }
 
 /** Altura padrão do rótulo de um ponto: 1,5 m reais (a unidade do desenho define o número). */

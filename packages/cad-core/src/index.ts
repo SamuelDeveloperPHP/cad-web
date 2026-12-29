@@ -365,19 +365,25 @@ export type CadDocument = Readonly<{
 }>;
 
 // O ponto (0,0) do desenho está em (originEasting, originNorthing) do fuso `zone`, em metros, no datum indicado.
-// Easting = originEasting + x; Northing = originNorthing − y (o mundo tem Y para baixo).
+// Com `rotation` e `scale` ausentes, Easting = originEasting + x; Northing = originNorthing − y (o mundo tem Y para baixo).
 export type GeoReference = Readonly<{
   datum: GeodeticDatum;
   zone: number;
   hemisphere: "N" | "S";
   originEasting: number;
   originNorthing: number;
+  // Giro (rad, anti-horário na tela) do eixo X do desenho até o Leste da quadrícula UTM; ausente = 0 (desenho alinhado à
+  // quadrícula). Guarda a diferença de convergência ao trocar de fuso e o "norte do projeto" dos desenhos girados.
+  rotation?: number;
+  // Fator entre a distância da quadrícula UTM e a do desenho (a troca de fuso muda a escala da projeção); ausente = 1.
+  scale?: number;
 }>;
 
 export * from "./lineTypes";
 export * from "./annotations";
 export * from "./progress";
 export * from "./survey";
+export * from "./georeferenceConversion";
 export * from "./surfaceVolumes";
 export * from "./roadway";
 export * from "./roadwayDrawing";

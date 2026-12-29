@@ -51,6 +51,20 @@ describe("topografia no JSON nativo", () => {
     expect(parseCadDocument([...createCadJsonChunks(document)].join("")).georeference).toEqual(document.georeference);
   });
 
+  it("guarda os data novos, o giro e a escala da georreferência (JSON e SVG) e recusa valores impossíveis", () => {
+    const document = topoDocument();
+    const converted = { ...document, georeference: { datum: "CORREGO_ALEGRE" as const, zone: 22, hemisphere: "S" as const, originEasting: 479064.793, originNorthing: 6677366.95, rotation: 0.0357, scale: 1.0032 } };
+
+    expect(parseCadDocument(serializeCadDocument(converted)).georeference).toEqual(converted.georeference);
+    expect(parseCadDocument([...createCadJsonChunks(converted)].join("")).georeference).toEqual(converted.georeference);
+    expect(parseSvgDocument(serializeCadDocumentToSvg(converted)).georeference).toEqual(converted.georeference);
+    expect(parseCadDocument(serializeCadDocument({ ...document, georeference: { ...document.georeference!, datum: "SAD69_96" } })).georeference?.datum).toBe("SAD69_96");
+
+    for (const bad of [{ rotation: Number.NaN }, { rotation: 40 }, { scale: 0 }, { scale: 3 }, { datum: "NAD27" }]) {
+      expect(() => parseCadDocument(serializeCadDocument({ ...document, georeference: { ...document.georeference!, ...bad } as never }))).toThrow(CadIoValidationError);
+    }
+  });
+
   it("rejeita georreferência e ponto inválidos", () => {
     const document = topoDocument();
 

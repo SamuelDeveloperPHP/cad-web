@@ -49,7 +49,21 @@ export function utmCentralMeridian(zone: number): number {
   return zone * 6 - 183;
 }
 
+const constantsCache = new Map<GeodeticDatum, ReturnType<typeof computeConstants>>();
+
+// As séries dependem só do elipsoide e são usadas a cada ponto convertido: calcula uma vez por datum.
 function constants(datum: GeodeticDatum) {
+  let cached = constantsCache.get(datum);
+
+  if (cached === undefined) {
+    cached = computeConstants(datum);
+    constantsCache.set(datum, cached);
+  }
+
+  return cached;
+}
+
+function computeConstants(datum: GeodeticDatum) {
   const { a, invF } = GEODETIC_DATUMS[datum];
   const f = 1 / invF;
   const n = f / (2 - f);
