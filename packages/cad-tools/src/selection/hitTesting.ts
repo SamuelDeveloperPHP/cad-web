@@ -68,7 +68,7 @@ export function entityDistance(entity: CadEntity, point: Point2D, document: CadD
 
   if (entity.type === "annotation") {
     // A tabela é apanhada em qualquer ponto dela (como a hachura, sem vencer as linhas de cima).
-    if (entity.kind === "table") {
+    if (entity.kind === "table" || entity.kind === "gridTable") {
       const box = entityBoundingBox(entity);
 
       if (point.x >= box.minX && point.x <= box.maxX && point.y >= box.minY && point.y <= box.maxY) {
@@ -76,7 +76,7 @@ export function entityDistance(entity: CadEntity, point: Point2D, document: CadD
       }
     }
 
-    for (const child of annotationPrimitives(entity)) {
+    for (const child of annotationPrimitives(entity, document)) {
       candidateDistance = Math.min(candidateDistance, entityDistance(child, point, document, toleranceWorld));
     }
 

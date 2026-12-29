@@ -100,8 +100,16 @@ export class ObjectSnapService implements SnapService {
       candidates = candidates.flatMap((entity): ReadonlyArray<CadEntity> => {
         if (entity.type !== "annotation") return [entity];
 
-        if (entity.kind === "table") {
+        if (entity.kind === "table" || entity.kind === "gridTable") {
           return annotationPrimitives(entity).filter((part) => part.type === "polyline" || part.type === "line");
+        }
+
+        // A chamada múltipla oferece os snaps das linhas de chamada (pontas, vértices e junção) e do texto.
+        if (entity.kind === "multileader") {
+          return [
+            ...annotationPrimitives(entity, context.document).filter((part) => part.type === "polyline" || part.type === "line"),
+            ...annotationAnchors(entity).map((position, index): CadEntity => ({ id: `${entity.id}~${index}`, layerId: entity.layerId, type: "point", position }))
+          ];
         }
 
         return annotationAnchors(entity).map((position, index): CadEntity => ({ id: `${entity.id}~${index}`, layerId: entity.layerId, type: "point", position }));
