@@ -1,4 +1,4 @@
-import { annotationPrimitives, entityBoundingBox, findLayout, viewportAnchor, viewportOutline, lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, pointLabelHeight, pointLabelTexts, resolveDimensionStyle, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type LineEntity, type PointEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { annotationPrimitives, entityBoundingBox, imageAdjustments, imageCorners, imageDefinitionOf, imageOutline, findLayout, viewportAnchor, viewportOutline, lineTypePattern, expandBlockReference, hatchBoundingBox, hatchFillLoopIndexes, hatchPatternFill, pointLabelHeight, pointLabelTexts, resolveDimensionStyle, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadDocument, type CadEntity, type CircleEntity, type EllipseEntity, type HatchEntity, type ImageEntity, type CadImageDefinition, type LineEntity, type PointEntity, type PolylineEntity, type RectangleEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
 import type { CadJsonExportOptions } from "./json";
 import { CAD_IO_APPLICATION, CAD_IO_SCHEMA_VERSION, validateCadDocument } from "./json";
 
@@ -12,7 +12,12 @@ export type SvgExportOptions = CadJsonExportOptions &
     // Embute o JSON de cada entidade e do documento (camadas, estilos de cota, unidades) para que a
     // reimportação no CAD-WEB seja exata. Padrão: true. Outros programas ignoram esses atributos.
     embedCadData?: boolean;
+    // Fornece o conteúdo de cada arquivo de imagem (em geral um data URI); sem ele, ou sem o arquivo, a imagem sai
+    // como moldura com o nome. Não vai para o JSON do desenho: só o SVG visual leva os pixels.
+    imageSource?: (definition: CadImageDefinition) => string | undefined;
   }>;
+
+type ImageSource = NonNullable<SvgExportOptions["imageSource"]>;
 
 type SvgBounds = Readonly<{
   minX: number;
@@ -81,7 +86,7 @@ export function serializeLayoutToSvg(document: CadDocument, layoutId: string, op
       output.push(`${indent}<g data-layer-id="${escapeSvgAttribute(layer.id)}" data-layer-name="${escapeSvgAttribute(layer.name)}"${layerStyle}>`);
 
       for (const entity of layerEntities) {
-        const markup = decorateEntityElement(serializeEntityToSvg(entity, precision, target), entity, false, 0, pattern.length > 0);
+        const markup = decorateEntityElement(serializeEntityToSvg(entity, precision, target, options.imageSource), entity, false, 0, pattern.length > 0);
 
         if (markup !== "") output.push(`${indent}  ${markup}`);
       }
@@ -148,6 +153,7 @@ export function* createSvgExportChunks(
         ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
         ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
         ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {}),
+        ...(document.images !== undefined && document.images.length > 0 ? { images: document.images } : {}),
         ...(document.layouts !== undefined && document.layouts.length > 0 ? { layouts: document.layouts } : {})
       }))}"`
     : "";
@@ -179,7 +185,7 @@ export function* createSvgExportChunks(
 
     yield `    <g data-layer-id="${escapeSvgAttribute(layer.id)}" data-layer-name="${escapeSvgAttribute(layer.name)}"${layerStyle}>\n`;
     for (const entity of layerEntities) {
-      yield `    ${decorateEntityElement(serializeEntityToSvg(entity, precision, document), entity, embed, entityOrder.get(entity) ?? 0, layerPattern.length > 0)}\n`;
+      yield `    ${decorateEntityElement(serializeEntityToSvg(entity, precision, document, options.imageSource), entity, embed, entityOrder.get(entity) ?? 0, layerPattern.length > 0)}\n`;
     }
 
     yield `    </g>\n`;
@@ -225,7 +231,7 @@ function decorateEntityElement(markup: string, entity: CadEntity, embed: boolean
   return `${markup.slice(0, tagEnd)} ${attributes.join(" ")}${markup.slice(tagEnd)}`;
 }
 
-function serializeEntityToSvg(entity: CadEntity, precision: number, document: any): string {
+function serializeEntityToSvg(entity: CadEntity, precision: number, document: any, imageSource?: ImageSource): string {
   if (entity.type === "line") {
     return serializeLineToSvg(entity, precision);
   }
@@ -278,6 +284,10 @@ function serializeEntityToSvg(entity: CadEntity, precision: number, document: an
     return serializeAnnotationToSvg(entity, precision, document);
   }
 
+  if (entity.type === "image") {
+    return serializeImageToSvg(entity, precision, document, imageSource);
+  }
+
   return "";
 }
 
@@ -285,6 +295,40 @@ function serializeEntityToSvg(entity: CadEntity, precision: number, document: an
  * A referência de bloco vira um grupo com a geometria expandida (visível em qualquer programa); o JSON da
  * referência em data-cad-entity (e as definições em data-cad-document) permitem a ida e volta exata no CAD-WEB.
  */
+/**
+ * A imagem vira um grupo com a bitmap esticada no quadro (matriz u, v, origem), recorte poligonal por `clipPath`,
+ * brilho/contraste por filtro CSS e fade por opacidade. Sem o arquivo, sai a moldura com as diagonais e o nome,
+ * como na tela. O JSON da entidade em data-cad-entity garante a ida e volta exata.
+ */
+function serializeImageToSvg(entity: ImageEntity, precision: number, document: CadDocument, imageSource?: ImageSource): string {
+  const number = (value: number) => formatNumber(value, precision);
+  const outline = imageOutline(entity).map((point) => `${number(point.x)},${number(point.y)}`).join(" ");
+  const definition = document.images !== undefined ? imageDefinitionOf(document, entity.imageId) : undefined;
+  const source = definition !== undefined && definition.hash !== undefined ? imageSource?.(definition) : undefined;
+  const frame = entity.showFrame !== false ? `<polygon points="${outline}" fill="none"/>` : "";
+  const matrix = `matrix(${number(entity.u.x)} ${number(entity.u.y)} ${number(entity.v.x)} ${number(entity.v.y)} ${number(entity.origin.x)} ${number(entity.origin.y)})`;
+
+  if (source === undefined) {
+    const corners = imageCorners(entity);
+    const name = escapeSvgAttribute(definition?.name ?? entity.imageId);
+    const at = (point: { x: number; y: number }) => `${number(point.x)},${number(point.y)}`;
+    const diagonal = (from: { x: number; y: number }, to: { x: number; y: number }) => `<line x1="${number(from.x)}" y1="${number(from.y)}" x2="${number(to.x)}" y2="${number(to.y)}"/>`;
+
+    return `<g data-image-id="${escapeSvgAttribute(entity.imageId)}" data-image-missing="true"><polygon points="${corners.map(at).join(" ")}" fill="none"/>${diagonal(corners[0], corners[2])}${diagonal(corners[1], corners[3])}<title>${name}</title></g>`;
+  }
+
+  const adjustments = imageAdjustments(entity);
+  const clipId = `cad-image-clip-${entity.id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  const clip = entity.clip !== undefined && entity.clip.length >= 3
+    ? `<clipPath id="${clipId}"><polygon points="${entity.clip.map((point) => `${number(point.x)},${number(point.y)}`).join(" ")}"/></clipPath>`
+    : "";
+  const filter = adjustments.brightness !== 1 || adjustments.contrast !== 1 ? ` style="filter:brightness(${number(adjustments.brightness)}) contrast(${number(adjustments.contrast)})"` : "";
+  const opacity = adjustments.opacity !== 1 ? ` opacity="${number(adjustments.opacity)}"` : "";
+  const clipAttribute = clip !== "" ? ` clip-path="url(#${clipId})"` : "";
+
+  return `<g data-image-id="${escapeSvgAttribute(entity.imageId)}">${clip}<image href="${escapeSvgAttribute(source)}" x="0" y="0" width="${number(entity.width)}" height="${number(entity.height)}" preserveAspectRatio="none" transform="${matrix}"${clipAttribute}${opacity}${filter}/>${frame}</g>`;
+}
+
 function serializeBlockReferenceToSvg(entity: BlockReferenceEntity, precision: number, document: CadDocument): string {
   const children = expandBlockReference(document.blocks, entity, document)
     .map((child) => decorateEntityElement(serializeEntityToSvg(child, precision, document), child, false, 0))
@@ -799,6 +843,11 @@ function calculateEntityBounds(entity: CadEntity, document?: CadDocument): SvgBo
   }
 
   if (entity.type === "annotation") {
+    const box = entityBoundingBox(entity);
+    return { minX: box.minX, minY: box.minY, maxX: box.maxX, maxY: box.maxY };
+  }
+
+  if (entity.type === "image") {
     const box = entityBoundingBox(entity);
     return { minX: box.minX, minY: box.minY, maxX: box.maxX, maxY: box.maxY };
   }

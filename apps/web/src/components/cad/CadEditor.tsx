@@ -1,4 +1,4 @@
-import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, modelToUtm, surveyPointsOfDocument, terrainLayers, type CadDocument } from "@cad-web/cad-core";
+import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, listImageUsage, modelToUtm, surveyPointsOfDocument, terrainLayers, type CadDocument } from "@cad-web/cad-core";
 import type { DxfUnitlessUnit } from "@cad-web/cad-io";
 import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -31,6 +31,9 @@ import { CadLayoutDialog } from "./CadLayoutDialog";
 import { CadSurveyDialogs } from "./CadSurveyDialogs";
 import { CadLayoutTabs } from "./CadLayoutTabs";
 import { CadTemplateDialog, type TemplateDialogMode } from "./CadTemplateDialog";
+import { CadImageFilesDialog } from "./CadImageFilesDialog";
+import { useImageAssets } from "./useImageAssets";
+import { imagesWithoutLocalFile } from "../../services/imageAvailability";
 
 type DisplayUnitInput = ConstructorParameters<typeof ChangeDisplayUnitCommand>[0];
 
@@ -49,6 +52,9 @@ export function CadEditor() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const svgFileInputRef = useRef<HTMLInputElement | null>(null);
   const dxfFileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageFileInputRef = useRef<HTMLInputElement | null>(null);
+  // Janela dos arquivos de imagem do desenho (faltando, trocar, limpar não usadas).
+  const [imagesDialog, setImagesDialog] = useState(false);
   // Resumo da última importação DXF (o que entrou, o que foi ignorado e avisos), fechado pelo usuário.
   const [dxfReport, setDxfReport] = useState<Readonly<{ title: string; lines: ReadonlyArray<string>; error: boolean; imported?: Readonly<{ source: ImportUnitSource; document: CadDocument }> }> | null>(null);
   // Arquivo aguardando a escolha da unidade (não declarada, ou declarada errada).
@@ -65,6 +71,8 @@ export function CadEditor() {
   const zoomAfterSheet = useRef(false);
   const cad = useCadStore();
   const collab = useCollaboration(cad);
+  // Mantém os arquivos das imagens do desenho em dia com a nuvem (envia o que só este navegador tem, baixa o que falta).
+  useImageAssets(cad);
   // Com um desenho da nuvem aberto, salvar e commitar falam com o motor de sincronização ao vivo.
   const liveSync = collab?.live instanceof LiveSync ? collab.live : null;
   const liveControl = useMemo(() => (liveSync === null ? null : { save: () => liveSync.save(), whenSynced: () => liveSync.whenSynced() }), [liveSync]);
@@ -138,6 +146,15 @@ export function CadEditor() {
     }
   };
 
+  const handleInsertImageClick = () => {
+    imageFileInputRef.current?.click();
+  };
+
+  // Traz o arquivo ao desenho e ativa Inserir imagem; o motivo da recusa (formato, tamanho) aparece na linha de comando.
+  const insertImageFile = (file: File) => {
+    void cad.attachImageFile(file);
+  };
+
   // Abre um DWG ou DXF. Sem unidade declarada no arquivo, pergunta antes e lê de novo com a resposta.
   // `chosenUnit` vale mesmo que o arquivo declare outra.
   const importDrawing = async (file: File, chosenUnit?: DxfUnitlessUnit): Promise<void> => {
@@ -170,6 +187,11 @@ export function CadEditor() {
         error: false,
         ...(source === null ? {} : { imported: { source, document } })
       });
+
+      // DXF e DWG guardam só o caminho das imagens: pede os arquivos (a pessoa pode pular e fornecer depois).
+      if (listImageUsage(document).some((item) => item.missing)) {
+        setImagesDialog(true);
+      }
     } catch (error) {
       setDxfReport({ title: "Falha na importação", error: true, lines: [error instanceof Error ? error.message : "Erro inesperado ao ler o arquivo."] });
     }
@@ -203,9 +225,21 @@ export function CadEditor() {
       return;
     }
 
-    if (cad.activeLayoutId === null || !downloadLayoutSvg(cad.modelDocument, cad.activeLayoutId)) {
-      downloadSvgDocument(cad.modelDocument);
-    }
+    const document = cad.modelDocument;
+    const layoutId = cad.activeLayoutId;
+
+    void (async () => {
+      try {
+        const result = (layoutId === null ? null : await downloadLayoutSvg(document, layoutId)) ?? (await downloadSvgDocument(document));
+
+        // Imagem sem o arquivo neste navegador sai como moldura com o nome; a pessoa precisa saber.
+        if (result.missingImages > 0) {
+          setDxfReport({ title: "SVG exportado", error: false, lines: [`${result.missingImages} imagem(ns) sem o arquivo neste navegador saíram só como moldura com o nome. Forneça os arquivos em Inserir → Arquivos e exporte de novo.`] });
+        }
+      } catch (error) {
+        setDxfReport({ title: "Não foi possível exportar o SVG", error: true, lines: [error instanceof Error ? error.message : "Erro inesperado ao gerar o arquivo."] });
+      }
+    })();
   };
 
   const handleOpenPlot = () => {
@@ -237,10 +271,9 @@ export function CadEditor() {
 
     exportDxfDocument(cad.modelDocument, choices)
       .then((result) => {
-        const filename = "cad-web-drawing.dxf";
-        downloadBlob(result.blob, filename);
+        downloadBlob(result.blob, result.filename);
         setDxfExportChoices(null);
-        setDxfReport({ title: "DXF exported", error: false, lines: describeDxfExport(result, filename) });
+        setDxfReport({ title: "DXF exported", error: false, lines: describeDxfExport(result, result.filename) });
       })
       .catch((error: unknown) => {
         setDxfExportChoices(null);
@@ -347,6 +380,8 @@ export function CadEditor() {
         onExportDxf={handleOpenDxfExport}
         onPlot={handleOpenPlot}
         onNewLayout={() => setLayoutDialog(true)}
+        onInsertImage={handleInsertImageClick}
+        onManageImages={() => setImagesDialog(true)}
         onSurvey={(kind) => cad.openSurveyDialog(kind)}
         onMarkBreaklines={cad.markBreaklines}
         onRefreshAnnotations={cad.refreshAnnotations}
@@ -387,7 +422,23 @@ export function CadEditor() {
       />
 
       <div className="cad-editor">
-        <div className="cad-workspace">
+        <div
+          className="cad-workspace"
+          onDragOver={(event) => {
+            if (Array.from(event.dataTransfer.types).includes("Files")) {
+              event.preventDefault();
+            }
+          }}
+          onDrop={(event) => {
+            // Soltar uma imagem sobre o desenho a insere (como o botão Imagem); outros arquivos seguem ignorados.
+            const file = Array.from(event.dataTransfer.files).find((candidate) => candidate.type.startsWith("image/"));
+
+            if (file !== undefined) {
+              event.preventDefault();
+              insertImageFile(file);
+            }
+          }}
+        >
           {/* Laboratório de desempenho: fica fora da tela, salvo quando ligado pela variável de ambiente. */}
           {import.meta.env.VITE_ENABLE_CAD_DIAGNOSTICS === "true" && <CadDiagnosticPanel cad={cad} />}
           <div className="cad-viewport-labels" aria-label="Controles de viewport">
@@ -469,7 +520,12 @@ export function CadEditor() {
             return;
           }
 
-          void readCadDocumentFile(file).then(cad.importDocument);
+          void readCadDocumentFile(file).then(async (document) => {
+            // Um JSON de outra máquina traz as imagens sem os arquivos: pede-os (a nuvem os baixaria sozinha).
+            if (cad.importDocument(document) && (await imagesWithoutLocalFile(document)) > 0) {
+              setImagesDialog(true);
+            }
+          });
         }}
       />
       <input
@@ -502,6 +558,22 @@ export function CadEditor() {
           }
         }}
       />
+      <input
+        ref={imageFileInputRef}
+        className="hidden-input"
+        type="file"
+        accept="image/jpeg,image/png,image/gif,image/bmp,image/webp,.jpg,.jpeg,.png,.gif,.bmp,.webp"
+        data-testid="insert-image-input"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+
+          if (file !== undefined) {
+            insertImageFile(file);
+          }
+        }}
+      />
+      {imagesDialog && <CadImageFilesDialog cad={cad} onClose={() => setImagesDialog(false)} />}
       {unitPrompt !== null && (
         <CadImportUnitDialog
           source={unitPrompt}

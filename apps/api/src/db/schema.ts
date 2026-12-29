@@ -9,8 +9,15 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  customType,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+
+/** Coluna bytea lida como Buffer (arquivos de imagem do desenho). */
+const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
+  dataType: () => 'bytea',
+  fromDriver: (value) => Buffer.from(value),
+});
 
 /** Empresas (tenants) do SaaS: a unidade de isolamento multiempresa. */
 export const tenants = pgTable('tenants', {
@@ -158,6 +165,47 @@ export const drawings = pgTable(
   (table) => [
     index('drawings_tenant_idx').on(table.tenantId),
     index('drawings_project_idx').on(table.projectId),
+  ],
+);
+
+/**
+ * Arquivos binarios de imagem dos desenhos (pixels de imagens raster inseridas ou vindas de DWG/DXF). O documento so
+ * guarda o SHA-256; os bytes ficam aqui, uma vez por empresa e hash (o mesmo arquivo em varios desenhos e' um so).
+ */
+export const assets = pgTable(
+  'assets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    // SHA-256 do conteudo, em hexadecimal minusculo (64 caracteres).
+    hash: text('hash').notNull(),
+    // jpeg | png | gif | bmp | webp, conferido pela assinatura do arquivo.
+    format: text('format').notNull(),
+    byteSize: integer('byte_size').notNull(),
+    data: bytea('data').notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex('assets_tenant_hash_unique').on(table.tenantId, table.hash)],
+);
+
+/** Quais arquivos cada desenho usa; so quem acessa o desenho acessa os arquivos dele. */
+export const drawingAssets = pgTable(
+  'drawing_assets',
+  {
+    drawingId: uuid('drawing_id')
+      .notNull()
+      .references(() => drawings.id, { onDelete: 'cascade' }),
+    assetId: uuid('asset_id')
+      .notNull()
+      .references(() => assets.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('drawing_assets_unique').on(table.drawingId, table.assetId),
+    index('drawing_assets_asset_idx').on(table.assetId),
   ],
 );
 

@@ -13,6 +13,7 @@ import { templateRoutes } from './modules/templates/templates.routes.js';
 import { userRoutes } from './modules/users/users.routes.js';
 import { projectRoutes } from './modules/projects/projects.routes.js';
 import { drawingRoutes } from './modules/drawings/drawings.routes.js';
+import { assetRoutes, type AssetLimits } from './modules/assets/assets.routes.js';
 import { drawingVersionRoutes } from './modules/versioning/drawingVersion.routes.js';
 import { branchRoutes } from './modules/versioning/branches.routes.js';
 import { commitRoutes } from './modules/versioning/commits.routes.js';
@@ -49,6 +50,8 @@ export interface AppDeps {
   mailer: Mailer;
   /** Endereco publico do editor, base dos links dos e-mails (ex.: https://host/app/). */
   appUrl: string;
+  /** Limites dos arquivos de imagem dos desenhos; ausente usa os padroes (25 MB por arquivo, sem cota por empresa). */
+  assets?: AssetLimits;
   /** Avisos de tempo real (desenho salvo, commit...); ausente desliga (testes simples). */
   realtime?: RealtimeNotifier & { stats?: RealtimeStats };
   /** Metricas e registro de erros; ausente cria os do proprio app. */
@@ -125,6 +128,7 @@ export function createApp(deps: AppDeps): Express {
   secure.use('/templates', templateRoutes(deps));
   secure.use('/projects', projectRoutes(deps));
   secure.use('/drawings', drawingRoutes(deps));
+  secure.use('/drawings', assetRoutes(deps));
   secure.use('/drawings', drawingVersionRoutes(deps));
   secure.use('/drawings', drawingMergeRequestRoutes(deps));
   secure.use('/branches', branchRoutes(deps));

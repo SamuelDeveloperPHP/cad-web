@@ -2,6 +2,7 @@ export * from "./canvas";
 export * from "./contrast";
 export * from "./entities";
 export * from "./grid";
+export * from "./images";
 export * from "./overlays";
 export * from "./pipeline";
 export * from "./renderJob";

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { restrictedLayerIds, VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportToBounds, isClippedViewport, viewportToRectangle, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, blockReferenceScale, findBlockDefinition, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { restrictedLayerIds, VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportToBounds, isClippedViewport, viewportToRectangle, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, imageDefinitionOf, imageRotation, imageSize, resizeImageWidth, rotateImageAboutInsertion, blockReferenceScale, findBlockDefinition, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type ImageEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
 import { HATCH_PATTERNS, formatDecimal, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
 import { downloadCoordinateTableCsv } from "../../services/surveyFiles";
 import { workingLengthFormat } from "../../services/workingUnits";
@@ -637,6 +637,80 @@ function EntityProperties({ cad }: { cad: CadStore }) {
                 <PropertyRow label={`Area (${len.unit}²)`}><PropertyInput value={len.formatArea(Math.PI * ellipse.radiusX * ellipse.radiusY)} readOnly /></PropertyRow>
               </>
             )}
+          </>
+        );
+      })()}
+
+      {entity.type === "image" && (() => {
+        const image = entity as ImageEntity;
+        const definition = imageDefinitionOf(cad.modelDocument, image.imageId);
+        const size = imageSize(image);
+        // Brilho, contraste e fade vão de 0 a 100; o valor padrão (50, 50 e 0) não precisa ficar gravado.
+        const setAdjustment = (key: "brightness" | "contrast" | "fade", fallback: number, defaultValue: number, val: string) => {
+          const value = Math.min(100, Math.max(0, Math.round(parseNumber(val, fallback))));
+          const { [key]: _removed, ...rest } = image;
+          cad.executeCommand(new ReplaceEntityCommand(image, [value === defaultValue ? rest : { ...rest, [key]: value }], "Changes the display of an image."));
+        };
+        const replaceWith = (next: ImageEntity | null, description: string) => {
+          if (next !== null) cad.executeCommand(new ReplaceEntityCommand(image, [next], description));
+        };
+        return (
+          <>
+            <PropertyRow label="Image"><PropertyInput value={definition?.name ?? image.imageId} readOnly /></PropertyRow>
+            <PropertyRow label="File">
+              <PropertyInput
+                value={definition?.hash === undefined ? "sem arquivo" : `${definition.width ?? image.width} × ${definition.height ?? image.height} px`}
+                readOnly
+              />
+            </PropertyRow>
+            <PropertyRow label={unitLabel("Width")}><PropertyInput value={len.format(size.width)} readOnly={isLocked} type="number" onChange={val => replaceWith(resizeImageWidth(image, len.parse(val, size.width)), "Resizes an image.")} /></PropertyRow>
+            <PropertyRow label={unitLabel("Height")}><PropertyInput value={len.format(size.height)} readOnly /></PropertyRow>
+            <PropertyRow label="Rotation (°)">
+              <PropertyInput
+                value={String(Number(worldRadiansToVisualDegrees(imageRotation(image)).toFixed(4)))}
+                readOnly={isLocked}
+                type="number"
+                onChange={val => {
+                  const target = visualDegreesToWorldRadians(parseNumber(val, worldRadiansToVisualDegrees(imageRotation(image))));
+                  replaceWith(rotateImageAboutInsertion(image, target - imageRotation(image)), "Rotates an image.");
+                }}
+              />
+            </PropertyRow>
+            <PropertyRow label="Brightness (0–100)"><PropertyInput value={String(image.brightness ?? 50)} readOnly={isLocked} type="number" onChange={val => setAdjustment("brightness", image.brightness ?? 50, 50, val)} /></PropertyRow>
+            <PropertyRow label="Contrast (0–100)"><PropertyInput value={String(image.contrast ?? 50)} readOnly={isLocked} type="number" onChange={val => setAdjustment("contrast", image.contrast ?? 50, 50, val)} /></PropertyRow>
+            <PropertyRow label="Fade (0–100)"><PropertyInput value={String(image.fade ?? 0)} readOnly={isLocked} type="number" onChange={val => setAdjustment("fade", image.fade ?? 0, 0, val)} /></PropertyRow>
+            <PropertyRow label="Frame">
+              <select
+                value={image.showFrame === false ? "hidden" : "visible"}
+                disabled={isLocked}
+                style={selectStyle(isLocked)}
+                onChange={e => {
+                  const { showFrame: _removed, ...rest } = image;
+                  cad.executeCommand(new ReplaceEntityCommand(image, [e.target.value === "hidden" ? { ...rest, showFrame: false } : rest], "Shows or hides the frame of an image."));
+                }}
+              >
+                <option value="visible">Visible</option>
+                <option value="hidden">Hidden</option>
+              </select>
+            </PropertyRow>
+            <PropertyRow label="Clip">
+              {image.clip === undefined ? (
+                <PropertyInput value="None" readOnly />
+              ) : (
+                <button
+                  type="button"
+                  disabled={isLocked}
+                  style={{ width: '100%', padding: '3px', fontSize: '11px' }}
+                  title="Remove o recorte e mostra a imagem inteira"
+                  onClick={() => {
+                    const { clip: _removed, ...rest } = image;
+                    cad.executeCommand(new ReplaceEntityCommand(image, [rest], "Removes the clip of an image."));
+                  }}
+                >
+                  {image.clip.length} vértices — remover
+                </button>
+              )}
+            </PropertyRow>
           </>
         );
       })()}

@@ -7,6 +7,7 @@ import {
   decomposeBlockLinear,
   entityBoundingBox,
   findBlockDefinition,
+  imageFileName,
   isAttributeDefinition,
   moveEntity,
   normalizeAttributeTag,
@@ -19,6 +20,7 @@ import {
   type CadDisplayUnit,
   type CadDocument,
   type CadEntity,
+  type CadImageDefinition,
   type CadLayer,
   type CadLayout,
   type DimensionEntity,
@@ -26,6 +28,7 @@ import {
   type TextEntity
 } from "@cad-web/cad-core";
 import { fitPointsToBezierChain, flattenHatchLoop, hatchLoopsFromPaths, hatchOuterLoops, textLayout, visualDegreesToWorldRadians, type HatchBoundaryPath, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
+import { imageFromDxf, readImage, readImageDefinition, type RawImageDefinition } from "./dxfImage";
 import { dimStyleId, readDimStyle, readDimensionDefinition, readDimensionOverrides } from "./dxfDimensionImport";
 import { buildDimensionExport } from "./dxfDimension";
 import { lineweightToThickness } from "./dxfLineweight";
@@ -76,6 +79,8 @@ export type DxfImportReport = Readonly<{
   // Layouts de papel importados e, neles, as janelas (VIEWPORT).
   layouts?: number;
   viewports?: number;
+  // Arquivos de imagem referenciados (o DXF/DWG guarda só o caminho; os pixels vêm dos arquivos fornecidos depois).
+  images?: number;
   // Tipos não suportados ou ignorados, com a contagem.
   skipped: Readonly<Record<string, number>>;
   warnings: ReadonlyArray<string>;
@@ -757,6 +762,8 @@ class DxfConverter {
         return this.surveyPoint(record);
       case "MLINE":
         return this.mline(record);
+      case "IMAGE":
+        return this.image(record);
       case "ACAD_PROXY_ENTITY":
         return this.proxy(record);
       default:
@@ -775,6 +782,76 @@ class DxfConverter {
         if (parsed.name !== "") this.mlineStyles.set(parsed.name.toUpperCase(), parsed.style);
       }
     }
+  }
+
+  // Arquivos de imagem (objetos IMAGEDEF da seção OBJECTS), pelo handle; só os usados entram no documento.
+  private readonly imageFiles = new Map<string, RawImageDefinition>();
+  private readonly imageIdByPath = new Map<string, string>();
+  readonly images: CadImageDefinition[] = [];
+
+  // IMAGEFRAME (objeto RASTERVARIABLES, grupo 70): 0 = os quadros das imagens ficam ocultos.
+  private imageFrameVisible = true;
+
+  readImageDefinitions(records: ReadonlyArray<DxfRecord>): void {
+    for (const record of records) {
+      if (record.type === "RASTERVARIABLES") {
+        this.imageFrameVisible = record.num(70, 1) !== 0;
+      }
+
+      const parsed = record.type === "IMAGEDEF" ? readImageDefinition(record.codes, record.values) : null;
+
+      if (parsed !== null) {
+        this.imageFiles.set(parsed.handle, parsed);
+      }
+    }
+  }
+
+  private image(record: DxfRecord): CadEntity[] {
+    const raw = readImage(record.codes, record.values);
+
+    if (raw === null) {
+      this.skip("IMAGE (sem tamanho)");
+      return [];
+    }
+
+    const file = this.imageFiles.get(raw.definitionHandle);
+
+    if (file === undefined) {
+      this.skip("IMAGE (sem o arquivo de imagem)");
+      return [];
+    }
+
+    const key = file.path.toLowerCase();
+    let imageId = this.imageIdByPath.get(key);
+
+    if (imageId === undefined) {
+      imageId = `dxf_img_${this.images.length + 1}`;
+      this.imageIdByPath.set(key, imageId);
+      this.images.push({
+        id: imageId,
+        name: imageFileName(file.path),
+        path: file.path,
+        ...(file.width !== null && file.height !== null ? { width: file.width, height: file.height } : {})
+      });
+    }
+
+    const entity = imageFromDxf(
+      raw,
+      this.base(record, "image"),
+      imageId,
+      (x, y) => this.point(x, y),
+      (x, y) => {
+        const vector = this.point(x, y);
+        return { x: vector.x, y: vector.y };
+      }
+    );
+
+    if (entity === null) {
+      this.skip("IMAGE (quadro inválido)");
+      return [];
+    }
+
+    return [this.imageFrameVisible ? entity : { ...entity, showFrame: false }];
   }
 
   private mline(record: DxfRecord): CadEntity[] {
@@ -1865,6 +1942,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
 
   if (objects !== undefined) {
     converter.readMlineStyles(objectRecords);
+    converter.readImageDefinitions(objectRecords);
   }
 
   const tables = sections.get("TABLES");
@@ -2157,6 +2235,18 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     [...finalEntities, ...layouts.flatMap((layout) => layout.entities)]
   );
 
+  // Só os arquivos que alguma imagem usa (um IMAGEDEF solto no arquivo não vira definição).
+  const usedImageIds = new Set<string>();
+  const collectImages = (entities: ReadonlyArray<CadEntity>): void => {
+    for (const entity of entities) {
+      if (entity.type === "image") usedImageIds.add(entity.imageId);
+    }
+  };
+  collectImages(finalEntities);
+  layouts.forEach((layout) => collectImages(layout.entities));
+  finalBlocks.forEach((block) => collectImages(block.entities));
+  const usedImages = converter.images.filter((definition) => usedImageIds.has(definition.id));
+
   const document: CadDocument = {
     ...styled,
     ...(attributeMode === 0 ? { attributeDisplay: "off" as const } : attributeMode === 2 ? { attributeDisplay: "on" as const } : {}),
@@ -2167,6 +2257,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     activeDimensionStyleId: converter.currentDimStyleId(header.get("$DIMSTYLE")) ?? styled.activeDimensionStyleId,
     ...(finalBlocks.length > 0 ? { blocks: finalBlocks } : {}),
     ...(layouts.length > 0 ? { layouts } : {}),
+    ...(usedImages.length > 0 ? { images: usedImages } : {}),
     entities: finalEntities
   };
 
@@ -2179,6 +2270,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
       blocks: finalBlocks.length,
       layers: converter.layers.length,
       ...(layouts.length > 0 ? { layouts: layouts.length, viewports: importedViewports } : {}),
+      ...(usedImages.length > 0 ? { images: usedImages.length } : {}),
       skipped: converter.skippedReport,
       warnings: converter.warningList,
       sourceUnit: unit?.name ?? "unspecified",

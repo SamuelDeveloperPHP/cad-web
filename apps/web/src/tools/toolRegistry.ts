@@ -14,6 +14,8 @@ import {
   GradeLineTool,
   SplineTool,
   InsertTool,
+  InsertImageTool,
+  ImageClipTool,
   BlockTool,
   BlockBasePointTool,
   MoveTool,
@@ -59,6 +61,8 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new HatchTool());
   registry.register(new SplineTool());
   registry.register(new InsertTool());
+  registry.register(new InsertImageTool());
+  registry.register(new ImageClipTool());
   registry.register(new BlockTool());
   registry.register(new BlockBasePointTool());
   registry.register(new MoveTool());

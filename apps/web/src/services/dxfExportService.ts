@@ -1,6 +1,7 @@
-import { translateDocumentToUtm, type CadDocument } from "@cad-web/cad-core";
-import { createDxfExport, encodeDxfBytes, serializeCadDocumentToDxf, type DxfExportDimensionMode, type DxfExportReport, type DxfExportUnit, type DxfExportVersion } from "@cad-web/cad-io";
+import { imageHashesInUse, translateDocumentToUtm, type CadDocument } from "@cad-web/cad-core";
+import { createDxfExport, createZip, encodeDxfBytes, planDxfImagePackage, serializeCadDocumentToDxf, type DxfExportDimensionMode, type DxfExportReport, type DxfExportUnit, type DxfExportVersion } from "@cad-web/cad-io";
 import { yieldToMain } from "./cadDocumentStorage";
+import { readImageFile } from "./imageFiles";
 
 /**
  * Exportação DXF no app: o gerador do cad-io produz o arquivo em pedaços e a coleta cede o controle ao navegador
@@ -60,18 +61,52 @@ export function storeDxfExportChoices(choices: DxfExportChoices): void {
 }
 
 // O R12 não tem relatório detalhado: só a quantidade de objetos do desenho.
-export type DxfExportResult = Readonly<{ blob: Blob; report: DxfExportReport | null; entities: number }>;
+export type DxfExportResult = Readonly<{
+  blob: Blob;
+  report: DxfExportReport | null;
+  entities: number;
+  // Nome do arquivo a baixar: o DXF, ou o ZIP quando o desenho tem imagens (DXF + imagens).
+  filename: string;
+  // Imagens que foram dentro do ZIP e imagens do desenho que ficaram de fora (sem arquivo neste navegador).
+  packagedImages: number;
+  missingImages: number;
+}>;
+
+export const DXF_FILE_NAME = "cad-web-drawing.dxf";
+export const DXF_PACKAGE_FILE_NAME = "cad-web-drawing.zip";
+export const DXF_IMAGE_FOLDER = "imagens";
+
+/** Lê o arquivo de uma imagem pelo hash; separado para o teste trocar o armazenamento. */
+export type ImageBytesReader = (hash: string) => Promise<Uint8Array | null>;
+
+const readStoredImage: ImageBytesReader = async (hash) => (await readImageFile(hash))?.bytes ?? null;
 
 // Gera o DXF cedendo o controle entre fatias; o Blob guarda os pedaços sem concatenar uma string gigante.
-export async function exportDxfDocument(source: CadDocument, choices: DxfExportChoices): Promise<DxfExportResult> {
+// Com imagens no desenho (R2000/R2018), o resultado é um ZIP: o DXF e os arquivos das imagens numa pasta, e cada
+// IMAGEDEF aponta para o caminho relativo, de modo que o pacote abre completo depois de extraído. O R12 não tem
+// objeto de imagem, então sai só o DXF.
+export async function exportDxfDocument(source: CadDocument, choices: DxfExportChoices, readImage: ImageBytesReader = readStoredImage): Promise<DxfExportResult> {
   const document = choices.utm === true && source.georeference !== undefined ? translateDocumentToUtm(source) : source;
 
   if (choices.version === "R12") {
     await yieldToMain();
-    return { blob: new Blob([encodeDxfBytes(serializeCadDocumentToDxf(document))], { type: "application/dxf" }), report: null, entities: document.entities.length };
+    return { blob: new Blob([encodeDxfBytes(serializeCadDocumentToDxf(document))], { type: "application/dxf" }), report: null, entities: document.entities.length, filename: DXF_FILE_NAME, packagedImages: 0, missingImages: 0 };
   }
 
-  const exported = createDxfExport(document, { version: choices.version, unit: choices.unit, dimensions: choices.dimensions });
+  // Os arquivos das imagens usadas, lidos antes de gerar o DXF para o IMAGEDEF já apontar para o caminho do pacote.
+  const inUse = new Set(imageHashesInUse(document));
+  const files = new Map<string, Uint8Array>();
+
+  for (const hash of inUse) {
+    const bytes = await readImage(hash);
+
+    if (bytes !== null) {
+      files.set(hash, bytes);
+    }
+  }
+
+  const plan = planDxfImagePackage(document, DXF_IMAGE_FOLDER, (definition) => definition.hash !== undefined && files.has(definition.hash));
+  const exported = createDxfExport(document, { version: choices.version, unit: choices.unit, dimensions: choices.dimensions, imagePath: plan.imagePath });
   const parts: string[] = [];
   let sliceStart = performance.now();
 
@@ -85,7 +120,38 @@ export async function exportDxfDocument(source: CadDocument, choices: DxfExportC
   }
 
   const report = exported.report();
-  return { blob: new Blob(parts, { type: "application/dxf" }), report, entities: report.entities };
+  const dxf = new Blob(parts, { type: "application/dxf" });
+  const usedDefinitions = (document.images ?? []).filter((definition) => definition.hash === undefined || inUse.has(definition.hash));
+  const missingImages = usedDefinitions.filter((definition) => definition.hash === undefined || !files.has(definition.hash)).length;
+
+  if (plan.fileNames.size === 0) {
+    return { blob: dxf, report, entities: report.entities, filename: DXF_FILE_NAME, packagedImages: 0, missingImages };
+  }
+
+  // Um arquivo por nome do pacote (definições com o mesmo conteúdo dividem o arquivo).
+  const entries: Array<{ path: string; bytes: Uint8Array }> = [{ path: DXF_FILE_NAME, bytes: new Uint8Array(await dxf.arrayBuffer()) }];
+  const written = new Set<string>();
+
+  for (const definition of document.images ?? []) {
+    const name = plan.fileNames.get(definition.id);
+    const bytes = definition.hash === undefined ? undefined : files.get(definition.hash);
+
+    if (name !== undefined && bytes !== undefined && !written.has(name)) {
+      written.add(name);
+      entries.push({ path: `${DXF_IMAGE_FOLDER}/${name}`, bytes });
+    }
+  }
+
+  await yieldToMain();
+
+  return {
+    blob: new Blob([createZip(entries).slice().buffer as ArrayBuffer], { type: "application/zip" }),
+    report,
+    entities: report.entities,
+    filename: DXF_PACKAGE_FILE_NAME,
+    packagedImages: written.size,
+    missingImages
+  };
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {
@@ -102,9 +168,13 @@ export function downloadBlob(blob: Blob, filename: string): void {
 
 export function describeDxfExport(result: DxfExportResult, filename: string): ReadonlyArray<string> {
   const { report } = result;
+  const images = [
+    ...(result.packagedImages > 0 ? [`${result.packagedImages} image file(s) packed with the DXF in the folder "${DXF_IMAGE_FOLDER}": extract the whole ZIP before opening the DXF so the images are found.`] : []),
+    ...(result.missingImages > 0 ? [`${result.missingImages} image(s) without a file in this browser were written with their original path only.`] : [])
+  ];
 
   if (report === null) {
-    return [`${filename}: ${result.entities} objects (R12; ellipses and splines are written as polylines).`];
+    return [`${filename}: ${result.entities} objects (R12; ellipses and splines are written as polylines).`, ...(result.packagedImages + result.missingImages > 0 ? ["R12 has no image object: images are not exported. Use R2000 or R2018."] : [])];
   }
 
   const skipped = Object.entries(report.skipped).map(([reason, count]) => `${count} × ${reason}`);
@@ -113,6 +183,7 @@ export function describeDxfExport(result: DxfExportResult, filename: string): Re
     `${filename}: ${report.entities} objects, ${report.blocks} blocks, ${report.layers} layers (${report.version}, units: ${report.unit}).`,
     ...(report.layouts > 0 ? [`${report.layouts} layouts, ${report.viewports} viewports, ${report.paperEntities} paper space objects.`] : []),
     ...(skipped.length > 0 ? [`Not exported: ${skipped.join(", ")}.`] : []),
+    ...images,
     ...report.warnings
   ];
 }

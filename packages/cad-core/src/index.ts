@@ -15,6 +15,7 @@ import {
 import { mirrorHatch, moveHatch, rotateHatch, scaleHatch, stretchHatch } from "./hatchEntity";
 import { mirrorViewport, moveViewport, rotateViewport, scaleViewport, stretchViewport } from "./viewport";
 import { moveAnnotation, transformAnnotation } from "./annotations";
+import { moveImage, stretchImage, transformImage, type CadImageDefinition, type ImageEntity } from "./images";
 
 export type EntityId = string;
 
@@ -303,7 +304,7 @@ export type ViewportEntity = BaseEntity & Readonly<{
   anchor?: Point2D;
 }>;
 
-export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity | HatchEntity | ViewportEntity | PointEntity | import("./annotations").AnnotationEntity;
+export type CadEntity = LineEntity | RectangleEntity | CircleEntity | ArcEntity | EllipseEntity | PolylineEntity | DimensionEntity | TextEntity | SplineEntity | BlockReferenceEntity | HatchEntity | ViewportEntity | PointEntity | ImageEntity | import("./annotations").AnnotationEntity;
 
 // Tamanho do papel de um layout em mm; `format`/`orientation` só informam (o tamanho manda).
 export type LayoutPaper = Readonly<{
@@ -359,6 +360,8 @@ export type CadDocument = Readonly<{
   alignments?: ReadonlyArray<import("./roadway").CadAlignment>;
   // Plataformas de terraplanagem (contorno, cota, taludes); ausente em documentos sem nenhuma.
   platforms?: ReadonlyArray<import("./platforms").CadPlatform>;
+  // Arquivos de imagem usados pelas entidades `image` (os pixels ficam no repositório de arquivos, por hash); ausente em documentos sem imagens.
+  images?: ReadonlyArray<CadImageDefinition>;
 }>;
 
 // O ponto (0,0) do desenho está em (originEasting, originNorthing) do fuso `zone`, em metros, no datum indicado.
@@ -380,6 +383,7 @@ export * from "./roadway";
 export * from "./roadwayDrawing";
 export * from "./roadwayCurves";
 export * from "./platforms";
+export * from "./images";
 export * from "./documentTemplate";
 export * from "./templateCatalog";
 export * from "./sheet";
@@ -1873,6 +1877,10 @@ export function moveEntity(entity: CadEntity, displacement: Point2D): CadEntity 
     return moveViewport(entity, displacement);
   }
 
+  if (entity.type === "image") {
+    return moveImage(entity, displacement);
+  }
+
   if (entity.type === "annotation") {
     return moveAnnotation(entity, displacement);
   }
@@ -2023,6 +2031,11 @@ export function rotateEntity(entity: CadEntity, pivot: Point2D, angleRadians: nu
     return rotateViewport(entity, pivot, angleRadians);
   }
 
+  if (entity.type === "image") {
+    const rotation = rotationMatrix(angleRadians, pivot);
+    return transformImage(entity, (point) => transformPoint(point, rotation));
+  }
+
   if (entity.type === "annotation") {
     const matrix = rotationMatrix(angleRadians, pivot);
     return transformAnnotation(entity, (point) => transformPoint(point, matrix), { keepTextOffset: true });
@@ -2141,6 +2154,10 @@ export function scaleEntity(entity: CadEntity, pivot: Point2D, factor: number): 
     return scaleViewport(entity, pivot, factor);
   }
 
+  if (entity.type === "image") {
+    return transformImage(entity, (point) => transformPoint(point, matrix));
+  }
+
   if (entity.type === "annotation") {
     return transformAnnotation(entity, (point) => transformPoint(point, matrix), { scale: factor });
   }
@@ -2251,6 +2268,11 @@ export function mirrorEntity(entity: CadEntity, axisStart: Point2D, axisEnd: Poi
 
   if (entity.type === "viewport") {
     return mirrorViewport(entity, matrix);
+  }
+
+  if (entity.type === "image") {
+    // Espelhar uma imagem a espelha de verdade (o determinante dos vetores muda de sinal).
+    return transformImage(entity, (point) => transformPoint(point, matrix));
   }
 
   if (entity.type === "annotation") {
@@ -2420,6 +2442,10 @@ export function stretchEntity(entity: CadEntity, window: BoundingBox, displaceme
 
   if (entity.type === "viewport") {
     return stretchViewport(entity, window, displacement);
+  }
+
+  if (entity.type === "image") {
+    return stretchImage(entity, window, displacement);
   }
 
   if (entity.type === "annotation") {

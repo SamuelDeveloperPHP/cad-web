@@ -1,5 +1,6 @@
 import { extractBlockAttributes, findLayout, type CadDocument } from "@cad-web/cad-core";
 import { parseDrawingBuffer, parseJsonDocument } from "./documentParser";
+import { countUnavailableImages, loadSvgImageSource } from "./plotImages";
 import type { DrawingImportResult } from "./readDrawing";
 import { encodeDxfBytes, parseSvgDocument, serializeBlockAttributesToCsv, serializeCadDocument, serializeCadDocumentToDxf, serializeCadDocumentToSvg, serializeLayoutToSvg, type DxfUnitlessUnit } from "@cad-web/cad-io";
 
@@ -14,8 +15,13 @@ export function downloadCadDocument(document: CadDocument): void {
   URL.revokeObjectURL(url);
 }
 
-export function downloadSvgDocument(document: CadDocument): void {
-  const blob = new Blob([serializeCadDocumentToSvg(document)], {
+// Resultado da exportação SVG: quantas imagens ficaram só como moldura por falta do arquivo neste navegador.
+export type SvgDownloadResult = Readonly<{ missingImages: number }>;
+
+// Baixa o desenho como SVG; as imagens vão embutidas (data:) quando o arquivo está neste navegador.
+export async function downloadSvgDocument(document: CadDocument): Promise<SvgDownloadResult> {
+  const imageSource = await loadSvgImageSource(document);
+  const blob = new Blob([serializeCadDocumentToSvg(document, { imageSource })], {
     type: "image/svg+xml"
   });
   const url = URL.createObjectURL(blob);
@@ -23,23 +29,25 @@ export function downloadSvgDocument(document: CadDocument): void {
 
   anchor.click();
   URL.revokeObjectURL(url);
+  return { missingImages: await countUnavailableImages(document) };
 }
 
-// A folha de um layout (papel, objetos, janelas recortadas e moldura) como SVG; false se o layout não existe.
-export function downloadLayoutSvg(document: CadDocument, layoutId: string): boolean {
+// A folha de um layout (papel, objetos, janelas recortadas e moldura) como SVG; null se o layout não existe.
+export async function downloadLayoutSvg(document: CadDocument, layoutId: string): Promise<SvgDownloadResult | null> {
   const layout = findLayout(document, layoutId);
 
   if (layout === undefined) {
-    return false;
+    return null;
   }
 
-  const blob = new Blob([serializeLayoutToSvg(document, layoutId)], { type: "image/svg+xml" });
+  const imageSource = await loadSvgImageSource(document);
+  const blob = new Blob([serializeLayoutToSvg(document, layoutId, { imageSource })], { type: "image/svg+xml" });
   const url = URL.createObjectURL(blob);
   const anchor = documentCreateDownloadAnchor(url, `${layout.name.replace(/[^\p{L}\p{N}._-]+/gu, "_") || "layout"}.svg`);
 
   anchor.click();
   URL.revokeObjectURL(url);
-  return true;
+  return { missingImages: await countUnavailableImages(document) };
 }
 
 export function downloadDxfDocument(document: CadDocument): void {

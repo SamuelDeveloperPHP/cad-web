@@ -36,4 +36,13 @@ describe("resumo da importação", () => {
     expect(summary.lines).toContain("Versão do DWG: AutoCAD 2004-2006.");
     expect(summary.lines).toContain("Aviso do leitor de DWG (em inglês): Unsupported object");
   });
+
+  it("avisa quando o arquivo traz imagens raster sem os arquivos de imagem", () => {
+    const { report } = parseDxfDocumentWithReport(DXF);
+    const summary = describeDrawingImport("planta.dxf", { ...report, images: 2 }, null);
+
+    expect(summary.lines.some((line) => line.startsWith("2 imagens raster:") && line.includes("Escolha os arquivos"))).toBe(true);
+    expect(describeDrawingImport("planta.dxf", { ...report, images: 1 }, null).lines.some((line) => line.startsWith("1 imagem raster:"))).toBe(true);
+    expect(describeDrawingImport("planta.dxf", report, null).lines.some((line) => line.includes("imagem"))).toBe(false);
+  });
 });

@@ -32,6 +32,10 @@ export interface AppEnv {
   readonly instanceId: string | undefined;
   /** Prefixo das chaves no Redis (varios ambientes no mesmo Redis). */
   readonly redisKeyPrefix: string | undefined;
+  /** Tamanho maximo de um arquivo de imagem de desenho, em MB (o Nginx tambem limita: client_max_body_size). */
+  readonly assetMaxMb: number;
+  /** Total de imagens guardadas por empresa, em MB; 0 = sem limite. */
+  readonly assetTenantQuotaMb: number;
   /** Versao implantada, anotada nos erros registrados. */
   readonly release: string | undefined;
   /** Endereco publico do editor (base dos links dos e-mails). */
@@ -46,6 +50,17 @@ export interface AppEnv {
     readonly pass: string | undefined;
     readonly from: string | undefined;
   };
+}
+
+/** Le um numero inteiro opcional do ambiente (vazio = padrao) dentro de um intervalo. */
+function readNumber(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} invalido: "${raw}" (inteiro entre ${min} e ${max})`);
+  }
+  return value;
 }
 
 /** Le e valida as variaveis de ambiente, usando padroes de desenvolvimento. */
@@ -96,7 +111,12 @@ export function loadEnv(): AppEnv {
     throw new Error('OPS_TOKEN muito curto (use ao menos 16 caracteres)');
   }
 
+  const assetMaxMb = readNumber('ASSET_MAX_MB', 25, 1, 500);
+  const assetTenantQuotaMb = readNumber('ASSET_TENANT_QUOTA_MB', 0, 0, 10_000_000);
+
   return {
+    assetMaxMb,
+    assetTenantQuotaMb,
     opsToken,
     redisUrl,
     instanceId,

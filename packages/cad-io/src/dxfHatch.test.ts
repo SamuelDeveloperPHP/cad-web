@@ -161,6 +161,51 @@ describe("HATCH do DXF", () => {
     expect(area(hatch)).toBeCloseTo(50, 3);
   });
 
+  it("spline sem contagem de ajuste e com objetos de origem (330) não perde o padrão do HATCH", () => {
+    // Estrutura do DWG convertido: depois dos pontos de controle vem direto o 97 dos objetos de origem.
+    const { document, report } = parseDxfDocumentWithReport(dxf(
+      [0, "HATCH"], [8, "0"], [2, "ANGLE"], [70, 0], [71, 0],
+      [91, 2],
+      [92, 20], [93, 2],
+      [72, 1], [10, 0], [20, 0], [11, 10], [21, 0],
+      [72, 4], [94, 1], [73, 0], [74, 0], [95, 5], [96, 3],
+      [40, 0], [40, 0], [40, 1], [40, 2], [40, 2],
+      [10, 10], [20, 0], [10, 10], [20, 10], [10, 0], [20, 0],
+      [97, 2], [330, "AA"], [330, "AB"],
+      [92, 7], [72, 0], [73, 1], [93, 4], [10, 2], [20, 2], [10, 4], [20, 2], [10, 4], [20, 4], [10, 2], [20, 4],
+      [97, 1], [330, "AC"],
+      [75, 0], [76, 1], [52, 0], [41, 1], [77, 0], [78, 2],
+      [53, 0], [43, 0], [44, 0], [45, 0], [46, 1], [79, 2], [49, 1], [49, -0.5],
+      [53, 90], [43, 0], [44, 0], [45, 0], [46, 1], [79, 0],
+      [47, 0.01], [98, 0]
+    ));
+    const hatch = document.entities[0] as HatchEntity;
+
+    expect(hatch.type).toBe("hatch");
+    expect(hatch.loops).toHaveLength(2);
+    expect(hatch.pattern?.name).toBe("ANGLE");
+    expect(hatch.pattern?.families).toHaveLength(2);
+    expect(report.warnings.join(" ")).not.toContain("Padrão de HATCH indisponível");
+  });
+
+  it("spline com pontos de ajuste (97 + 11/21) continua lendo os pontos", () => {
+    const { document } = parseDxfDocumentWithReport(dxf(
+      [0, "HATCH"], [8, "0"], [2, "SOLID"], [70, 1], [71, 0],
+      [91, 1],
+      [92, 1], [93, 2],
+      [72, 4], [94, 3], [73, 0], [74, 0], [95, 8], [96, 4],
+      [40, 0], [40, 0], [40, 0], [40, 0], [40, 1], [40, 1], [40, 1], [40, 1],
+      [10, 0], [20, 0], [10, 3], [20, 4], [10, 7], [20, 4], [10, 10], [20, 0],
+      [97, 2], [11, 0], [21, 0], [11, 10], [21, 0],
+      [72, 1], [10, 10], [20, 0], [11, 0], [21, 0],
+      [97, 0], [75, 0], [76, 1], [98, 0]
+    ));
+    const hatch = document.entities[0] as HatchEntity;
+
+    expect(hatch.loops).toHaveLength(1);
+    expect(area(hatch)).toBeGreaterThan(10);
+  });
+
   it("converte as unidades do arquivo (metros → mm) nos laços e no padrão próprio", () => {
     const text = dxf(
       [0, "HATCH"], [8, "0"], [2, "XX"], [70, 0], [71, 0], ...squarePath,

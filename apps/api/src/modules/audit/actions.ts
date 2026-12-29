@@ -29,6 +29,7 @@ export const AUDIT_ACTIONS = [
   'drawing.saved',
   'drawing.live_edited',
   'drawing.deleted',
+  'drawing.asset_uploaded',
   'drawing.checkout',
   'branch.created',
   'commit.created',

@@ -25,7 +25,7 @@ import {
   type Matrix2D,
   type Point2D
 } from "@cad-web/cad-geometry";
-import { CAD_IO_SCHEMA_VERSION, CadIoValidationError, validateAlignmentItem, validateCadDocument, validateLayoutItem, validatePlatformItem } from "./json";
+import { CAD_IO_SCHEMA_VERSION, CadIoValidationError, validateAlignmentItem, validateCadDocument, validateLayoutItem, validatePlatformItem, validateImageDefinitionItem } from "./json";
 
 /**
  * Importação de SVG.
@@ -58,6 +58,7 @@ type DocumentMeta = Partial<Pick<CadDocument, "units" | "displayUnit" | "activeL
   georeference?: unknown;
   alignments?: unknown;
   platforms?: unknown;
+  images?: unknown;
   layouts?: unknown;
 };
 
@@ -734,6 +735,14 @@ class SvgImporter {
         return false;
       }
     }) as NonNullable<CadDocument["platforms"]>;
+    const images = (Array.isArray(this.meta?.images) ? (this.meta!.images as unknown[]) : []).filter((definition) => {
+      try {
+        validateImageDefinitionItem(definition);
+        return true;
+      } catch {
+        return false;
+      }
+    }) as NonNullable<CadDocument["images"]>;
 
     // Layouts inválidos (arquivo editado à mão) são descartados um a um, como alinhamentos e plataformas.
     const layouts = (Array.isArray(this.meta?.layouts) ? (this.meta!.layouts as unknown[]) : []).filter((layout) => {
@@ -759,6 +768,7 @@ class SvgImporter {
       ...(georeference !== undefined ? { georeference } : {}),
       ...(alignments.length > 0 ? { alignments } : {}),
       ...(platforms.length > 0 ? { platforms } : {}),
+      ...(images.length > 0 ? { images } : {}),
       ...(layouts.length > 0 ? { layouts } : {}),
       entities: this.entities
     };

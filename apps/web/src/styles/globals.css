@@ -2081,3 +2081,60 @@ button {
   color: #fff;
   cursor: pointer;
 }
+
+/* Janela de arquivos de imagem do desenho. */
+.cad-image-files {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+}
+
+.cad-image-files-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.cad-image-files-table th {
+  padding: 4px 6px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+  color: #94a3b8;
+  font-weight: 600;
+  text-align: left;
+}
+
+.cad-image-files-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cad-image-files-table td button {
+  padding: 3px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cad-image-files-table td button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.cad-image-status.ok {
+  color: #4ade80;
+}
+
+.cad-image-status.wait {
+  color: #fbbf24;
+}
+
+.cad-image-status.bad {
+  color: #f87171;
+}

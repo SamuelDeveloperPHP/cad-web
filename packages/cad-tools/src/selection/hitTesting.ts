@@ -1,4 +1,4 @@
-import { annotationPrimitives, entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, viewportOutline, resolveDimensionStyle, type CadDocument, type CadEntity, type DimensionEntity, type EntityId, type HatchEntity } from "@cad-web/cad-core";
+import { annotationPrimitives, entityBoundingBox, expandBlockReference, getDocumentSpatialIndex, viewportOutline, resolveDimensionStyle, type CadDocument, type CadEntity, type DimensionEntity, type EntityId, type HatchEntity, type ImageEntity, imageOutline } from "@cad-web/cad-core";
 import {
   buildAlignedDimensionGeometry,
   buildAngularDimensionGeometry,
@@ -12,6 +12,7 @@ import {
   distancePointToText,
   flattenHatchLoop,
   pointInHatch,
+  pointInPolygon,
   nearestOnBezierChain,
   rotationMatrix,
   transformPoint,
@@ -144,6 +145,10 @@ export function entityDistance(entity: CadEntity, point: Point2D, document: CadD
       candidateDistance = entity.controlPoints.length >= 4 ? nearestOnBezierChain(entity.controlPoints, options.worldPoint).distance : Number.POSITIVE_INFINITY;
     } else if (entity.type === "hatch") {
       candidateDistance = distancePointToHatch(options.worldPoint, entity, toleranceWorld);
+    } else if (entity.type === "image") {
+      // A imagem é apanhada pela moldura e por qualquer ponto dentro dela (com a distância quase igual à tolerância,
+      // para que linhas e outros objetos desenhados por cima continuem vencendo o clique).
+      candidateDistance = distancePointToImage(options.worldPoint, entity, toleranceWorld);
     } else if (entity.type === "point") {
       candidateDistance = distance(options.worldPoint, entity.position);
     } else if (entity.type === "text") {
@@ -154,6 +159,17 @@ export function entityDistance(entity: CadEntity, point: Point2D, document: CadD
     }
 
   return candidateDistance;
+}
+
+function distancePointToImage(point: Point2D, entity: ImageEntity, toleranceWorld: number): number {
+  const outline = imageOutline(entity);
+  let nearest = Number.POSITIVE_INFINITY;
+
+  for (let index = 0; index < outline.length; index += 1) {
+    nearest = Math.min(nearest, distancePointToSegment(point, outline[index]!, outline[(index + 1) % outline.length]!));
+  }
+
+  return pointInPolygon(point, outline) ? Math.min(nearest, toleranceWorld * 0.99) : nearest;
 }
 
 /**

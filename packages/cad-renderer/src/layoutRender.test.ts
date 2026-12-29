@@ -1,4 +1,4 @@
-import { AddLayoutCommand, CommandHistory, createEmptyDocument, createLayout, withViewportOutline, type CadDocument, type ViewportEntity } from "@cad-web/cad-core";
+import { AddLayoutCommand, CommandHistory, createEmptyDocument, createImageEntity, createLayout, withViewportOutline, type CadDocument, type ViewportEntity } from "@cad-web/cad-core";
 import { describe, expect, it } from "vitest";
 import { LayoutRenderJob, viewportContentViewport, viewportFromContentViewport, viewportTwistPivot } from "./layoutRender";
 import { worldToScreen } from "./viewport";
@@ -98,6 +98,25 @@ describe("desenho de layout", () => {
     expect(viewportFromContentViewport(vp, "mm", paper, { origin: { x: 0, y: 0 }, scale: 1e-12 })?.scale).toBe(1e-6);
     expect(viewportFromContentViewport(vp, "mm", paper, { origin: { x: 0, y: 0 }, scale: Number.NaN })).toBeNull();
     expect(viewportFromContentViewport(vp, "mm", { origin: { x: 0, y: 0 }, scale: 0 }, { origin: { x: 0, y: 0 }, scale: 1 })).toBeNull();
+  });
+
+  it("as imagens do modelo (dentro da janela) e as do papel pedem a bitmap pela fonte do layout", () => {
+    const { document } = setup();
+    const definition = { id: "img_1", name: "foto.png", hash: "ab".repeat(32), format: "png" as const };
+    const modelImage = createImageEntity({ id: "im1", layerId: "layer_0", imageId: "img_1", widthPixels: 10, heightPixels: 10, insertion: { x: 4000, y: 2100 }, width: 500 });
+    const paperImage = createImageEntity({ id: "im2", layerId: "layer_0", imageId: "img_1", widthPixels: 10, heightPixels: 10, insertion: { x: 20, y: 60 }, width: 30 });
+    const layout = document.layouts![0]!;
+    const withImages: CadDocument = { ...document, images: [definition], entities: [...document.entities, modelImage], layouts: [{ ...layout, entities: [...layout.entities, paperImage] }] };
+    const { context } = createContext();
+    const requested: string[] = [];
+    const job = new LayoutRenderJob(context, withImages, withImages.layouts![0]!, { origin: { x: 0, y: 0 }, scale: 2 }, undefined, {
+      screenSize: { width: 1000, height: 800 },
+      imageSource: (asked) => { requested.push(asked.id); return null; }
+    });
+
+    expect(job.step()).toBe(true);
+    // Uma vez pela imagem do papel e uma pela do modelo dentro da janela.
+    expect(requested).toEqual(["img_1", "img_1"]);
   });
 
   it("desenha papel, entidades e a janela recortada, e restaura o estado do canvas", () => {

@@ -25,3 +25,26 @@ describe('configuracao do Redis (varias instancias)', () => {
     expect(() => loadEnv()).toThrow(/INSTANCE_ID/);
   });
 });
+
+describe('limites dos arquivos de imagem', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('usam 25 MB por arquivo e sem cota quando nada e configurado', () => {
+    vi.stubEnv('ASSET_MAX_MB', '');
+    vi.stubEnv('ASSET_TENANT_QUOTA_MB', '');
+    expect(loadEnv()).toMatchObject({ assetMaxMb: 25, assetTenantQuotaMb: 0 });
+  });
+
+  it('leem os valores e recusam o que nao for inteiro dentro do intervalo', () => {
+    vi.stubEnv('ASSET_MAX_MB', '40');
+    vi.stubEnv('ASSET_TENANT_QUOTA_MB', '2048');
+    expect(loadEnv()).toMatchObject({ assetMaxMb: 40, assetTenantQuotaMb: 2048 });
+    vi.stubEnv('ASSET_MAX_MB', '0');
+    expect(() => loadEnv()).toThrow(/ASSET_MAX_MB/);
+    vi.stubEnv('ASSET_MAX_MB', '25');
+    vi.stubEnv('ASSET_TENANT_QUOTA_MB', '-1');
+    expect(() => loadEnv()).toThrow(/ASSET_TENANT_QUOTA_MB/);
+    vi.stubEnv('ASSET_TENANT_QUOTA_MB', '1,5');
+    expect(() => loadEnv()).toThrow(/ASSET_TENANT_QUOTA_MB/);
+  });
+});

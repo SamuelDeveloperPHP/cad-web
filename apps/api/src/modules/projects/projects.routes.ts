@@ -36,6 +36,7 @@ import {
 } from '../audit/audit.routes.js';
 import { projectPermissionsOf } from '../rbac/permissions.js';
 import { notFound } from '../../errors.js';
+import { pruneOrphanAssets } from '../../repositories/assets.repo.js';
 import { disciplineRoutes } from '../disciplines/disciplines.routes.js';
 
 /**
@@ -150,6 +151,8 @@ export function projectRoutes(deps: AppDeps): Router {
     if (!removed) {
       throw notFound('Projeto nao encontrado');
     }
+    // Os arquivos de imagem que so os desenhos do projeto usavam deixam de ocupar espaco.
+    await pruneOrphanAssets(db, auth.tenantId);
     await recordAudit(db, req, {
       tenantId: auth.tenantId,
       actor: { id: auth.id, email: auth.email },

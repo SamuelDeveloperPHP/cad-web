@@ -49,6 +49,9 @@ type RectangleShape = Readonly<{ type: "rectangle"; x: number; y: number; width:
 // A janela poligonal (`clip`) edita-se como uma polilinha fechada; a caixa x/y/width/height acompanha o contorno.
 type ViewportShape = Readonly<{ type: "viewport"; x: number; y: number; width: number; height: number; clip?: ReadonlyArray<Point2D> | undefined }>;
 type TextShape = Readonly<{ type: "text"; position: Point2D }>;
+// A imagem raster: origem (canto superior esquerdo), vetores de um pixel e tamanho em pixels. Os quatro cantos mudam o
+// tamanho com o canto oposto fixo e a proporção mantida; o centro move.
+type ImageShape = Readonly<{ type: "image"; origin: Point2D; u: Point2D; v: Point2D; width: number; height: number }>;
 // O ponto topográfico tem um só grip: a posição.
 type PointShape = Readonly<{ type: "point"; position: Point2D }>;
 type SplineShape = Readonly<{
@@ -64,11 +67,11 @@ type AnnotationGripShape =
   | Readonly<{ type: "annotation"; kind: "slope"; start: Point2D; end: Point2D; labelPoint?: Point2D | undefined }>
   | Readonly<{ type: "annotation"; kind: "table"; position: Point2D }>;
 
-export type GripEntityShape = AnnotationGripShape | LineShape | CircleShape | ArcShape | EllipseShape | PolylineShape | RectangleShape | ViewportShape | TextShape | PointShape | SplineShape;
+export type GripEntityShape = AnnotationGripShape | LineShape | CircleShape | ArcShape | EllipseShape | PolylineShape | RectangleShape | ViewportShape | ImageShape | TextShape | PointShape | SplineShape;
 
 export type GripVertexOptions = Readonly<{ canAdd: boolean; canRemove: boolean }>;
 
-const GRIP_TYPES: ReadonlySet<string> = new Set(["line", "circle", "arc", "ellipse", "polyline", "rectangle", "viewport", "text", "point", "spline", "annotation"]);
+const GRIP_TYPES: ReadonlySet<string> = new Set(["line", "circle", "arc", "ellipse", "polyline", "rectangle", "viewport", "image", "text", "point", "spline", "annotation"]);
 const HALF_PI = Math.PI / 2;
 const MIN_SIZE = 1e-9;
 
@@ -112,6 +115,10 @@ export function getEntityGripPoints(entity: GripEntityShape): ReadonlyArray<Enti
         ...corners.map((corner, index) => square(`c:${index}`, corner)),
         ...corners.map((corner, index) => ({ id: `e:${index}`, point: midpoint(corner, corners[(index + 1) % 4]!), shape: "segment" as const }))
       ];
+    }
+    case "image": {
+      const corners = imageGripCorners(entity);
+      return [...corners.map((corner, index) => square(`c:${index}`, corner)), square("center", midpoint(corners[0]!, corners[2]!))];
     }
     case "text":
     case "point":
@@ -169,6 +176,8 @@ function updateShape(entity: GripEntityShape, gripId: string, point: Point2D): P
 
       return updateRectangle(entity, gripId, point);
     }
+    case "image":
+      return updateImage(entity, gripId, point);
     case "text":
     case "point":
       return gripId === "insert" ? { position: copy(point) } : null;
@@ -189,6 +198,43 @@ function updateShape(entity: GripEntityShape, gripId: string, point: Point2D): P
       return update === null ? null : { ...update };
     }
   }
+}
+
+// Cantos da imagem: superior esquerdo, superior direito, inferior direito e inferior esquerdo.
+function imageGripCorners(image: ImageShape): ReadonlyArray<Point2D> {
+  const at = (x: number, y: number): Point2D => ({ x: image.origin.x + x * image.u.x + y * image.v.x, y: image.origin.y + x * image.u.y + y * image.v.y });
+  return [at(0, 0), at(image.width, 0), at(image.width, image.height), at(0, image.height)];
+}
+
+function updateImage(image: ImageShape, gripId: string, point: Point2D): Partial<ImageShape> | null {
+  const corners = imageGripCorners(image);
+
+  if (gripId === "center") {
+    const delta = subtract(point, midpoint(corners[0]!, corners[2]!));
+    return { origin: add(image.origin, delta) };
+  }
+
+  const index = parseIndexedId(gripId, "c");
+
+  if (index === null || index > 3) return null;
+
+  // Escala uniforme em torno do canto oposto: o fator vem da projeção do ponto na diagonal.
+  const anchor = corners[(index + 2) % 4]!;
+  const diagonal = subtract(corners[index]!, anchor);
+  const length2 = diagonal.x * diagonal.x + diagonal.y * diagonal.y;
+
+  if (length2 <= MIN_SIZE) return null;
+
+  const factor = ((point.x - anchor.x) * diagonal.x + (point.y - anchor.y) * diagonal.y) / length2;
+
+  // Não deixa a imagem virar do avesso nem sumir: o arrasto para além do canto oposto mantém o último estado válido.
+  if (!(factor > 1e-6)) return null;
+
+  return {
+    origin: { x: anchor.x + (image.origin.x - anchor.x) * factor, y: anchor.y + (image.origin.y - anchor.y) * factor },
+    u: { x: image.u.x * factor, y: image.u.y * factor },
+    v: { x: image.v.x * factor, y: image.v.y * factor }
+  };
 }
 
 // Contorno novo da janela poligonal: o polígono precisa continuar simples; a caixa é a do contorno.

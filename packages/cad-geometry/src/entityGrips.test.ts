@@ -204,3 +204,58 @@ function expectPoint(actual: Point2D, expected: Point2D, digits = 9): void {
   expect(actual.x).toBeCloseTo(expected.x, digits);
   expect(actual.y).toBeCloseTo(expected.y, digits);
 }
+
+describe("grips da imagem", () => {
+  // Quadro de 100 × 50 pixels, pixel de 2 unidades, canto superior esquerdo em (10, 20).
+  const image = { type: "image" as const, origin: { x: 10, y: 20 }, u: { x: 2, y: 0 }, v: { x: 0, y: 2 }, width: 100, height: 50 };
+
+  it("tem quatro cantos e o centro", () => {
+    const grips = getEntityGripPoints(image);
+
+    expect(supportsEntityGrips(image)).toBe(true);
+    expect(grips.map((grip) => grip.id)).toEqual(["c:0", "c:1", "c:2", "c:3", "center"]);
+    expectPoint(grips[0]!.point, { x: 10, y: 20 });
+    expectPoint(grips[2]!.point, { x: 210, y: 120 });
+    expectPoint(grips[4]!.point, { x: 110, y: 70 });
+  });
+
+  it("o centro move a imagem inteira", () => {
+    const moved = updateEntityByGrip(image, "center", { x: 120, y: 80 })!;
+
+    expectPoint(moved.origin, { x: 20, y: 30 });
+    expect(moved.u).toEqual(image.u);
+    expect(moved.v).toEqual(image.v);
+  });
+
+  it("o canto muda o tamanho com o canto oposto fixo e a proporção mantida", () => {
+    // Arrasta o canto inferior direito (210, 120) para o dobro da diagonal a partir do canto fixo (10, 20).
+    const scaled = updateEntityByGrip(image, "c:2", { x: 410, y: 220 })!;
+
+    expectPoint(scaled.origin, { x: 10, y: 20 });
+    expectPoint(scaled.u, { x: 4, y: 0 });
+    expectPoint(scaled.v, { x: 0, y: 4 });
+
+    // Canto superior esquerdo: o canto fixo passa a ser o inferior direito (210, 120).
+    const fromTopLeft = updateEntityByGrip(image, "c:0", { x: 110, y: 70 })!;
+    expectPoint(fromTopLeft.origin, { x: 110, y: 70 });
+    expectPoint(fromTopLeft.u, { x: 1, y: 0 });
+  });
+
+  it("recusa arrastar além do canto oposto ou até ele", () => {
+    expect(updateEntityByGrip(image, "c:2", { x: 10, y: 20 })).toBeNull();
+    expect(updateEntityByGrip(image, "c:2", { x: -50, y: -50 })).toBeNull();
+    expect(updateEntityByGrip(image, "nope", { x: 0, y: 0 })).toBeNull();
+  });
+
+  it("respeita o giro e o espelhamento do quadro", () => {
+    // Quadro girado em 90°: u aponta para baixo e v para a esquerda.
+    const rotated = { ...image, u: { x: 0, y: 2 }, v: { x: -2, y: 0 } };
+    const grips = getEntityGripPoints(rotated);
+    expectPoint(grips[1]!.point, { x: 10, y: 220 });
+    expectPoint(grips[3]!.point, { x: -90, y: 20 });
+
+    const scaled = updateEntityByGrip(rotated, "c:2", { x: -190, y: 420 })!;
+    expectPoint(scaled.u, { x: 0, y: 4 });
+    expectPoint(scaled.v, { x: -4, y: 0 });
+  });
+});

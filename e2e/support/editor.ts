@@ -159,9 +159,13 @@ export class Editor {
   }
 
   async exportDxf(): Promise<Buffer> {
+    return (await this.exportDxfFile()).data;
+  }
+
+  // Com imagens no desenho a exportação baixa um ZIP; o nome do arquivo diz qual dos dois veio.
+  async exportDxfFile(): Promise<Readonly<{ name: string; data: Buffer }>> {
     await this.menu(/^Exportar arquivo/, "Exportar DXF…");
-    const file = await this.download(() => this.page.getByRole("dialog").getByRole("button", { name: "Exportar", exact: true }).click());
-    return file.data;
+    return this.download(() => this.page.getByRole("dialog").getByRole("button", { name: "Exportar", exact: true }).click());
   }
 
   async exportPdf(): Promise<Buffer> {
