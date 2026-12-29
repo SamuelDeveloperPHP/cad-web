@@ -87,6 +87,32 @@ npm run homologacao:desenhos -- C:\desenhos --saida C:\conferencia
 `docs/modelos-cad`: todos abriram, sem diferença nas idas e voltas; 20 são R12 sem unidade declarada e o do hospital
 perde padrão de hachura, imagens e caracteres não latinos no PDF. **Reconferido depois dos MVPs 6.6 a 8.9** (21 arquivos, nenhuma falha, as mesmas atenções; o do hospital, com 28 649 objetos, em ~9 s).
 
+## Pacote para a equipe
+
+O roteiro é um Markdown; para a equipe preencher, o pacote o transforma em planilhas que abrem direto no Excel. Gera-se
+a partir do próprio roteiro (a única fonte: mudou o roteiro, monta-se o pacote de novo), só com o Node e o `fflate`,
+sem compilar os pacotes e sem enviar nada para fora da máquina:
+
+```powershell
+npm run homologacao:pacote -- --saida C:\pacote --endereco https://homolog.empresa.local
+```
+
+Saem `C:\pacote\pacote-homologacao\` e `C:\pacote\pacote-homologacao.zip` com 12 arquivos:
+
+- **uma planilha `.csv` por disciplina** (`01-civil-e-arquitetura` a `07-operacao`): Seção, Passo, O que fazer, Esperado e as colunas
+  em branco de Resultado (OK / NOK / NA), Gravidade, Observação, Conferido por e Data. As cinco disciplinas que desenham
+  trazem os passos da seção 1 e os da sua seção; a coordenação, os da seção 7; a operação, os das seções 0 e 8;
+- `00-ficha-de-desenhos.csv` (três linhas por disciplina que desenha: arquivo, se é o grande, medida conhecida, valor no
+  AutoCAD e no CAD-WEB, plotagem em PDF), `00-registro-de-defeitos.csv` (cada NOK com gravidade, arquivo e como repetir) e
+  `00-termo-de-aceite.csv` (as sete disciplinas do roteiro);
+- `LEIA-ME.md` (o que tem no pacote, como preencher, a seção "Como registrar" e os limites conhecidos copiados do roteiro,
+  a conferência automática de quem hospeda e o endereço, se informado) e `roteiro-completo.md` (cópia do roteiro para leitura).
+
+O passo aparece como **P1.10** e não `1.10`: o Excel em português lê "1.10" como número e perderia o zero, confundindo
+com o passo 1.1. Os `.csv` usam `;`, marca de ordem de bytes (acentos) e apóstrofo em texto que começaria como fórmula.
+A montagem **falha com a causa em português** se o roteiro perder uma seção que uma disciplina usa, a seção "Como
+registrar", os limites ou a tabela do termo de aceite.
+
 ## Defeitos corrigidos ao montar o ambiente
 
 - Aberto por `http://ip-do-servidor`, **o editor não criava nenhum objeto** (`crypto.randomUUID` só existe em HTTPS
@@ -103,6 +129,7 @@ perde padrão de hachura, imagens e caracteres não latinos no PDF. **Reconferid
   imagens, sobe tudo com HTTPS e testa.
 - Desenho sem `crypto.randomUUID` em `e2e/drawing.spec.ts`.
 - `scripts/homologacao/conferir-desenhos.test.mjs` (`npm run test:scripts`).
+- `scripts/homologacao/pacote.test.mjs` (`npm run test:scripts`): leitura do roteiro real (nove seções, passos únicos, barra escapada), todas as planilhas e todos os passos cobertos, passo com `P`, ficha, termo, LEIA-ME, proteção de CSV, a pasta e o zip com os mesmos arquivos e as recusas em português.
 
 ## Limites conhecidos
 

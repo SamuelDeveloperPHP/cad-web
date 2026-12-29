@@ -19,6 +19,7 @@
     "migrate:library": "vite-node scripts/migrate-library/migrate-library.mjs --",
     "test:scripts": "vitest run --root scripts",
     "homologacao:desenhos": "vite-node scripts/homologacao/conferir-desenhos.mjs --",
+    "homologacao:pacote": "node scripts/homologacao/montar-pacote.mjs",
     "test:e2e": "tsc -b && tsc -p e2e/tsconfig.json && playwright test",
     "test:e2e:install": "playwright install chromium"
   },
