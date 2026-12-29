@@ -15,6 +15,7 @@ import {
 import { mirrorHatch, moveHatch, rotateHatch, scaleHatch, stretchHatch } from "./hatchEntity";
 import { mirrorViewport, moveViewport, rotateViewport, scaleViewport, stretchViewport } from "./viewport";
 import { moveAnnotation, transformAnnotation } from "./annotations";
+import { stretchMultiLeader } from "./multileaders";
 import { moveImage, stretchImage, transformImage, type CadImageDefinition, type ImageEntity } from "./images";
 
 export type EntityId = string;
@@ -396,6 +397,8 @@ export type GeoReference = Readonly<{
 
 export * from "./lineTypes";
 export * from "./annotations";
+export * from "./multileaders";
+export * from "./gridTables";
 export * from "./progress";
 export * from "./survey";
 export * from "./georeferenceConversion";
@@ -2473,8 +2476,12 @@ export function stretchEntity(entity: CadEntity, window: BoundingBox, displaceme
   }
 
   if (entity.type === "annotation") {
-    if (entity.kind === "table") {
+    if (entity.kind === "table" || entity.kind === "gridTable") {
       return boundingBoxContainsPoint(window, entity.position) ? { ...entity, position: move(entity.position) } : entity;
+    }
+
+    if (entity.kind === "multileader") {
+      return stretchMultiLeader(entity, (point) => boundingBoxContainsPoint(window, point), displacement);
     }
 
     if (entity.kind === "level") {

@@ -1172,7 +1172,7 @@ function expandInto(
     }
 
     if (entity.type === "dimension" || entity.type === "annotation") {
-      const parts = entity.type === "dimension" ? transformedDimensionParts(entity, matrix, context) : transformedParts(annotationPrimitives(entity), matrix);
+      const parts = entity.type === "dimension" ? transformedDimensionParts(entity, matrix, context) : transformedParts(annotationPrimitives(entity, { ...context, blocks }), matrix);
 
       parts.forEach((part, index) => {
         out.push({ ...part, id: `${idPrefix}~${entity.id}~${index}`, layerId: inheritedLayer } as CadEntity);

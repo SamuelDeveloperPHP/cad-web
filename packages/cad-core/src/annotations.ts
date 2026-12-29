@@ -26,6 +26,17 @@ import {
 } from "@cad-web/cad-geometry";
 import type { BaseEntity, CadCommand, CadDocument, CadEntity, EntityId } from "./index";
 import { collectTerrainSource, modelToUtm } from "./survey";
+import { gridTableCorners, gridTableEntityShapes, moveGridTable, transformGridTable, type GridTableEntity } from "./gridTables";
+import { expandBlockReference } from "./blocks";
+import {
+  moveMultiLeader,
+  multiLeaderAnchors,
+  multiLeaderBlockParts,
+  multiLeaderEntityShapes,
+  transformMultiLeader,
+  type AnnotationContext,
+  type MultiLeaderEntity
+} from "./multileaders";
 import { profileView } from "./roadwayDrawing";
 
 /**
@@ -144,20 +155,25 @@ export type CoordinateTableEntity = BaseEntity & Readonly<{
   source?: CoordinateSource;
 }>;
 
-export type AnnotationEntity = LevelMarkEntity | SlopeMarkEntity | CoordinateTableEntity;
+export type AnnotationEntity = LevelMarkEntity | SlopeMarkEntity | CoordinateTableEntity | MultiLeaderEntity | GridTableEntity;
 
 export function isAnnotation(entity: Readonly<{ type: string }>): entity is AnnotationEntity {
   return entity.type === "annotation";
 }
 
+/** Cota de nível e declividade: as anotações que tiram o valor do desenho (terreno ou perfil). */
+export function isValueMark(entity: CadEntity): entity is LevelMarkEntity | SlopeMarkEntity {
+  return entity.type === "annotation" && (entity.kind === "level" || entity.kind === "slope");
+}
+
 /** A anotação tira o valor do terreno (e precisa relê-lo quando muda de lugar). */
 export function followsTerrain(entity: CadEntity): entity is LevelMarkEntity | SlopeMarkEntity {
-  return entity.type === "annotation" && entity.kind !== "table" && entity.value.source === "terrain";
+  return isValueMark(entity) && entity.value.source === "terrain";
 }
 
 /** O alinhamento de cujo perfil a anotação tira a referência, se houver. */
 function linkedProfile(entity: CadEntity): string | undefined {
-  if (entity.type !== "annotation" || entity.kind === "table") return undefined;
+  if (!isValueMark(entity)) return undefined;
 
   return entity.value.source === "reference" || entity.value.source === "view" ? entity.value.alignmentId : undefined;
 }
@@ -325,15 +341,63 @@ export function annotationShapes(entity: AnnotationEntity): ReadonlyArray<Annota
     });
   }
 
+  if (entity.kind === "multileader") return multiLeaderEntityShapes(entity);
+  if (entity.kind === "gridTable") return gridTableEntityShapes(entity);
+
   return tableShapes(coordinateTableShapeInput(entity)).shapes;
 }
 
-// Entidades são imutáveis: o desenho de cada objeto é calculado uma vez.
+// Entidades são imutáveis: o desenho de cada objeto é calculado uma vez. A chamada com bloco no conteúdo depende das
+// definições de bloco do documento e por isso guarda também as definições com que foi calculada.
 const primitiveCache = new WeakMap<AnnotationEntity, ReadonlyArray<CadEntity>>();
+const blockPrimitiveCache = new WeakMap<AnnotationEntity, { blocks: AnnotationContext["blocks"]; units: AnnotationContext["units"]; primitives: ReadonlyArray<CadEntity> }>();
+
+function shapeToEntity(shape: AnnotationShape, base: Readonly<Record<string, unknown>>, stroke: Readonly<Record<string, unknown>>, entityId: string): CadEntity {
+  switch (shape.kind) {
+    case "line":
+      return { ...stroke, type: "line", start: shape.start, end: shape.end } as CadEntity;
+    case "circle":
+      return { ...stroke, type: "circle", center: shape.center, radius: shape.radius } as CadEntity;
+    case "path":
+      return { ...stroke, type: "polyline", points: shape.points, closed: false } as CadEntity;
+    case "polygon":
+      return {
+        ...stroke,
+        type: "polyline",
+        points: shape.points,
+        closed: true,
+        ...(shape.filled ? { filled: true } : {}),
+        ...(shape.color !== undefined ? { color: shape.color } : {})
+      } as CadEntity;
+    case "text":
+      return {
+        ...base,
+        id: entityId,
+        type: "text",
+        position: shape.position,
+        content: shape.content,
+        height: shape.height,
+        ...(shape.rotation !== 0 ? { rotation: shape.rotation } : {}),
+        horizontalAlign: shape.horizontalAlign,
+        verticalAlign: shape.verticalAlign,
+        ...(shape.color !== undefined ? { color: shape.color } : {}),
+        ...(shape.bold === true ? { bold: true } : {}),
+        ...(shape.lineSpacing !== undefined ? { lineSpacing: shape.lineSpacing } : {})
+      } as CadEntity;
+  }
+}
 
 /** O desenho da anotação em entidades simples (linhas, polilinhas, círculos e textos), com o id dela. */
-export function annotationPrimitives(entity: AnnotationEntity): ReadonlyArray<CadEntity> {
-  let primitives = primitiveCache.get(entity);
+export function annotationPrimitives(entity: AnnotationEntity, context?: AnnotationContext): ReadonlyArray<CadEntity> {
+  const needsBlocks = entity.kind === "multileader" && entity.content.kind === "block" && context?.blocks !== undefined;
+
+  if (needsBlocks) {
+    const cached = blockPrimitiveCache.get(entity);
+
+    if (cached !== undefined && cached.blocks === context!.blocks && cached.units === context!.units) return cached.primitives;
+  }
+
+  let primitives = needsBlocks ? undefined : primitiveCache.get(entity);
 
   if (primitives !== undefined) {
     return primitives;
@@ -348,27 +412,15 @@ export function annotationPrimitives(entity: AnnotationEntity): ReadonlyArray<Ca
   // Os símbolos são sempre contínuos; o tipo de linha da anotação não os traceja.
   const stroke = { ...base, lineType: "solid" as const };
 
-  primitives = annotationShapes(entity).map((shape): CadEntity => {
-    switch (shape.kind) {
-      case "line":
-        return { ...stroke, type: "line", start: shape.start, end: shape.end };
-      case "circle":
-        return { ...stroke, type: "circle", center: shape.center, radius: shape.radius };
-      case "polygon":
-        return { ...stroke, type: "polyline", points: shape.points, closed: true, ...(shape.filled ? { filled: true } : {}) };
-      case "text":
-        return {
-          ...base,
-          type: "text",
-          position: shape.position,
-          content: shape.content,
-          height: shape.height,
-          ...(shape.rotation !== 0 ? { rotation: shape.rotation } : {}),
-          horizontalAlign: shape.horizontalAlign,
-          verticalAlign: shape.verticalAlign
-        };
-    }
-  });
+  primitives = annotationShapes(entity).map((shape): CadEntity => shapeToEntity(shape, base, stroke, entity.id));
+
+  if (entity.kind === "multileader" && entity.content.kind === "block" && context?.blocks !== undefined) {
+    primitives = [...primitives, ...multiLeaderBlockParts(entity, (reference) => expandBlockReference(context.blocks, reference, context))];
+    blockPrimitiveCache.set(entity, { blocks: context.blocks, units: context.units, primitives });
+
+    return primitives;
+  }
+
   primitiveCache.set(entity, primitives);
 
   return primitives;
@@ -376,6 +428,9 @@ export function annotationPrimitives(entity: AnnotationEntity): ReadonlyArray<Ca
 
 /** Pontos de referência da anotação (para o snap Node). */
 export function annotationAnchors(entity: AnnotationEntity): ReadonlyArray<Point2D> {
+  if (entity.kind === "multileader") return multiLeaderAnchors(entity);
+  if (entity.kind === "gridTable") return [entity.position, ...gridTableCorners(entity).slice(1)];
+
   return entity.kind === "slope" ? [entity.start, entity.end] : [entity.position];
 }
 
@@ -394,6 +449,9 @@ export function moveAnnotation<T extends AnnotationEntity>(entity: T, displaceme
   if (annotation.kind === "slope") {
     return { ...entity, start: move(annotation.start), end: move(annotation.end), ...(annotation.labelPoint !== undefined ? { labelPoint: move(annotation.labelPoint) } : {}) };
   }
+
+  if (annotation.kind === "multileader") return moveMultiLeader(annotation, displacement) as unknown as T;
+  if (annotation.kind === "gridTable") return moveGridTable(annotation, displacement) as unknown as T;
 
   return { ...entity, position: move(annotation.position) };
 }
@@ -437,6 +495,9 @@ export function transformAnnotation<T extends AnnotationEntity>(
       textHeight: annotation.textHeight * scale
     };
   }
+
+  if (annotation.kind === "multileader") return transformMultiLeader(annotation, map, scale) as unknown as T;
+  if (annotation.kind === "gridTable") return transformGridTable(annotation, map, scale) as unknown as T;
 
   return relocateTable(annotation, map, annotation.textHeight * scale) as T;
 }
@@ -678,6 +739,8 @@ function refreshedAnnotation(entity: AnnotationEntity, model: CadDocument, sampl
 
     return JSON.stringify([next.rows, next.georeferenced, next.closed]) === JSON.stringify([entity.rows, entity.georeferenced, entity.closed === true]) ? null : next;
   }
+
+  if (!isValueMark(entity)) return null;
 
   const alignmentId = linkedProfile(entity);
 
