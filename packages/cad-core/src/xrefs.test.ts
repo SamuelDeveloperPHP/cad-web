@@ -12,6 +12,7 @@ import {
 import {
   applyXrefs,
   AttachXrefCommand,
+  bindAllXrefs,
   BindXrefCommand,
   countXrefReferences,
   DetachXrefCommand,
@@ -434,6 +435,25 @@ describe("incorporar a referência ao desenho", () => {
 
     expect(inserted.blockName).toBe("Pilar");
     expect(root.entities.every((item) => item.layerId === "ja" || item.layerId === "layer_0")).toBe(true);
+  });
+
+  it("bindAllXrefs incorpora todas as carregadas e deixa as outras como referência", () => {
+    const xrefB: CadXrefDefinition = { id: "x2", name: "Hidraulica", source: { kind: "file", fileName: "hidr.dxf" } };
+    const xrefC: CadXrefDefinition = { id: "x3", name: "Eletrica", source: { kind: "file", fileName: "elet.dxf" } };
+    const other = source([line("h1", "layer_0", 0, 0, 5, 5)]);
+    const document = host([xrefA, xrefB, xrefC], [reference("r1", "Estrutura", 0, 0), reference("r2", "Hidraulica", 50, 0)]);
+    const many: XrefContents = new Map([["x1", { document: origin }], ["x2", { document: other }]]);
+    const bound = bindAllXrefs(document, many);
+
+    // A Eletrica não tem conteúdo: segue como referência.
+    expect(bound.xrefs).toEqual([xrefC]);
+    expect(bound.blocks!.map((item) => item.name)).toEqual(["Estrutura", "Estrutura$0$Pilar", "Hidraulica"]);
+    expect(bound.layers.map((item) => item.name)).toContain("Estrutura$0$Paredes");
+    expect(bound.layers.map((item) => item.name)).toContain("Hidraulica$0$0");
+    expect([...bound.blocks!, ...bound.layers].every((item) => !("xref" in item))).toBe(true);
+    // O desenho recebido não muda.
+    expect(document.xrefs).toHaveLength(3);
+    expect(bindAllXrefs(document, undefined)).toBe(document);
   });
 
   it("não há plano para referência descarregada, sem conteúdo ou desconhecida", () => {

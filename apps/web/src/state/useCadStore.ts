@@ -3,6 +3,7 @@ import {
   AddLayoutCommand,
   AttachXrefCommand,
   applyXrefs,
+  findXrefByName,
   type CadXrefDefinition,
   UpsertImageDefinitionsCommand,
   ClearDocumentCommand,
@@ -112,7 +113,7 @@ import { createWebToolRegistry } from "../tools/toolRegistry";
 import { downloadAttributesCsv } from "../services/cadJsonExport";
 import { prepareImageFile } from "../services/imageAttach";
 
-export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "levelMark" | "slopeMark" | "coordTable" | "insertImage" | "imageClip";
+export type ActiveCadTool = "select" | "line" | "polyline" | "rectangle" | "viewport" | "circle" | "arc" | "ellipse" | "ellipseArc" | "spline" | "text" | "hatch" | "block" | "blockBase" | "insert" | "move" | "mirror" | "rotate" | "scale" | "stretch" | "offset" | "trim" | "extend" | "fillet" | "chamfer" | "array" | "arrayPolar" | "arrayPath" | "explode" | "burst" | "attdef" | "grade" | "erase" | "pan" | "zoomWindow" | "dimLinear" | "dimAligned" | "dimRadius" | "dimDiameter" | "dimAngular" | "levelMark" | "slopeMark" | "coordTable" | "insertImage" | "imageClip" | "xclip";
 
 // Janela de atributos aberta: valores pedidos por uma inserção, definição nova (ATTDEF) ou a edição de uma
 // definição ou dos atributos de uma inserção.
@@ -180,7 +181,8 @@ const ACTIVE_CAD_TOOLS: ReadonlySet<string> = new Set<ActiveCadTool>([
   "slopeMark",
   "coordTable",
   "insertImage",
-  "imageClip"
+  "imageClip",
+  "xclip"
 ]);
 
 // Um nível do editor de blocos: o documento de trabalho tem o seu próprio histórico.
@@ -853,7 +855,7 @@ export function useCadStore(): CadStore {
     }
 
     // A tabela de coordenadas, a imagem inserida e o recorte são feitos uma vez e devolvem o controle à seleção.
-    if (result.type === "complete" && (activeTool === "coordTable" || activeTool === "insertImage" || activeTool === "imageClip")) {
+    if (result.type === "complete" && (activeTool === "coordTable" || activeTool === "insertImage" || activeTool === "imageClip" || activeTool === "xclip")) {
       setActiveToolState("select");
       setSnapResult(null);
     }
@@ -1524,7 +1526,11 @@ export function useCadStore(): CadStore {
     const editDocument = createBlockEditDocument(activeHistory().currentDocument, name);
 
     if (editDocument === null) {
-      showMessage(`Bloco "${name}" não encontrado.`);
+      showMessage(
+        findXrefByName(activeHistory().currentDocument, name) !== undefined
+          ? `"${name}" é uma referência externa: para editá-la, abra o desenho de origem (ou incorpore-a pelo Gerenciador de referências).`
+          : `Bloco "${name}" não encontrado.`
+      );
       return;
     }
 

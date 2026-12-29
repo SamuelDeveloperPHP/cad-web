@@ -5,7 +5,8 @@ import {
   describeLayerViolations,
   NO_LAYER_RESTRICTIONS,
   restrictedEntityIds,
-  restrictedLayerIds
+  restrictedLayerIds,
+  ownLayers
 } from "@cad-web/cad-core";
 import { getToken, onTokenChange, realtimeUrl } from "../../services/apiClient";
 import { CollaborationSession } from "../../services/collaboration";
@@ -129,7 +130,7 @@ export function useCollaboration(cad: CadStore): CollaborationSession | null {
 
   // Camada ativa de outra disciplina: troca para uma livre, senão todo desenho novo seria recusado.
   const activeLayerId = cad.document.activeLayerId;
-  const layers = cad.document.layers;
+  const layers = ownLayers(cad.document);
   const synced = session?.live instanceof LiveSync && session.live.writeBlock() === null;
 
   useEffect(() => {

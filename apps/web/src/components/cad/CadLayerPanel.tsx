@@ -12,6 +12,7 @@ import {
   DeleteLayerCommand,
   RenameLayerCommand,
   SetActiveLayerCommand,
+  ownLayers,
   restrictedLayerIds,
   ToggleLayerLockCommand,
   ToggleLayerVisibilityCommand
@@ -19,6 +20,7 @@ import {
 import { Eye, EyeOff, Lock, Unlock, Trash2, Plus } from "lucide-react";
 
 import type { CadStore } from "../../state/useCadStore";
+import { CadXrefLayers } from "./CadXrefLayers";
 
 const LINE_SELECT_STYLE: React.CSSProperties = { flex: '0 0 auto', width: 96, background: 'var(--cad-bg-dark)', color: 'var(--cad-text)', border: '1px solid var(--cad-border)', fontSize: '10px', padding: '1px', borderRadius: '3px' };
 
@@ -27,7 +29,8 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
   const [renameLayerId, setRenameLayerId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
 
-  const layers = cad.document.layers;
+  // As camadas das referências externas ficam em grupos próprios, abaixo (não são camadas deste desenho).
+  const layers = ownLayers(cad.document);
   const activeLayerId = cad.document.activeLayerId;
   // Camadas de outras disciplinas: só ver, ligar/desligar e travar.
   const restricted = restrictedLayerIds(cad.document, cad.layerRestrictions);
@@ -40,7 +43,7 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
       color: "#ffffff",
       visible: true,
       locked: false,
-      order: cad.document.layers.length
+      order: layers.length
     }));
     setNewLayerName("");
   };
@@ -193,6 +196,7 @@ export function CadLayerPanel({ cad }: { cad: CadStore }) {
           </div>
           );
         })}
+        <CadXrefLayers cad={cad} />
       </div>
     </div>
   );

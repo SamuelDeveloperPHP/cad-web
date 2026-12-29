@@ -340,6 +340,7 @@ export function CadRibbon(props: CadRibbonProps) {
                 <Library size={20} />
                 <span>Gerenciar</span>
               </button>
+              <RibbonToolButton tool={{ id: "xclip", label: "XCLIP", icon: Crop }} activeTool={props.activeTool} onToolChange={props.onToolChange} />
             </RibbonGroup>
             <RibbonGroup title="Layout">
               <button className="cad-ribbon-btn" type="button" onClick={props.onNewLayout} title="Novo layout: prancha em mm de papel com janelas sobre o modelo">

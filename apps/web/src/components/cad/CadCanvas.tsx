@@ -118,7 +118,7 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
     layer.request(store.viewport, (context) => {
       // Num layout: o papel, as entidades dele e as janelas sobre o modelo (sem o grid do modelo, que não vale no papel).
       if (layout !== undefined) {
-        return new LayoutRenderJob(context, store.modelDocument, layout, store.viewport, DEFAULT_RENDER_STYLE, { screenSize: screen, imageSource: imageBitmaps.source });
+        return new LayoutRenderJob(context, store.effectiveModelDocument, layout, store.viewport, DEFAULT_RENDER_STYLE, { screenSize: screen, imageSource: imageBitmaps.source });
       }
 
       // O grid de referencia pode ser ocultado pelo botao Grid (aba Precisao).
@@ -241,7 +241,7 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
   // useLayoutEffect para a transformação CSS de acompanhamento valer já no quadro em que o viewport mudou.
   useLayoutEffect(() => {
     scheduleBaseDraw();
-  }, [cad.document, cad.modelDocument, cad.activeLayout, cad.activeLayoutId, cad.viewport, cad.gridVisible, scheduleBaseDraw]);
+  }, [cad.document, cad.effectiveModelDocument, cad.activeLayout, cad.activeLayoutId, cad.viewport, cad.gridVisible, scheduleBaseDraw]);
 
   // Uma bitmap de imagem que acabou de ser decodificada (ou de chegar da nuvem) refaz a base, a seleção e o overlay.
   useEffect(

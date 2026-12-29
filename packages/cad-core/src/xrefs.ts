@@ -859,6 +859,24 @@ export class DetachXrefCommand implements CadCommand {
   }
 }
 
+/**
+ * Incorpora ao desenho todas as referências carregadas (o BIND do AutoCAD em todas de uma vez), por exemplo para gravar um DXF
+ * sem depender dos arquivos de origem. As descarregadas ou sem conteúdo continuam referências. Não altera o desenho recebido.
+ */
+export function bindAllXrefs(document: CadDocument, contents: XrefContents | undefined, mode: XrefBindMode = "bind"): CadDocument {
+  let current = document;
+
+  for (const xref of document.xrefs ?? []) {
+    const plan = planXrefBind(current, xref.id, contents, mode);
+
+    if (plan !== null) {
+      current = new BindXrefCommand(plan).execute(current);
+    }
+  }
+
+  return current;
+}
+
 /** Incorpora a referência ao desenho (o plano vem de `planXrefBind`): um desfazer devolve a referência. */
 export class BindXrefCommand implements CadCommand {
   readonly type = "BindXrefCommand";

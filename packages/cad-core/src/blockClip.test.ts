@@ -14,7 +14,7 @@ import {
   type ImageEntity,
   type PolylineEntity
 } from "./index";
-import { clipEntitiesToPolygon, clipRectangle, isUsableClip, SetBlockClipCommand } from "./blockClip";
+import { blockPointToWorld, clipEntitiesToPolygon, clipRectangle, isUsableClip, SetBlockClipCommand, worldOutlineToBlockClip, worldToBlockPoint } from "./blockClip";
 import { hatchArea } from "./hatchEntity";
 import { entityBoundingBox } from "./spatial";
 
@@ -295,5 +295,55 @@ describe("comando de recorte", () => {
     const command = new SetBlockClipCommand("nada", { clip: square });
 
     expect(command.execute(document)).toBe(document);
+  });
+});
+
+describe("conversão entre o desenho e as coordenadas da definição", () => {
+  const definition: BlockDefinition = { name: "B", basePoint: { x: 2, y: 3 }, entities: [] };
+  const reference = (extra: Partial<BlockReferenceEntity>): BlockReferenceEntity => ({ id: "ref", type: "block", layerId: "layer_0", blockName: "B", position: { x: 100, y: 50 }, ...extra });
+
+  it("o ponto base da definição cai na posição da inserção", () => {
+    const local = worldToBlockPoint(reference({}), definition, { x: 100, y: 50 })!;
+
+    expect(local.x).toBeCloseTo(2, 9);
+    expect(local.y).toBeCloseTo(3, 9);
+  });
+
+  it("ida e volta com giro, escalas diferentes e reflexão", () => {
+    const placed = reference({ rotation: Math.PI / 5, scaleX: 2, scaleY: -0.5 });
+
+    for (const point of [{ x: 0, y: 0 }, { x: 10, y: -4 }, { x: -3.5, y: 7.25 }]) {
+      const world = blockPointToWorld(placed, definition, point);
+      const back = worldToBlockPoint(placed, definition, world)!;
+
+      expect(back.x).toBeCloseTo(point.x, 9);
+      expect(back.y).toBeCloseTo(point.y, 9);
+    }
+  });
+
+  it("concorda com a expansão do bloco (o ponto da definição vai para o mesmo lugar)", () => {
+    const placed = reference({ rotation: 1, scaleX: 1.5, scaleY: 1.5 });
+    const marker: CadEntity = { id: "m", type: "line", layerId: "layer_0", start: { x: 4, y: 6 }, end: { x: 8, y: 6 } };
+    const doc: CadDocument = { ...createEmptyDocument("d"), blocks: [{ ...definition, entities: [marker] }], entities: [placed] };
+    const expanded = expandBlockReference(doc.blocks, placed);
+    const start = (expanded[0] as { start: { x: number; y: number } }).start;
+    const world = blockPointToWorld(placed, definition, { x: 4, y: 6 });
+
+    expect(start.x).toBeCloseTo(world.x, 9);
+    expect(start.y).toBeCloseTo(world.y, 9);
+  });
+
+  it("escala zero não converte", () => {
+    expect(worldToBlockPoint(reference({ scaleX: 0 }), definition, { x: 1, y: 1 })).toBeNull();
+    expect(worldOutlineToBlockClip(reference({ scaleY: 0 }), definition, [{ x: 0, y: 0 }])).toBeNull();
+  });
+
+  it("converte um contorno inteiro", () => {
+    const placed = reference({ scaleX: 2, scaleY: 2 });
+    const outline = worldOutlineToBlockClip(placed, definition, [{ x: 100, y: 50 }, { x: 110, y: 50 }, { x: 110, y: 60 }])!;
+
+    expect(outline).toHaveLength(3);
+    expect(outline[1]!.x).toBeCloseTo(7, 9);
+    expect(outline[2]!.y).toBeCloseTo(8, 9);
   });
 });

@@ -1,6 +1,7 @@
 import {
   ExplodeEntitiesCommand,
   annotationPrimitives, explodeBlockReference,
+  findXrefByName,
   hatchPatternFill,
   type CadDocument,
   type CadEntity,
@@ -105,6 +106,7 @@ export class ExplodeTool implements CadTool {
     const explosions: ExplodeEntityPair[] = [];
     let lockedCount = 0;
     let unsupportedCount = 0;
+    let xrefCount = 0;
 
     for (const entity of selected) {
       const layer = layerMap.get(entity.layerId || "layer_0");
@@ -117,6 +119,12 @@ export class ExplodeTool implements CadTool {
 
       if (layer?.visible === false) {
         // O agente ignora entidades em layers invisiveis para nao quebrar a UX padrao.
+        continue;
+      }
+
+      // A referência externa não tem definição no desenho (o conteúdo vem da origem): só se explode depois de incorporá-la.
+      if (entity.type === "block" && findXrefByName(context.document, entity.blockName) !== undefined) {
+        xrefCount += 1;
         continue;
       }
 
@@ -137,6 +145,12 @@ export class ExplodeTool implements CadTool {
         return { type: "error", message: `${this.label} Layer is locked` };
       }
 
+      if (xrefCount > 0) {
+        const message = `${this.label} External references cannot be exploded: bind the reference first (XREF → Incorporar)`;
+        context.showMessage(message);
+        return { type: "error", message };
+      }
+
       // Como no AutoCAD, elipses, círculos, arcos, linhas e textos já são primitivas e não se decompõem.
       const message = this.mode === "burst"
         ? "[Burst] Nothing to burst: select block inserts"
@@ -147,7 +161,7 @@ export class ExplodeTool implements CadTool {
       return { type: "error", message };
     }
 
-    if (unsupportedCount > 0 || lockedCount > 0) {
+    if (unsupportedCount > 0 || lockedCount > 0 || xrefCount > 0) {
       // O aviso discreto e exibido quando parte da selecao foi ignorada, sem bloquear o sucesso parcial.
       context.showMessage(`${this.label} Some entities are not supported`);
     }

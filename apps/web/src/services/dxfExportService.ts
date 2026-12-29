@@ -1,4 +1,4 @@
-import { imageHashesInUse, translateDocumentToUtm, type CadDocument } from "@cad-web/cad-core";
+import { bindAllXrefs, imageHashesInUse, translateDocumentToUtm, type CadDocument, type XrefContents } from "@cad-web/cad-core";
 import { createDxfExport, createZip, encodeDxfBytes, planDxfImagePackage, serializeCadDocumentToDxf, type DxfExportDimensionMode, type DxfExportReport, type DxfExportUnit, type DxfExportVersion } from "@cad-web/cad-io";
 import { yieldToMain } from "./cadDocumentStorage";
 import { readImageFile } from "./imageFiles";
@@ -23,6 +23,9 @@ export type DxfExportChoices = Readonly<{
   dimensions: DxfExportDimensionMode;
   // Grava as coordenadas UTM reais (só vale em desenho georreferenciado; a origem do desenho deixa de ser (0,0)).
   utm?: boolean;
+  // Referências externas do desenho: "bind" grava o conteúdo delas dentro do arquivo (como o BIND do AutoCAD, sem depender dos
+  // arquivos de origem); "keep" grava só o vínculo (bloco XREF com o caminho), e o arquivo de origem precisa estar ao lado.
+  xrefs?: "bind" | "keep";
 }>;
 
 export const DEFAULT_DXF_EXPORT_CHOICES: DxfExportChoices = { version: "R2018", unit: "auto", dimensions: "native" };
@@ -45,7 +48,8 @@ export function loadDxfExportChoices(): DxfExportChoices {
       version: VERSIONS.find((value) => value === record.version) ?? DEFAULT_DXF_EXPORT_CHOICES.version,
       unit: UNITS.find((value) => value === record.unit) ?? DEFAULT_DXF_EXPORT_CHOICES.unit,
       dimensions: DIMENSION_MODES.find((value) => value === record.dimensions) ?? DEFAULT_DXF_EXPORT_CHOICES.dimensions,
-      utm: record.utm === true
+      utm: record.utm === true,
+      xrefs: record.xrefs === "keep" ? "keep" : "bind"
     };
   } catch {
     return DEFAULT_DXF_EXPORT_CHOICES;
@@ -85,7 +89,15 @@ const readStoredImage: ImageBytesReader = async (hash) => (await readImageFile(h
 // Com imagens no desenho (R2000/R2018), o resultado é um ZIP: o DXF e os arquivos das imagens numa pasta, e cada
 // IMAGEDEF aponta para o caminho relativo, de modo que o pacote abre completo depois de extraído. O R12 não tem
 // objeto de imagem, então sai só o DXF.
-export async function exportDxfDocument(source: CadDocument, choices: DxfExportChoices, readImage: ImageBytesReader = readStoredImage): Promise<DxfExportResult> {
+export async function exportDxfDocument(
+  original: CadDocument,
+  choices: DxfExportChoices,
+  readImage: ImageBytesReader = readStoredImage,
+  xrefContents?: XrefContents
+): Promise<DxfExportResult> {
+  // As referências lidas entram no arquivo (nomes `NOME$0$camada`, como o BIND do AutoCAD) ou ficam como bloco XREF com o caminho.
+  // O R12 não tem como gravar o vínculo (bloco XREF): sempre incorpora.
+  const source = choices.xrefs === "keep" && choices.version !== "R12" ? original : bindAllXrefs(original, xrefContents);
   const document = choices.utm === true && source.georeference !== undefined ? translateDocumentToUtm(source) : source;
 
   if (choices.version === "R12") {

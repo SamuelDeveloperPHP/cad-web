@@ -32,8 +32,8 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
 
   // Folhas e layouts já têm papel e escala próprios: o papel, a escala e a margem do diálogo não valem.
   const fixedPaper = settings.area === "sheets" || settings.area === "layouts";
-  const layouts = cad.modelDocument.layouts ?? [];
-  const sheets = useMemo(() => listSheets(cad.modelDocument, "position"), [cad.modelDocument]);
+  const layouts = cad.effectiveModelDocument.layouts ?? [];
+  const sheets = useMemo(() => listSheets(cad.effectiveModelDocument, "position"), [cad.effectiveModelDocument]);
   const viewBounds = useMemo(() => {
     const topLeft = screenToWorld({ x: 0, y: 0 }, cad.viewport);
     const bottomRight = screenToWorld({ x: cad.screenSize.width, y: cad.screenSize.height }, cad.viewport);
@@ -52,15 +52,15 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
 
   // Resumo do que vai sair: páginas, tamanho e escala (o plano é puro e barato).
   const plan = useMemo(() => {
-    const { area } = resolvePlotArea(cad.modelDocument, settings, world);
-    return planPlot(cad.modelDocument, area, {
+    const { area } = resolvePlotArea(cad.effectiveModelDocument, settings, world);
+    return planPlot(cad.effectiveModelDocument, area, {
       paper: { format: settings.paperFormat, orientation: settings.orientation },
       scale: settings.scaleMode === "ratio" ? { kind: "ratio", denominator: settings.denominator } : { kind: "fit" },
       marginMm: settings.marginMm,
       center: settings.center,
       tile: settings.tile
     });
-  }, [cad.modelDocument, settings, world]);
+  }, [cad.effectiveModelDocument, settings, world]);
 
   const allStyles = [...PLOT_STYLE_PRESETS, ...userStyles];
   const selectedStyleName = allStyles.find((style) => style.name === settings.style.name)?.name ?? "";
@@ -79,7 +79,7 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
     setMessage(null);
 
     try {
-      const result: PlotResult | null = await plotDocument(cad.modelDocument, settings, world, { onProgress: setProgress, shouldCancel: () => cancelled.current });
+      const result: PlotResult | null = await plotDocument(cad.effectiveModelDocument, settings, world, { onProgress: setProgress, shouldCancel: () => cancelled.current });
 
       if (result === null) {
         setMessage({ error: false, lines: ["Plotagem cancelada."] });
@@ -113,7 +113,7 @@ export function CadPlotDialog({ cad, onClose }: { cad: CadStore; onClose(): void
 
   const addPensFromDrawing = () => {
     const known = new Set(settings.style.pens.map((pen) => normalizeHexColor(pen.color)));
-    const added = documentColors(cad.modelDocument).filter((color) => !known.has(color)).map((color): PlotPen => ({ color }));
+    const added = documentColors(cad.effectiveModelDocument).filter((color) => !known.has(color)).map((color): PlotPen => ({ color }));
     setPens([...settings.style.pens, ...added]);
   };
 

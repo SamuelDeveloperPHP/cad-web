@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { restrictedLayerIds, VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportToBounds, isClippedViewport, viewportToRectangle, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, imageDefinitionOf, imageRotation, imageSize, resizeImageWidth, rotateImageAboutInsertion, blockReferenceScale, findBlockDefinition, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type ImageEntity, type SplineEntity, type TextEntity, type ViewportEntity } from "@cad-web/cad-core";
+import { restrictedLayerIds, VIEWPORT_STANDARD_SCALES, documentBoundingBox, fitViewportToBounds, isClippedViewport, viewportToRectangle, parseViewportScale, viewportScaleLabel, LINE_TYPES, lineTypeInfo, hatchArea, hatchFillLoopIndexes, imageDefinitionOf, imageRotation, imageSize, resizeImageWidth, rotateImageAboutInsertion, blockReferenceScale, findBlockDefinition, findXrefByName, referenceAttributes, modelToUtm, pointLabelHeight, ReplaceEntityCommand, UpdateEntityCommand, UpdateEntitiesBatchCommand, resolveDimensionStyle, coordinateTableContents, levelMarkElevation, slopeMarkText, type AnnotationEntity, type ArcEntity, type BlockReferenceEntity, type CadEntity, type EllipseEntity, type HatchEntity, type ImageEntity, type SplineEntity, type TextEntity, type ViewportEntity, ownLayers} from "@cad-web/cad-core";
 import { HATCH_PATTERNS, formatDecimal, lineLength, rectangleArea, rectanglePerimeter, circleArea, circleCircumference, formatMeasurement, buildAngularDimensionGeometry, getPolylineLength, DIMENSION_ARROW_TYPES, arcAnglesFromVisual, arcVisualAngles, ellipseArcVisualAngles, ellipseArcParamsFromVisual, ellipseArcLength, normalizeEllipseAxes, bezierChainLength, fitPointsToBezierChain, visualDegreesToWorldRadians, worldRadiansToVisualDegrees, type DimensionArrowType } from "@cad-web/cad-geometry";
 import { downloadCoordinateTableCsv } from "../../services/surveyFiles";
 import { workingLengthFormat } from "../../services/workingUnits";
@@ -88,6 +88,22 @@ function PropertyTextArea({ value, readOnly, allowEmpty, onChange }: { value: st
       }}
     />
   );
+}
+
+const XREF_STATUS_TEXT: Readonly<Record<string, string>> = {
+  loading: "Carregando…",
+  loaded: "Carregada",
+  unloaded: "Descarregada",
+  missing: "Arquivo faltando",
+  notFound: "Desenho não encontrado",
+  denied: "Sem acesso ao desenho",
+  cycle: "Referência circular",
+  error: "Erro ao ler"
+};
+
+// Texto do estado da referência externa na janela de propriedades.
+function xrefStatusText(status: string | undefined, unloaded: boolean): string {
+  return unloaded ? XREF_STATUS_TEXT.unloaded! : status === undefined ? "—" : XREF_STATUS_TEXT[status] ?? status;
 }
 
 function PropertyRow({ label, children }: { label: string, children: React.ReactNode }) {
@@ -281,7 +297,7 @@ function EntityProperties({ cad }: { cad: CadStore }) {
   // O conjunto evita o custo O(N·M) de includes() em seleções grandes.
   const selectedIdSet = new Set(selectedIds);
   const entities = cad.document.entities.filter(e => selectedIdSet.has(e.id));
-  const layers = cad.document.layers;
+  const layers = ownLayers(cad.document);
 
   if (entities.length === 0) {
     return (
@@ -829,6 +845,7 @@ function EntityProperties({ cad }: { cad: CadStore }) {
       {entity.type === "block" && (() => {
         const reference = entity as BlockReferenceEntity;
         const definition = findBlockDefinition(cad.document.blocks, reference.blockName);
+        const xref = findXrefByName(cad.modelDocument, reference.blockName);
         const scale = blockReferenceScale(reference);
         const update = (patch: Partial<BlockReferenceEntity>) => handleUpdateSingle(reference.id, patch as any);
         // Escala zero degeneraria a geometria: o valor digitado inválido mantém o atual.
@@ -840,6 +857,20 @@ function EntityProperties({ cad }: { cad: CadStore }) {
           <>
             <PropertyRow label="Block"><PropertyInput value={reference.blockName} readOnly /></PropertyRow>
             <PropertyRow label="Objects"><PropertyInput value={definition === undefined ? "Definition not found" : String(definition.entities.length)} readOnly /></PropertyRow>
+            {xref !== undefined && (
+              <>
+                <PropertyRow label="Referência externa"><PropertyInput value={xref.source.kind === "cloud" ? `Nuvem: ${xref.source.name}${xref.source.commitId === undefined ? "" : " (versão fixa)"}` : `Arquivo: ${xref.source.fileName}`} readOnly /></PropertyRow>
+                <PropertyRow label="Estado"><PropertyInput value={xrefStatusText(cad.xrefInfos.get(xref.id)?.status, xref.unloaded === true)} readOnly /></PropertyRow>
+              </>
+            )}
+            {reference.clip !== undefined && (
+              <PropertyRow label="Recorte (XCLIP)">
+                <label className="cad-dialog-check" style={{ margin: 0 }}>
+                  <input type="checkbox" aria-label="Recorte ligado" disabled={isLocked} checked={reference.clipOff !== true} onChange={(event) => update({ clipOff: !event.target.checked })} />
+                  <span>{reference.clipOff === true ? "Desligado" : "Ligado"} ({reference.clip.length} vértices; XCLIP → E apaga)</span>
+                </label>
+              </PropertyRow>
+            )}
             <PropertyRow label={unitLabel("Position X")}><PropertyInput value={len.format(reference.position.x)} readOnly={isLocked} type="number" onChange={val => update({ position: { ...reference.position, x: len.parse(val, reference.position.x) } })} /></PropertyRow>
             <PropertyRow label={unitLabel("Position Y")}><PropertyInput value={userY.format(reference.position.y)} readOnly={isLocked} type="number" onChange={val => update({ position: { ...reference.position, y: userY.parse(val, reference.position.y) } })} /></PropertyRow>
             <PropertyRow label="Rotation (°)"><PropertyInput value={worldRadiansToVisualDegrees(reference.rotation ?? 0).toFixed(2)} readOnly={isLocked} type="number" onChange={val => update({ rotation: visualDegreesToWorldRadians(parseNumber(val, worldRadiansToVisualDegrees(reference.rotation ?? 0))) })} /></PropertyRow>

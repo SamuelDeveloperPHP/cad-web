@@ -21,6 +21,7 @@ import {
 } from "@cad-web/cad-geometry";
 import type { ArcEntity, BlockReferenceEntity, CadCommand, CadDocument, CadEntity, CircleEntity, HatchEntity, ImageEntity, PolylineEntity } from "./index";
 import { imageOutline, imageWorldToPixel } from "./images";
+import type { BlockDefinition } from "./index";
 
 /**
  * Recorte de uma inserção de bloco (XCLIP do AutoCAD): as entidades já expandidas no desenho são cortadas pelo
@@ -385,4 +386,58 @@ export function clipRectangle(first: Point2D, second: Point2D): ReadonlyArray<Po
     { x: Math.max(first.x, second.x), y: Math.max(first.y, second.y) },
     { x: Math.min(first.x, second.x), y: Math.max(first.y, second.y) }
   ];
+}
+
+/**
+ * Leva um ponto do desenho às coordenadas da definição do bloco (o inverso da matriz da inserção): é nelas que o
+ * polígono de recorte é guardado. Devolve null quando a inserção tem escala zero.
+ */
+export function worldToBlockPoint(reference: BlockReferenceEntity, definition: BlockDefinition, point: Point2D): Point2D | null {
+  const scaleX = reference.scaleX ?? 1;
+  const scaleY = reference.scaleY ?? 1;
+
+  if (Math.abs(scaleX) < EPSILON || Math.abs(scaleY) < EPSILON) {
+    return null;
+  }
+
+  const rotation = reference.rotation ?? 0;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  const dx = point.x - reference.position.x;
+  const dy = point.y - reference.position.y;
+
+  return {
+    x: (dx * cos + dy * sin) / scaleX + definition.basePoint.x,
+    y: (-dx * sin + dy * cos) / scaleY + definition.basePoint.y
+  };
+}
+
+/** O contrário: um ponto nas coordenadas da definição, no desenho (para mostrar ou gerar o contorno do recorte). */
+export function blockPointToWorld(reference: BlockReferenceEntity, definition: BlockDefinition, point: Point2D): Point2D {
+  const scaleX = reference.scaleX ?? 1;
+  const scaleY = reference.scaleY ?? 1;
+  const rotation = reference.rotation ?? 0;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  const x = (point.x - definition.basePoint.x) * scaleX;
+  const y = (point.y - definition.basePoint.y) * scaleY;
+
+  return { x: reference.position.x + x * cos - y * sin, y: reference.position.y + x * sin + y * cos };
+}
+
+/** Converte um contorno desenhado no desenho em polígono de recorte (coordenadas da definição); null se algum ponto não converte. */
+export function worldOutlineToBlockClip(reference: BlockReferenceEntity, definition: BlockDefinition, outline: ReadonlyArray<Point2D>): Point2D[] | null {
+  const converted: Point2D[] = [];
+
+  for (const point of outline) {
+    const local = worldToBlockPoint(reference, definition, point);
+
+    if (local === null) {
+      return null;
+    }
+
+    converted.push(local);
+  }
+
+  return converted;
 }

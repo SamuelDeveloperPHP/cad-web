@@ -1,4 +1,4 @@
-import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, listImageUsage, modelToUtm, surveyPointsOfDocument, systemOfGeoReference, terrainLayers, type CadDocument } from "@cad-web/cad-core";
+import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, listImageUsage, modelToUtm, surveyPointsOfDocument, systemOfGeoReference, terrainLayers, type CadDocument, ownLayers} from "@cad-web/cad-core";
 import type { DxfUnitlessUnit } from "@cad-web/cad-io";
 import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -34,6 +34,7 @@ import { CadLayoutTabs } from "./CadLayoutTabs";
 import { CadTemplateDialog, type TemplateDialogMode } from "./CadTemplateDialog";
 import { CadImageFilesDialog } from "./CadImageFilesDialog";
 import { CadXrefDialog } from "./CadXrefDialog";
+import { xrefManager } from "../../services/xrefs";
 import { useImageAssets } from "./useImageAssets";
 import { useXrefs } from "./useXrefs";
 import { imagesWithoutLocalFile } from "../../services/imageAvailability";
@@ -230,7 +231,8 @@ export function CadEditor() {
       return;
     }
 
-    const document = cad.modelDocument;
+    // O SVG desenha as referências externas (desenho efetivo); o payload do arquivo só leva o vínculo delas.
+    const document = cad.effectiveModelDocument;
     const layoutId = cad.activeLayoutId;
 
     void (async () => {
@@ -274,7 +276,7 @@ export function CadEditor() {
     storeDxfExportChoices(choices);
     setDxfExporting(true);
 
-    exportDxfDocument(cad.modelDocument, choices)
+    exportDxfDocument(cad.modelDocument, choices, undefined, xrefManager.snapshot().contents)
       .then((result) => {
         downloadBlob(result.blob, result.filename);
         setDxfExportChoices(null);
@@ -288,7 +290,7 @@ export function CadEditor() {
   };
 
   const handleCreateLayer = () => {
-    const name = window.prompt("Nome da nova layer", `Layer ${cad.document.layers.length + 1}`)?.trim();
+    const name = window.prompt("Nome da nova layer", `Layer ${ownLayers(cad.document).length + 1}`)?.trim();
 
     if (!name) {
       return;
@@ -300,7 +302,7 @@ export function CadEditor() {
       color: "#ffffff",
       visible: true,
       locked: false,
-      order: cad.document.layers.length
+      order: ownLayers(cad.document).length
     }));
   };
 
@@ -599,6 +601,7 @@ export function CadEditor() {
           initialChoices={dxfExportChoices}
           workingUnit={cad.document.displayUnit || cad.document.units}
           georeferenced={cad.modelDocument.georeference !== undefined}
+          hasXrefs={(cad.modelDocument.xrefs ?? []).length > 0}
           busy={dxfExporting}
           onCancel={() => setDxfExportChoices(null)}
           onExport={handleExportDxf}

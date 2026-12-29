@@ -17,6 +17,8 @@ export function describeDrawingImport(fileName: string, report: DxfImportReport,
       // Os avisos do leitor de DWG vêm da biblioteca de terceiros, que só escreve em inglês.
       ...(dwg === null ? [] : [`Versão do DWG: AutoCAD ${dwg.release}.`, ...dwg.warnings.map((warning) => `Aviso do leitor de DWG (em inglês): ${warning}`)]),
       ...(report.images !== undefined && report.images > 0 ? [`${count(report.images, "imagem raster", "imagens raster")}: o arquivo guarda só o caminho de cada imagem. Escolha os arquivos na janela Imagens (Inserir → Arquivos) para vê-las; sem eles aparece só a moldura.`] : []),
+      ...(report.xrefs !== undefined && report.xrefs > 0 ? [`${count(report.xrefs, "referência externa", "referências externas")} (XREF): o arquivo guarda só o caminho de cada uma. Abra Inserir → Gerenciar e escolha os arquivos (ou a pasta onde estão) para ver o conteúdo; sem eles a referência aparece como faltando.`] : []),
+      ...(report.clippedInserts !== undefined && report.clippedInserts > 0 ? [`${count(report.clippedInserts, "inserção recortada", "inserções recortadas")} (XCLIP): o recorte foi mantido.`] : []),
       ...(skipped.length > 0 ? [`Ignorados ou simplificados: ${skipped.join(", ")}.`] : []),
       ...report.warnings
     ]

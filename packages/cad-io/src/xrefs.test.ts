@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AttachXrefCommand, createEmptyDocument, diffDocumentDelta, type BlockReferenceEntity, type CadDocument, type CadXrefDefinition } from "@cad-web/cad-core";
+import { applyXrefs, AttachXrefCommand, createEmptyDocument, diffDocumentDelta, type BlockReferenceEntity, type CadDocument, type CadXrefDefinition } from "@cad-web/cad-core";
 import { CadIoValidationError, checkLiveDelta, parseCadDocument, parseSvgDocument, serializeCadDocument, serializeCadDocumentToSvg } from "./index";
 
 const HASH = "cd".repeat(32);
@@ -82,5 +82,27 @@ describe("SVG com referências externas", () => {
     const parsed = parseSvgDocument(serializeCadDocumentToSvg(documentWithXrefs()));
 
     expect(parsed.xrefs).toEqual([cloud, file]);
+  });
+
+  it("o SVG do desenho efetivo desenha a referência, mas não grava camadas e blocos virtuais no payload", () => {
+    const origin: CadDocument = {
+      ...createEmptyDocument("origem"),
+      layers: [{ id: "layer_0", name: "0", color: "#ffffff", visible: true, locked: false, order: 0 }, { id: "paredes", name: "Paredes", color: "#ff0000", visible: true, locked: false, order: 1 }],
+      entities: [{ id: "w", type: "line", layerId: "paredes", start: { x: 0, y: 0 }, end: { x: 80, y: 0 } }]
+    };
+    const real = documentWithXrefs();
+    const effective = applyXrefs(real, new Map([["x1", { document: origin }]]));
+
+    expect(effective.layers.some((layer) => layer.xref !== undefined)).toBe(true);
+
+    const svg = serializeCadDocumentToSvg(effective);
+    const parsed = parseSvgDocument(svg);
+
+    // A geometria da referência aparece no desenho (a linha da origem, na camada virtual).
+    expect(svg).toContain('data-layer-id="xref:x1:paredes"');
+    expect(parsed.layers.every((layer) => layer.xref === undefined)).toBe(true);
+    expect((parsed.blocks ?? []).every((block) => block.xref === undefined)).toBe(true);
+    expect(parsed.xrefs).toEqual([cloud, file]);
+    expect(parsed.layers.map((layer) => layer.id)).toEqual(real.layers.map((layer) => layer.id));
   });
 });
