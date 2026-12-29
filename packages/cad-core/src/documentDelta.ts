@@ -51,6 +51,8 @@ const COLLECTIONS: ReadonlyArray<readonly [name: string, key: "id" | "name"]> = 
   ["alignments", "id"],
   // A plataforma inteira (contorno, cota e taludes) é uma unidade.
   ["platforms", "id"],
+  // A poligonal inteira (medidas, ajuste e dados do memorial) é uma unidade.
+  ["traverses", "id"],
   // Cada arquivo de imagem (nome, hash do conteúdo) é uma unidade; os pixels não viajam, só a referência.
   ["images", "id"],
   // Cada referência externa (origem, tipo, camadas alteradas) é uma unidade; a geometria vem da origem, não do delta.

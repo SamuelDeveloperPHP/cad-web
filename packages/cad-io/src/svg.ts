@@ -156,6 +156,7 @@ export function* createSvgExportChunks(
         ...(document.georeference !== undefined ? { georeference: document.georeference } : {}),
         ...(document.alignments !== undefined && document.alignments.length > 0 ? { alignments: document.alignments } : {}),
         ...(document.platforms !== undefined && document.platforms.length > 0 ? { platforms: document.platforms } : {}),
+        ...(document.traverses !== undefined && document.traverses.length > 0 ? { traverses: document.traverses } : {}),
         ...(document.images !== undefined && document.images.some((image) => image.xref === undefined) ? { images: document.images.filter((image) => image.xref === undefined) } : {}),
         ...(document.xrefs !== undefined && document.xrefs.length > 0 ? { xrefs: document.xrefs } : {}),
         ...(document.layouts !== undefined && document.layouts.length > 0 ? { layouts: document.layouts } : {})

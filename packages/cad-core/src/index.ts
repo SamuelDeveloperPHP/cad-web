@@ -371,6 +371,8 @@ export type CadDocument = Readonly<{
   alignments?: ReadonlyArray<import("./roadway").CadAlignment>;
   // Plataformas de terraplanagem (contorno, cota, taludes); ausente em documentos sem nenhuma.
   platforms?: ReadonlyArray<import("./platforms").CadPlatform>;
+  // Poligonais topográficas (levantamento de campo, ajuste e memorial); ausente em documentos sem nenhuma.
+  traverses?: ReadonlyArray<import("./traverses").CadTraverse>;
   // Arquivos de imagem usados pelas entidades `image` (os pixels ficam no repositório de arquivos, por hash); ausente em documentos sem imagens.
   images?: ReadonlyArray<CadImageDefinition>;
   // Referências externas (XREF): só a ligação com o desenho de origem; a geometria vem da origem a cada abertura.
@@ -402,6 +404,7 @@ export * from "./roadway";
 export * from "./roadwayDrawing";
 export * from "./roadwayCurves";
 export * from "./platforms";
+export * from "./traverses";
 export * from "./images";
 export * from "./xrefs";
 export * from "./blockClip";

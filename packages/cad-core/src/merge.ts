@@ -2,6 +2,7 @@ import type { BlockDefinition, CadDocument, CadEntity, CadLayer, CadLayout } fro
 import { mergeImageDefinitions } from "./images";
 import { mergeXrefDefinitions } from "./xrefs";
 import type { CadPlatform } from "./platforms";
+import type { CadTraverse } from "./traverses";
 import type { CadAlignment } from "./roadway";
 import { stableStringify } from "./jsonStable";
 
@@ -22,6 +23,8 @@ export type MergeConflict = Readonly<{
   alignment?: Readonly<{ base?: CadAlignment; ours?: CadAlignment; theirs?: CadAlignment }>;
   // Conflito numa plataforma de terraplanagem inteira.
   platform?: Readonly<{ base?: CadPlatform; ours?: CadPlatform; theirs?: CadPlatform }>;
+  // Conflito numa poligonal topográfica inteira.
+  traverse?: Readonly<{ base?: CadTraverse; ours?: CadTraverse; theirs?: CadTraverse }>;
 }>;
 
 /** Resultado do merge: documento mesclado (ou null quando ha conflitos). */
@@ -136,6 +139,8 @@ export function mergeDocuments(
   conflicts.push(...alignmentMerge.conflicts);
   const platformMerge = mergePlatforms(base.platforms ?? [], ours.platforms ?? [], theirs.platforms ?? []);
   conflicts.push(...platformMerge.conflicts);
+  const traverseMerge = mergeTraverses(base.traverses ?? [], ours.traverses ?? [], theirs.traverses ?? []);
+  conflicts.push(...traverseMerge.conflicts);
 
   if (conflicts.length > 0) {
     return { merged: null, conflicts };
@@ -166,7 +171,9 @@ export function mergeDocuments(
   const withAlignments: CadDocument = alignmentMerge.alignments.length === 0 ? withoutAlignments : { ...withoutAlignments, alignments: alignmentMerge.alignments };
   const { platforms: _platforms, ...withoutPlatforms } = withAlignments;
   const withPlatformsMerged: CadDocument = platformMerge.items.length === 0 ? withoutPlatforms : { ...withoutPlatforms, platforms: platformMerge.items };
-  const { images: _images, ...withoutImages } = withPlatformsMerged;
+  const { traverses: _traverses, ...withoutTraverses } = withPlatformsMerged;
+  const withTraversesMerged: CadDocument = traverseMerge.items.length === 0 ? withoutTraverses : { ...withoutTraverses, traverses: traverseMerge.items };
+  const { images: _images, ...withoutImages } = withTraversesMerged;
   const mergedImages = mergeImageDefinitions(ours.images ?? [], theirs.images ?? []);
   const withImagesMerged: CadDocument = mergedImages.length === 0 ? withoutImages : { ...withoutImages, images: mergedImages };
   const { xrefs: _xrefs, ...withoutXrefs } = withImagesMerged;
@@ -215,6 +222,41 @@ function mergePlatforms(
 
     if (be === undefined) items.push(only);
     else if (!equal(be, only)) conflicts.push({ entityId: id, kind: "modified-deleted", platform: { base: be, ...(oe !== undefined ? { ours: oe } : { theirs: te! }) } });
+  }
+
+  return { items, conflicts };
+}
+
+/** Merge 3-vias das poligonais por id, cada uma como unidade inteira (mesma regra das plataformas). */
+function mergeTraverses(
+  base: ReadonlyArray<CadTraverse>,
+  ours: ReadonlyArray<CadTraverse>,
+  theirs: ReadonlyArray<CadTraverse>
+): Readonly<{ items: ReadonlyArray<CadTraverse>; conflicts: ReadonlyArray<MergeConflict> }> {
+  const baseMap = new Map(base.map((item) => [item.id, item]));
+  const oursMap = new Map(ours.map((item) => [item.id, item]));
+  const theirsMap = new Map(theirs.map((item) => [item.id, item]));
+  const items: CadTraverse[] = [];
+  const conflicts: MergeConflict[] = [];
+
+  for (const id of new Set([...oursMap.keys(), ...theirsMap.keys()])) {
+    const be = baseMap.get(id);
+    const oe = oursMap.get(id);
+    const te = theirsMap.get(id);
+
+    if (oe !== undefined && te !== undefined) {
+      if (equal(oe, te)) items.push(oe);
+      else if (be === undefined) conflicts.push({ entityId: id, kind: "added-both", traverse: { ours: oe, theirs: te } });
+      else if (equal(be, oe)) items.push(te);
+      else if (equal(be, te)) items.push(oe);
+      else conflicts.push({ entityId: id, kind: "modified-both", traverse: { base: be, ours: oe, theirs: te } });
+      continue;
+    }
+
+    const only = (oe ?? te)!;
+
+    if (be === undefined) items.push(only);
+    else if (!equal(be, only)) conflicts.push({ entityId: id, kind: "modified-deleted", traverse: { base: be, ...(oe !== undefined ? { ours: oe } : { theirs: te! }) } });
   }
 
   return { items, conflicts };

@@ -374,6 +374,12 @@ export function CadRibbon(props: CadRibbonProps) {
                 <span>Datum</span>
               </button>
             </RibbonGroup>
+            <RibbonGroup title="Poligonal">
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("traverse")} title="Poligonal topográfica: azimutes, distâncias e ângulos, fechamento, ajuste, área e memorial descritivo (POLIGONAL)">
+                <Route size={20} />
+                <span>Poligonal</span>
+              </button>
+            </RibbonGroup>
             <RibbonGroup title="Pontos">
               <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("import")} title="Importar pontos topográficos de CSV/TXT (PONTOS)">
                 <MapPin size={20} />

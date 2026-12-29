@@ -34,6 +34,7 @@ import { DatumFields, DatumTransformNote, systemLabel } from "./CadDatumControls
 import { CadGeoreferenceConvertDialog } from "./CadGeoreferenceConvertDialog";
 import { CadPlatformDialog } from "./CadPlatformDialog";
 import { CadSurfaceVolumeDialog } from "./CadSurfaceVolumeDialog";
+import { CadTraverseDialog } from "./CadTraverseDialog";
 import { BreaklineLayerPicker, TerrainLayerPicker } from "./CadTerrainLayerPicker";
 import { ScaleSelect } from "./CadTemplateDialog";
 import { useComputeJob } from "./useComputeJob";
@@ -963,6 +964,8 @@ export function CadSurveyDialogs({ cad, onImported }: { cad: CadStore; onImporte
       return <CadSurveyExportDialog cad={cad} onClose={close} />;
     case "platform":
       return <CadPlatformDialog cad={cad} onClose={close} />;
+    case "traverse":
+      return <CadTraverseDialog cad={cad} onClose={close} onDrawn={onImported} />;
   }
 }
 

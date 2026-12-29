@@ -3,6 +3,7 @@ import { stableStringify } from "./jsonStable";
 import type { CadImageDefinition } from "./images";
 import type { CadXrefDefinition } from "./xrefs";
 import type { CadPlatform } from "./platforms";
+import type { CadTraverse } from "./traverses";
 import type { CadAlignment } from "./roadway";
 
 /** Resultado da comparacao entre dois documentos, entidade a entidade (por id). */
@@ -19,6 +20,8 @@ export type DocumentDiff = Readonly<{
   // Alinhamentos comparados por id.
   alignments: Readonly<{ added: ReadonlyArray<CadAlignment>; removed: ReadonlyArray<CadAlignment>; modified: ReadonlyArray<Readonly<{ before: CadAlignment; after: CadAlignment }>> }>;
   platforms: Readonly<{ added: ReadonlyArray<CadPlatform>; removed: ReadonlyArray<CadPlatform>; modified: ReadonlyArray<Readonly<{ before: CadPlatform; after: CadPlatform }>> }>;
+  // Poligonais topográficas (por id).
+  traverses: Readonly<{ added: ReadonlyArray<CadTraverse>; removed: ReadonlyArray<CadTraverse>; modified: ReadonlyArray<Readonly<{ before: CadTraverse; after: CadTraverse }>> }>;
   // Arquivos de imagem (por id).
   images: Readonly<{ added: ReadonlyArray<CadImageDefinition>; removed: ReadonlyArray<CadImageDefinition>; modified: ReadonlyArray<Readonly<{ before: CadImageDefinition; after: CadImageDefinition }>> }>;
   // Referências externas (por id).
@@ -62,7 +65,7 @@ export function diffDocuments(previous: CadDocument, next: CadDocument): Documen
     }
   }
 
-  return { added, removed, modified, layouts: diffById(previous.layouts ?? [], next.layouts ?? []), alignments: diffById(previous.alignments ?? [], next.alignments ?? []), platforms: diffById(previous.platforms ?? [], next.platforms ?? []), images: diffById(previous.images ?? [], next.images ?? []), xrefs: diffById(previous.xrefs ?? [], next.xrefs ?? []) };
+  return { added, removed, modified, layouts: diffById(previous.layouts ?? [], next.layouts ?? []), alignments: diffById(previous.alignments ?? [], next.alignments ?? []), platforms: diffById(previous.platforms ?? [], next.platforms ?? []), traverses: diffById(previous.traverses ?? [], next.traverses ?? []), images: diffById(previous.images ?? [], next.images ?? []), xrefs: diffById(previous.xrefs ?? [], next.xrefs ?? []) };
 }
 
 function diffById<T extends Readonly<{ id: string }>>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>): Readonly<{ added: T[]; removed: T[]; modified: Array<Readonly<{ before: T; after: T }>> }> {

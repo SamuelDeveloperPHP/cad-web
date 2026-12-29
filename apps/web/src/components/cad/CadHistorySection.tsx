@@ -173,9 +173,9 @@ export function CadHistorySection({ cad, drawingId, permissions, beforeCommit, o
       setDiff({
         commitId: commit.id,
         // Um layout (espaço de papel), alinhamento, plataforma, arquivo de imagem ou referência externa conta como um objeto alterado, adicionado ou removido.
-        added: result.added.length + result.layouts.added.length + result.alignments.added.length + result.platforms.added.length + result.images.added.length + result.xrefs.added.length,
-        removed: result.removed.length + result.layouts.removed.length + result.alignments.removed.length + result.platforms.removed.length + result.images.removed.length + result.xrefs.removed.length,
-        modified: result.modified.length + result.layouts.modified.length + result.alignments.modified.length + result.platforms.modified.length + result.images.modified.length + result.xrefs.modified.length,
+        added: result.added.length + result.layouts.added.length + result.alignments.added.length + result.platforms.added.length + result.traverses.added.length + result.images.added.length + result.xrefs.added.length,
+        removed: result.removed.length + result.layouts.removed.length + result.alignments.removed.length + result.platforms.removed.length + result.traverses.removed.length + result.images.removed.length + result.xrefs.removed.length,
+        modified: result.modified.length + result.layouts.modified.length + result.alignments.modified.length + result.platforms.modified.length + result.traverses.modified.length + result.images.modified.length + result.xrefs.modified.length,
       });
     } catch (err) {
       onError(err instanceof Error ? err.message : "Erro ao calcular as mudancas.");
