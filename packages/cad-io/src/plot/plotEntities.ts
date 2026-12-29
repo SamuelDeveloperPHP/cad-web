@@ -461,7 +461,7 @@ export class PagePainter {
       case "annotation": {
         const next: Inherited = { ...(color !== undefined ? { color } : {}), thickness, lineType };
 
-        for (const child of annotationPrimitives(entity)) {
+        for (const child of annotationPrimitives(entity, this.document)) {
           this.addEntity(child, next);
         }
 

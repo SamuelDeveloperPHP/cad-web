@@ -1,6 +1,7 @@
 import {
   annotationAnchors,
   attributeDefinitions,
+  defaultGridTableStyles,
   transformAnnotation,
   type LineType,
   attributeInDrawing,
@@ -29,9 +30,12 @@ import {
   type CadXrefDefinition,
   type DimensionEntity,
   type DimensionStyle,
+  type MultiLeaderContent,
   type TextEntity
 } from "@cad-web/cad-core";
-import { fitPointsToBezierChain, flattenHatchLoop, hatchLoopsFromPaths, hatchOuterLoops, textLayout, visualDegreesToWorldRadians, type HatchBoundaryPath, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
+import { type DimensionArrowType, type MultiLeaderAttachment, TABLE_ALIGNS, fitPointsToBezierChain, flattenHatchLoop, hatchLoopsFromPaths, hatchOuterLoops, textLayout, visualDegreesToWorldRadians, type HatchBoundaryPath, type HatchLoop, type Point2D } from "@cad-web/cad-geometry";
+import { decodeMleaderColor, readMleader } from "./dxfMleader";
+import { readAcadTable } from "./dxfTable";
 import { DXF_ANNOTATION_BLOCK_PREFIX, decodeAnnotationXdata, type EmbeddedAnnotation } from "./dxfAnnotationData";
 import { imageFromDxf, readImage, readImageDefinition, type RawImageDefinition } from "./dxfImage";
 import { dimStyleId, readDimStyle, readDimensionDefinition, readDimensionOverrides } from "./dxfDimensionImport";
@@ -524,6 +528,20 @@ class DxfConverter {
     };
   }
 
+  // Registros de bloco pelo handle: o MULTILEADER cita o bloco do conteúdo e o da seta por handle.
+  private readonly blockRecordNames = new Map<string, string>();
+
+  readBlockRecordNames(records: ReadonlyArray<DxfRecord>): void {
+    for (const record of records) {
+      const handle = record.str(5)?.trim().toUpperCase();
+      const name = decodeDxfName(record.str(2) ?? "").trim();
+
+      if (record.type === "BLOCK_RECORD" && handle !== undefined && handle !== "" && name !== "") {
+        this.blockRecordNames.set(handle, name);
+      }
+    }
+  }
+
   readLayerTable(records: ReadonlyArray<DxfRecord>): void {
     for (const record of records) {
       if (record.type !== "LAYER") {
@@ -775,12 +793,7 @@ class DxfConverter {
 
   // ---- entidades ----
 
-  // A entidade em conversão está no espaço papel (as chamadas e tabelas do CAD-WEB só voltam como objeto no modelo).
-  private inPaper = false;
-
   convert(record: DxfRecord, children: ReadonlyArray<DxfRecord> = [], paper = false): CadEntity[] {
-    this.inPaper = paper;
-
     if (!paper && record.num(67, 0) === 1) {
       this.skip("objetos das folhas (espaço papel)");
       return [];
@@ -829,6 +842,10 @@ class DxfConverter {
         return this.surveyPoint(record);
       case "MLINE":
         return this.mline(record);
+      case "MULTILEADER":
+        return this.multileader(record);
+      case "ACAD_TABLE":
+        return this.acadTable(record, children);
       case "IMAGE":
         return this.image(record);
       case "ACAD_PROXY_ENTITY":
@@ -1435,6 +1452,190 @@ class DxfConverter {
   }
 
   /**
+   * MULTILEADER (chamada múltipla): linhas de chamada com seta, apoio e conteúdo de texto ou de bloco. As medidas do
+   * contexto já vêm multiplicadas pela escala. A ponta é o primeiro vértice de cada linha; a junção, o último ponto da
+   * chamada; o ponto de ligação do conteúdo fica na junção mais o apoio. Texto com formatação mista fica só com a
+   * predominante, como no MTEXT, e os valores dos atributos do bloco não são lidos.
+   */
+  private multileader(record: DxfRecord): CadEntity[] {
+    const data = readMleader(record.codes, record.values);
+
+    if (data === null) {
+      this.skip("MULTILEADER (sem dados)");
+      return [];
+    }
+
+    const doglegAllowed = data.hasDogleg && data.leaderType !== 2;
+    const roots = data.leaders.flatMap((leader) => {
+      const lines = leader.lines
+        .map((line) => line.vertices.map((vertex) => this.point(vertex.x, vertex.y)))
+        .filter((line) => line.length > 0);
+
+      if (lines.length === 0) {
+        return [];
+      }
+
+      const length = this.length(leader.doglegLength);
+      const magnitude = Math.hypot(leader.doglegVector.x, leader.doglegVector.y);
+      const dogleg = doglegAllowed && length > EPSILON && magnitude > EPSILON
+        ? { x: (leader.doglegVector.x / magnitude) * length, y: -(leader.doglegVector.y / magnitude) * length + 0 }
+        : undefined;
+
+      return [{ joint: this.point(leader.lastPoint.x, leader.lastPoint.y), lines, ...(dogleg !== undefined ? { dogleg } : {}) }];
+    });
+
+    if (roots.length === 0) {
+      this.skip("MULTILEADER (sem linhas)");
+      return [];
+    }
+
+    let content: MultiLeaderContent = { kind: "none" };
+
+    if (data.text !== null) {
+      const text = data.text;
+      const codes: number[] = [1, 10, 20, 40, 41, 71, 44];
+      const values: string[] = [text.content, String(text.location.x), String(text.location.y), String(data.charHeight), String(text.width), String(text.alignment), String(text.lineSpacingFactor)];
+
+      if (text.direction !== null && (text.direction.x !== 0 || text.direction.y !== 0)) {
+        codes.push(11, 21);
+        values.push(String(text.direction.x), String(text.direction.y));
+      } else {
+        codes.push(50);
+        values.push(String((text.rotation * 180) / Math.PI));
+      }
+
+      const [converted] = this.mtext(new DxfRecord("MTEXT", codes, values), false);
+
+      if (converted !== undefined && converted.type === "text") {
+        const color = decodeMleaderColor(data.textColor);
+        const textColor = color === null ? undefined : color.kind === "aci" ? aciToHex(color.index) : `#${color.rgb.toString(16).padStart(6, "0")}`;
+
+        content = {
+          kind: "text",
+          text: converted.content,
+          position: converted.position,
+          height: converted.height,
+          ...(converted.rotation !== undefined ? { rotation: converted.rotation } : {}),
+          align: converted.horizontalAlign ?? "left",
+          ...(converted.lineSpacing !== undefined ? { lineSpacing: converted.lineSpacing } : {}),
+          ...(data.hasFrame ? { frame: "rectangle" as const } : {}),
+          ...(converted.bold === true ? { bold: true } : {}),
+          ...(textColor !== undefined && textColor !== null ? { color: textColor } : {})
+        };
+      }
+    } else if (data.block !== null) {
+      const name = this.blockRecordNames.get(data.block.recordHandle);
+
+      if (name === undefined) {
+        this.warn("Chamada com bloco no conteúdo: o bloco do arquivo não foi encontrado e a chamada ficou sem conteúdo.");
+      } else {
+        const scale = (Math.abs(data.block.scaleX) + Math.abs(data.block.scaleY)) / 2;
+
+        content = {
+          kind: "block",
+          name,
+          position: this.point(data.block.position.x, data.block.position.y),
+          scale: scale > EPSILON ? scale : 1,
+          ...(data.block.rotation !== 0 ? { rotation: -data.block.rotation } : {})
+        };
+      }
+    }
+
+    const arrowName = data.arrowHandle === undefined ? "" : (this.blockRecordNames.get(data.arrowHandle) ?? "").toUpperCase();
+    const arrowType: DimensionArrowType = arrowName === "" ? "arrow" : arrowName === "_NONE" ? "none" : arrowName.startsWith("_DOT") ? "dot" : arrowName.startsWith("_OPEN") ? "open" : arrowName === "_ARCHTICK" || arrowName === "_OBLIQUE" ? "tick" : "arrow";
+    const lineColor = decodeMleaderColor(data.lineColor);
+    const base = this.base(record, "mleader");
+    const color = base.color ?? (lineColor === null ? undefined : lineColor.kind === "aci" ? aciToHex(lineColor.index) ?? undefined : `#${lineColor.rgb.toString(16).padStart(6, "0")}`);
+    const clamp = (value: number): MultiLeaderAttachment => (Number.isInteger(value) && value >= 0 && value <= 8 ? value : 1) as MultiLeaderAttachment;
+
+    return [{
+      ...base,
+      ...(color !== undefined ? { color } : {}),
+      type: "annotation",
+      kind: "multileader",
+      roots,
+      content,
+      leaderType: data.leaderType === 0 ? "none" : data.leaderType === 2 ? "spline" : "straight",
+      arrowType,
+      arrowSize: data.arrowSize > EPSILON ? this.length(data.arrowSize) : this.length(data.charHeight) || 2.5,
+      gap: this.length(data.landingGap),
+      leftAttachment: clamp(data.leftAttachment),
+      rightAttachment: clamp(data.rightAttachment)
+    }];
+  }
+
+  /**
+   * ACAD_TABLE (tabela do AutoCAD): vira a tabela editável com as larguras, as alturas, os textos, o alinhamento e as
+   * mesclagens das células. A formatação (fontes, bordas e cores de estilo) é simplificada; quando os dados da tabela
+   * não fecham, a tabela segue como bloco anônimo (*T) com o desenho do arquivo.
+   */
+  private acadTable(record: DxfRecord, children: ReadonlyArray<DxfRecord>): CadEntity[] {
+    const data = readAcadTable(record.codes, record.values);
+    const fallback = (): CadEntity[] => {
+      this.warn("Tabela do AutoCAD com dados que não foram reconhecidos: ficou como bloco (desenho do arquivo), sem edição de células.");
+
+      return this.insert(record, false, children);
+    };
+
+    if (data === null) return fallback();
+
+    const merges: Array<{ row: number; col: number; rowSpan: number; colSpan: number }> = [];
+
+    data.cells.forEach((cell, order) => {
+      const row = Math.floor(order / data.columns);
+      const col = order % data.columns;
+
+      if (cell.merged && (cell.rowSpan > 1 || cell.colSpan > 1)) {
+        merges.push({ row, col, rowSpan: Math.min(cell.rowSpan, data.rows - row), colSpan: Math.min(cell.colSpan, data.columns - col) });
+      }
+    });
+
+    const heights = data.cells.map((cell) => cell.textHeight).filter((value): value is number => value !== null);
+    const nominal = heights.length > 0 ? Math.min(...heights) : Math.min(...data.rowHeights) / 2.4;
+    const textHeight = Math.max(this.length(nominal / DXF_TEXT_CAP_RATIO), EPSILON);
+    const base = defaultGridTableStyles(textHeight);
+    const aligns = TABLE_ALIGNS;
+    const cells = Array.from({ length: data.rows }, (_row, r) =>
+      Array.from({ length: data.columns }, (_column, c) => {
+        const source = data.cells[r * data.columns + c]!;
+        const parsed = source.text === "" ? "" : parseMtext(source.text).content.replace(/\n+$/g, "");
+        const ownHeight = source.textHeight === null ? undefined : this.length(source.textHeight / DXF_TEXT_CAP_RATIO);
+        const align = source.align === null ? undefined : aligns[source.align - 1];
+
+        return {
+          text: parsed,
+          ...(align !== undefined && align !== base.data.align ? { align } : {}),
+          ...(ownHeight !== undefined && Math.abs(ownHeight - textHeight) > 1e-6 * textHeight ? { textHeight: ownHeight } : {})
+        };
+      })
+    );
+    const degrees = (Math.atan2(data.direction.y, data.direction.x) * 180) / Math.PI;
+    const rotation = visualDegreesToWorldRadians(degrees);
+    const entity = {
+      ...this.base(record, "table"),
+      type: "annotation" as const,
+      kind: "gridTable" as const,
+      position: this.point(record.num(10, 0), record.num(20, 0)),
+      ...(Math.abs(rotation) > 1e-12 ? { rotation } : {}),
+      columnWidths: data.columnWidths.map((width) => this.length(width)),
+      rowHeights: data.rowHeights.map((height) => this.length(height)),
+      cells,
+      merges,
+      marginX: base.marginX,
+      marginY: base.marginY,
+      titleRow: false,
+      headerRow: false,
+      title: base.title,
+      header: base.header,
+      data: base.data,
+      outerBorder: true,
+      innerBorder: true
+    };
+
+    return [entity];
+  }
+
+  /**
    * A entidade guardada nos dados estendidos da inserção, levada à posição, ao giro e à escala que a inserção tem
    * agora (o bloco foi gravado com a inserção no ponto de âncora, sem giro nem escala). null quando a escala não é
    * uniforme: a inserção segue como bloco, com o desenho gravado.
@@ -1496,7 +1697,7 @@ class DxfConverter {
     }
 
     // Chamada ou tabela do CAD-WEB gravada num DXF: volta como o objeto editável, levando o que foi feito à inserção.
-    if (!flip && !this.inPaper && columns * rows === 1) {
+    if (!flip && columns * rows === 1) {
       const embedded = decodeAnnotationXdata(record.codes, record.values);
       const restored = embedded === null ? null : this.restoreEmbedded(record, embedded, decomposed);
 
@@ -2072,6 +2273,7 @@ export function parseDxfDocumentWithReport(source: string | Uint8Array, options:
     converter.readStyleTable(tableRecords);
     converter.readDimStyleTable(tableRecords);
     converter.readLayerTable(tableRecords);
+    converter.readBlockRecordNames(tableRecords);
   }
 
   // Espaço papel: os layouts (objetos LAYOUT) e o registro de bloco de cada `*Paper_Space[N]`; as entidades do papel

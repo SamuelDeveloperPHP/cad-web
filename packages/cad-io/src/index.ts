@@ -17,6 +17,7 @@ export * from "./platformReport";
 export * from "./traverseReport";
 export * from "./traverseImport";
 export * from "./coordinateReport";
+export * from "./gridTableCsv";
 
 /**
  * Lista de atributos em CSV para quantitativos: uma linha por inserção, com bloco, camada, coordenadas na

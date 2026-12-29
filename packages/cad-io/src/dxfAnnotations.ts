@@ -70,9 +70,22 @@ export function annotationsAsBlocks(document: CadDocument): CadDocument {
     return { ...block, entities: next };
   });
 
-  if (entities === document.entities && !changedDefinitions) {
+  // As entidades dos layouts (em mm de papel) também: os blocos gerados ficam na lista comum de definições.
+  let changedLayouts = false;
+  const layouts = (document.layouts ?? []).map((layout) => {
+    const next = replace(layout.entities);
+
+    if (next === layout.entities) {
+      return layout;
+    }
+
+    changedLayouts = true;
+    return { ...layout, entities: next };
+  });
+
+  if (entities === document.entities && !changedDefinitions && !changedLayouts) {
     return document;
   }
 
-  return { ...document, entities, blocks: [...replacedDefinitions, ...generated] };
+  return { ...document, entities, ...(changedLayouts ? { layouts } : {}), blocks: [...replacedDefinitions, ...generated] };
 }

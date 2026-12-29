@@ -39,4 +39,70 @@ describe("chamada e tabela no DXF: ida e volta como objeto editável", () => {
       expect(back.entities.some((entity) => entity.type === "block")).toBe(false);
     });
   }
+
+  it("a chamada num layout (mm de papel) volta como objeto no layout", () => {
+    const paperLeader = createMultiLeader({ id: "pl", layerId: "layer_0", lines: [[{ x: 20, y: 20 }]], joint: { x: 60, y: 10 }, text: "Nota\nde papel", textHeight: 3.5 });
+    const document: CadDocument = {
+      ...createEmptyDocument("rt"),
+      layouts: [{ id: "lay1", name: "Folha 1", paper: { widthMm: 420, heightMm: 297 }, entities: [paperLeader] }]
+    };
+
+    for (const options of [{ version: "R2000" as const }, { version: "R2018" as const }]) {
+      const back = parseDxfDocument(serializeCadDocumentToDxfModern(document, options));
+      const layout = (back.layouts ?? [])[0];
+
+      expect(layout).toBeDefined();
+      const restored = layout!.entities.find((entity) => entity.type === "annotation");
+
+      expect(restored).toBeDefined();
+      expect(JSON.parse(JSON.stringify(strip(restored)))).toMatchObject(JSON.parse(JSON.stringify(strip(paperLeader))));
+    }
+  });
+
+  it("a inserção movida, girada e escalada no CAD de destino leva o objeto junto", () => {
+    const original = leader();
+    const text = serializeCadDocumentToDxfModern({ ...createEmptyDocument("rt"), entities: [original] }, { version: "R2018" });
+    const lines = text.split("\n");
+    const entitiesAt = lines.findIndex((line, index) => line.trim() === "ENTITIES" && lines[index - 1]?.trim() === "2");
+    const insertAt = lines.findIndex((line, index) => index > entitiesAt && line.trim() === "INSERT" && lines[index - 1]?.trim() === "0");
+    const set = (code: string, value: string): void => {
+      for (let index = insertAt + 1; index < insertAt + 80; index += 2) {
+        if (lines[index]?.trim() === code) {
+          lines[index + 1] = value;
+          return;
+        }
+      }
+
+      throw new Error(`grupo ${code} não encontrado na inserção`);
+    };
+    const read = (code: string): number => {
+      for (let index = insertAt + 1; index < insertAt + 80; index += 2) {
+        if (lines[index]?.trim() === code) return Number(lines[index + 1]);
+      }
+
+      throw new Error(`grupo ${code} não encontrado na inserção`);
+    };
+    const x = read("10");
+    set("10", String(x + 1000));
+    set("41", "2");
+    set("42", "2");
+    set("43", "2");
+    set("50", "90");
+    const moved = parseDxfDocument(lines.join("\n"));
+    const result = moved.entities.find((entity) => entity.type === "annotation");
+
+    if (result?.type !== "annotation" || result.kind !== "multileader") throw new Error("esperada chamada");
+
+    const anchor = original.roots[0]!.lines[0]![0]!;
+    const joint = original.roots[0]!.joint;
+    // A escala 2 dobra as distâncias ao ponto de âncora (ponta da primeira linha) e o tamanho da seta.
+    const newAnchor = result.roots[0]!.lines[0]![0]!;
+    const newJoint = result.roots[0]!.joint;
+
+    expect(Math.hypot(newJoint.x - newAnchor.x, newJoint.y - newAnchor.y)).toBeCloseTo(2 * Math.hypot(joint.x - anchor.x, joint.y - anchor.y), 3);
+    expect(result.arrowSize).toBeCloseTo(original.arrowSize * 2, 3);
+    // Giro de 90° anti-horário na tela (Y para baixo): (dx, dy) → (dy, −dx) · 2.
+    expect(newJoint.x - newAnchor.x).toBeCloseTo(2 * (joint.y - anchor.y), 3);
+    expect(newJoint.y - newAnchor.y).toBeCloseTo(-2 * (joint.x - anchor.x), 3);
+  });
 });
