@@ -584,6 +584,17 @@ export function CadCanvas({ cad, overlay = null, onPointerLeave }: CadCanvasProp
       }
       return;
     }
+    // Duplo clique numa tabela em grade abre o editor de células; numa chamada com texto, o texto dela.
+    if (entity?.type === "annotation" && entity.kind === "gridTable") {
+      cad.openCalloutDialog({ kind: "editTable", entityId: entity.id });
+      return;
+    }
+    if (entity?.type === "annotation" && entity.kind === "multileader") {
+      if (entity.content.kind === "text") {
+        cad.openCalloutDialog({ kind: "editLeader", entityId: entity.id });
+      }
+      return;
+    }
     // Uma definição de atributo abre a janela dela.
     if (entity?.type === "text" && entity.attribute !== undefined) {
       cad.openAttributeEditor(entity.id);

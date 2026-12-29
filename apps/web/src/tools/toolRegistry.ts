@@ -42,7 +42,10 @@ import {
   DimAngularTool,
   LevelMarkTool,
   SlopeMarkTool,
-  CoordinateTableTool
+  CoordinateTableTool,
+  MultiLeaderTool,
+  MultiLeaderEditTool,
+  GridTableTool
 } from "@cad-web/cad-tools";
 
 export function createWebToolRegistry(): ToolRegistry {
@@ -92,6 +95,10 @@ export function createWebToolRegistry(): ToolRegistry {
   registry.register(new LevelMarkTool());
   registry.register(new SlopeMarkTool());
   registry.register(new CoordinateTableTool());
+  registry.register(new MultiLeaderTool());
+  registry.register(new MultiLeaderEditTool("add"));
+  registry.register(new MultiLeaderEditTool("remove"));
+  registry.register(new GridTableTool());
 
   return registry;
 }

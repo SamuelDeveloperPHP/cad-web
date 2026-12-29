@@ -87,7 +87,11 @@ const toolLabels: Record<ActiveCadTool, string> = {
   coordTable: "Tabela de coordenadas",
   insertImage: "Inserir imagem",
   imageClip: "Recortar imagem",
-  xclip: "Recortar referência"
+  xclip: "Recortar referência",
+  mleader: "Chamada múltipla",
+  mleaderadd: "Adicionar linha de chamada",
+  mleaderremove: "Remover linha de chamada",
+  gridTable: "Tabela"
 };
 
 export function CadStatusBar({

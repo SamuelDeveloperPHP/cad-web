@@ -30,6 +30,7 @@ import { CadPlotDialog } from "./CadPlotDialog";
 import { CadSheetListDialog } from "./CadSheetListDialog";
 import { CadLayoutDialog } from "./CadLayoutDialog";
 import { CadSurveyDialogs } from "./CadSurveyDialogs";
+import { CadCalloutDialogs } from "./CadCalloutDialogs";
 import { CadLayoutTabs } from "./CadLayoutTabs";
 import { CadTemplateDialog, type TemplateDialogMode } from "./CadTemplateDialog";
 import { CadImageFilesDialog } from "./CadImageFilesDialog";
@@ -98,7 +99,7 @@ export function CadEditor() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       // Com uma janela de atributos aberta, as teclas são dela.
-      if (cad.attributeDialog !== null) {
+      if (cad.attributeDialog !== null || cad.calloutDialog !== null) {
         return;
       }
 
@@ -312,6 +313,14 @@ export function CadEditor() {
     window.confirm("Atencao: exportar mais de 50.000 entidades pode causar travamento temporario no navegador. Deseja prosseguir?")
   );
 
+  // Chamada ou tabela em grade selecionada (habilita os botões de edição do ribbon).
+  const selectedCallout = useMemo((): "multileader" | "gridTable" | null => {
+    const selected = new Set(cad.selectedEntityIds);
+    const found = cad.document.entities.find((entity) => entity.type === "annotation" && (entity.kind === "multileader" || entity.kind === "gridTable") && selected.has(entity.id));
+
+    return found !== undefined && found.type === "annotation" && (found.kind === "multileader" || found.kind === "gridTable") ? found.kind : null;
+  }, [cad.document.entities, cad.selectedEntityIds]);
+
   return (
     <section className="app-shell">
       <CadRibbon
@@ -392,6 +401,21 @@ export function CadEditor() {
         onAttachXref={() => cad.openXrefDialog("attach")}
         onManageXrefs={() => cad.openXrefDialog("manager")}
         onSurvey={(kind) => cad.openSurveyDialog(kind)}
+        onCallout={(dialog) => {
+          // Os botões de edição não conhecem o id: usam o objeto selecionado.
+          if (dialog.kind === "editTable" || dialog.kind === "editLeader") {
+            const wanted = dialog.kind === "editTable" ? "gridTable" : "multileader";
+            const target = cad.document.entities.find((entity) => entity.type === "annotation" && entity.kind === wanted && cad.selectedEntityIds.includes(entity.id));
+
+            if (target !== undefined) {
+              cad.openCalloutDialog({ kind: dialog.kind, entityId: target.id });
+            }
+            return;
+          }
+
+          cad.openCalloutDialog(dialog);
+        }}
+        selectedCallout={selectedCallout}
         onMarkBreaklines={cad.markBreaklines}
         onRefreshAnnotations={cad.refreshAnnotations}
         onExportSurveyCsv={() => {
@@ -621,6 +645,7 @@ export function CadEditor() {
       )}
 
       <CadAttributeDialogs cad={cad} />
+      <CadCalloutDialogs cad={cad} />
       <CadSurveyDialogs cad={cad} onImported={() => { zoomAfterSheet.current = true; }} />
 
       {layoutDialog && <CadLayoutDialog cad={cad} onClose={() => setLayoutDialog(false)} />}

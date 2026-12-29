@@ -2227,3 +2227,80 @@ button {
   color: inherit;
   font: inherit;
 }
+
+/* Chamadas múltiplas e tabelas em grade */
+.cad-modal-hint {
+  margin: 0;
+  color: var(--cad-text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.cad-grid-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cad-modal.cad-grid-editor-modal {
+  width: min(1040px, 96vw);
+}
+
+.cad-grid-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cad-grid-toolbar,
+.cad-grid-format,
+.cad-grid-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 10px;
+}
+
+.cad-grid-scroll {
+  max-height: 34vh;
+  overflow: auto;
+  border: 1px solid var(--cad-border);
+  border-radius: 4px;
+}
+
+.cad-grid-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+}
+
+.cad-grid-table th {
+  position: sticky;
+  top: 0;
+  background: var(--cad-surface);
+  color: var(--cad-text-muted);
+  font-weight: 500;
+  padding: 2px 6px;
+  border: 1px solid var(--cad-border);
+}
+
+.cad-grid-table tbody th {
+  position: static;
+  width: 28px;
+}
+
+.cad-grid-table td {
+  min-width: 70px;
+  padding: 3px 6px;
+  border: 1px solid var(--cad-border);
+  white-space: pre-wrap;
+  cursor: cell;
+  user-select: none;
+}
+
+.cad-grid-table td.selected {
+  background: rgba(60, 130, 246, 0.28);
+  outline: 1px solid #3c82f6;
+  outline-offset: -1px;
+}

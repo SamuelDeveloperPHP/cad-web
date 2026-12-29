@@ -20,13 +20,50 @@ export function serializeGridTableToCsv(table: Pick<GridTableEntity, "cells">): 
   return `\uFEFF${lines.join("\r\n")}\r\n`;
 }
 
-/** Separador que aparece mais vezes na primeira linha (tabulação das planilhas coladas, ";" ou ","). */
+/**
+ * Separador da planilha colada ou do arquivo: tabulação (cópia de planilhas) se aparecer em alguma linha, senão ";"
+ * (CSV em português) e, por fim, "," só quando todas as linhas têm o mesmo número de vírgulas fora das aspas (texto
+ * corrido com vírgulas não vira colunas). Olha as primeiras linhas, não só a primeira: um título sem separador no
+ * começo não esconde o das linhas seguintes.
+ */
 function detectDelimiter(text: string): string {
-  const first = text.split(/\r\n|\r|\n/)[0] ?? "";
-  const counts: ReadonlyArray<readonly [string, number]> = ["\t", ";", ","].map((delimiter) => [delimiter, first.split(delimiter).length - 1] as const);
-  const best = counts.reduce((current, candidate) => (candidate[1] > current[1] ? candidate : current));
+  const candidates = ["\t", ";", ","] as const;
+  // Para cada linha (fora das aspas), quantos separadores de cada tipo ela tem.
+  const rows: Array<Record<string, number>> = [];
+  let counts: Record<string, number> = { "\t": 0, ";": 0, ",": 0 };
+  let quoted = false;
+  let empty = true;
 
-  return best[1] > 0 ? best[0] : "\t";
+  const endRow = (): void => {
+    if (!empty) rows.push(counts);
+    counts = { "\t": 0, ";": 0, ",": 0 };
+    empty = true;
+  };
+
+  for (let index = 0; index < text.length && rows.length < 100; index += 1) {
+    const char = text[index]!;
+
+    if (char === '"') {
+      quoted = !quoted;
+      empty = false;
+    } else if (!quoted && (char === "\n" || char === "\r")) {
+      endRow();
+    } else {
+      if (!quoted && (candidates as ReadonlyArray<string>).includes(char)) counts[char] = (counts[char] ?? 0) + 1;
+      if (char.trim() !== "") empty = false;
+    }
+  }
+
+  endRow();
+
+  const total = (delimiter: string): number => rows.reduce((sum, row) => sum + (row[delimiter] ?? 0), 0);
+
+  if (total("\t") > 0) return "\t";
+  if (total(";") > 0) return ";";
+
+  const first = rows[0]?.[","] ?? 0;
+
+  return first > 0 && rows.every((row) => (row[","] ?? 0) === first) ? "," : "\t";
 }
 
 /**

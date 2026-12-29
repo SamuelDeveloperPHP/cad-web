@@ -142,4 +142,11 @@ describe("tabela em CSV", () => {
     expect(parseGridTableCsv("a,b\r\n\"x,y\",z")).toEqual([["a", "b"], ["x,y", "z"]]);
     expect(parseGridTableCsv("")).toEqual([]);
   });
+
+  it("detecta o separador em todas as linhas: um título sem separador no começo não esconde o das demais", () => {
+    expect(parseGridTableCsv("QUADRO\nTipo;Largura\nJ1;1,20")).toEqual([["QUADRO", ""], ["Tipo", "Largura"], ["J1", "1,20"]]);
+    // Vírgula só separa quando todas as linhas têm o mesmo número delas; texto corrido com vírgulas fica numa célula.
+    expect(parseGridTableCsv("Obra X, lote 3\nRevisão A")).toEqual([["Obra X, lote 3"], ["Revisão A"]]);
+    expect(parseGridTableCsv("a,b\nc,d")).toEqual([["a", "b"], ["c", "d"]]);
+  });
 });

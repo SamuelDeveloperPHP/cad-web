@@ -59,7 +59,11 @@ const toolPrompts: Record<ActiveCadTool, string> = {
   coordTable: "[Tabela] Clique o canto superior esquerdo",
   insertImage: "[Imagem] Clique o ponto de inserção (canto inferior esquerdo)",
   imageClip: "[Recortar imagem] Selecione a imagem (clique nela)",
-  xclip: "[XCLIP] Selecione a inserção ou a referência externa (clique nela)"
+  xclip: "[XCLIP] Selecione a inserção ou a referência externa (clique nela)",
+  mleader: "[Chamada] Clique a ponta da seta",
+  mleaderadd: "[Chamada] Clique a chamada que será editada",
+  mleaderremove: "[Chamada] Clique a chamada que será editada",
+  gridTable: "[Tabela] Clique o canto superior esquerdo"
 };
 
 export function CadCommandLine({ activeTool, onSubmit, onEscape, focusRequested, message, workingUnit }: CadCommandLineProps) {

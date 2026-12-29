@@ -1,6 +1,7 @@
 import {
   CreateEntityCommand,
   createGridTable,
+  gridTableOwner,
   setGridTableCell,
   type CadEntity,
   type GridTableEntity
@@ -34,7 +35,7 @@ export type GridTableSpec = Readonly<{
 export class GridTableTool implements CadTool {
   readonly id = "gridTable";
   readonly name = "Tabela";
-  readonly aliases: ReadonlyArray<string> = ["table", "tabela", "tbl"];
+  readonly aliases: ReadonlyArray<string> = ["gridtable", "tablegrid", "tbl"];
 
   private preset: GridTableSpec | null = null;
   private spec: GridTableSpec = { rows: 4, columns: 3, titleRow: true, headerRow: true };
@@ -106,7 +107,12 @@ export class GridTableTool implements CadTool {
     });
 
     this.spec.values?.forEach((line, row) => line.forEach((text, column) => {
-      if (text !== "" && row < table.rowHeights.length && column < table.columnWidths.length) table = setGridTableCell(table, row, column, { text });
+      if (text === "" || row >= table.rowHeights.length || column >= table.columnWidths.length) return;
+
+      // A linha de título é uma célula só: o texto de uma célula coberta não sobrescreve o da célula dona.
+      const owner = gridTableOwner(table, row, column);
+
+      if (owner.row === row && owner.col === column) table = setGridTableCell(table, row, column, { text });
     }));
 
     return table;

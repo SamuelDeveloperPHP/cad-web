@@ -67,10 +67,15 @@ import {
   ImagePlus,
   Images,
   Crop,
-  ArrowRightLeft
+  ArrowRightLeft,
+  MessageSquareText,
+  MessageSquarePlus,
+  MessageSquareX,
+  Table2,
+  TableProperties
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { ActiveCadTool, SurveyDialogKind } from "../../state/useCadStore";
+import type { ActiveCadTool, CalloutDialog, SurveyDialogKind } from "../../state/useCadStore";
 
 type CadRibbonProps = Readonly<{
   // Menu CAD, acesso rapido e nome do desenho, exibidos na mesma linha das abas.
@@ -95,6 +100,10 @@ type CadRibbonProps = Readonly<{
   onExportCsv(): void;
   // Topografia: abre a janela de georreferência, importar pontos ou superfície/curvas; exporta os pontos em CSV.
   onSurvey(kind: SurveyDialogKind): void;
+  // Chamadas múltiplas e tabelas em grade: abre a janela de aparência da chamada, a de nova tabela ou o editor.
+  onCallout(dialog: CalloutDialog): void;
+  // Há uma chamada ou uma tabela em grade selecionada (habilita os botões de edição).
+  selectedCallout: "multileader" | "gridTable" | null;
   onExportSurveyCsv(): void;
   georeferenced: boolean;
   onMarkBreaklines(): void;
@@ -311,6 +320,33 @@ export function CadRibbon(props: CadRibbonProps) {
             <RibbonToolButton tool={hatchTool} activeTool={props.activeTool} onToolChange={props.onToolChange} />
             <RibbonToolMenu tools={dimensionTools} fallbackLabel="Cotas" fallbackIcon={Ruler} activeTool={props.activeTool} onToolChange={props.onToolChange} />
           </RibbonGroup>
+        )}
+
+        {activeTab === "anotar" && (
+          <>
+            <RibbonGroup title="Chamadas">
+              <button className={`cad-ribbon-btn ${props.activeTool === "mleader" ? "active" : ""}`} type="button" onClick={() => props.onCallout({ kind: "leaderStyle" })} title="Chamada múltipla (MLEADER): seta, linhas e texto ou bloco; abre a aparência antes de posicionar">
+                <MessageSquareText size={20} />
+                <span>Chamada</span>
+              </button>
+              <RibbonToolButton tool={{ id: "mleaderadd", label: "+ Linha", icon: MessageSquarePlus }} activeTool={props.activeTool} onToolChange={props.onToolChange} />
+              <RibbonToolButton tool={{ id: "mleaderremove", label: "− Linha", icon: MessageSquareX }} activeTool={props.activeTool} onToolChange={props.onToolChange} />
+              <button className="cad-ribbon-btn" type="button" disabled={props.selectedCallout !== "multileader"} onClick={() => props.onCallout({ kind: "editLeader", entityId: "" })} title="Editar o texto da chamada selecionada (MLEADEREDIT)">
+                <SquarePen size={20} />
+                <span>Texto</span>
+              </button>
+            </RibbonGroup>
+            <RibbonGroup title="Tabelas">
+              <button className={`cad-ribbon-btn ${props.activeTool === "gridTable" ? "active" : ""}`} type="button" onClick={() => props.onCallout({ kind: "newTable" })} title="Tabela em grade com células mescláveis, como a TABLE do AutoCAD (TABLE)">
+                <Table2 size={20} />
+                <span>Tabela</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" disabled={props.selectedCallout !== "gridTable"} onClick={() => props.onCallout({ kind: "editTable", entityId: "" })} title="Editar as células da tabela selecionada (TABLEEDIT; duplo clique na tabela)">
+                <TableProperties size={20} />
+                <span>Editar tabela</span>
+              </button>
+            </RibbonGroup>
+          </>
         )}
 
         {activeTab === "inserir" && (
