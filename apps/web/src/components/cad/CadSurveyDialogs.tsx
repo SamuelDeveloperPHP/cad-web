@@ -7,23 +7,31 @@ import {
   georeferenceFromLatLon,
   isValidGeoReference,
   modelToUtm,
+  previewSurveyConversion,
   resolveSurveyLayer,
+  sameGeoReferenceSystem,
+  surveyPointsInSystem,
+  systemOfGeoReference,
   suggestContourInterval,
-  surveyPointsOfDocument,
   terrainLayers,
   type ContourPlan,
   type GeoReference,
-  type PointEntity
+  type GeoReferenceSystem,
+  type PointEntity,
+  type SurveyImportPlan
 } from "@cad-web/cad-core";
 import { GEODETIC_DATUMS, convertUnit, type GeodeticDatum, type Point2D } from "@cad-web/cad-geometry";
 import { SURVEY_FORMAT_PRESETS, type SurveyColumn, type SurveyDelimiter, type SurveyParseResult } from "@cad-web/cad-io";
 import { useEffect, useMemo, useState } from "react";
+import { useDatumGrids } from "../../services/datumGrids";
 import { downloadSurveyPointsCsv, readSurveyTextFile } from "../../services/surveyFiles";
 import type { CadStore } from "../../state/useCadStore";
 import { Modal } from "./CadBlockPanel";
 import { CadComputeProgress } from "./CadComputeProgress";
 import { CadAlignmentDialog } from "./CadAlignmentDialog";
 import { CadCoordinateTableDialog } from "./CadCoordinateTableDialog";
+import { DatumFields, DatumTransformNote, systemLabel } from "./CadDatumControls";
+import { CadGeoreferenceConvertDialog } from "./CadGeoreferenceConvertDialog";
 import { CadPlatformDialog } from "./CadPlatformDialog";
 import { CadSurfaceVolumeDialog } from "./CadSurfaceVolumeDialog";
 import { BreaklineLayerPicker, TerrainLayerPicker } from "./CadTerrainLayerPicker";
@@ -50,35 +58,6 @@ function parseNumber(text: string): number | null {
 
 const DEFAULT_REFERENCE: GeoReference = { datum: "SIRGAS2000", zone: 23, hemisphere: "S", originEasting: 0, originNorthing: 0 };
 
-function DatumFields({ datum, zone, hemisphere, onChange }: {
-  datum: GeodeticDatum;
-  zone: string;
-  hemisphere: "N" | "S";
-  onChange(next: Readonly<{ datum: GeodeticDatum; zone: string; hemisphere: "N" | "S" }>): void;
-}) {
-  return (
-    <div className="cad-modal-grid">
-      <label className="cad-modal-field">
-        <span>Datum</span>
-        <select className="cad-cloud-input" aria-label="Datum" value={datum} onChange={(event) => onChange({ datum: event.target.value as GeodeticDatum, zone, hemisphere })}>
-          {(Object.keys(GEODETIC_DATUMS) as GeodeticDatum[]).map((key) => <option key={key} value={key}>{GEODETIC_DATUMS[key].label}</option>)}
-        </select>
-      </label>
-      <label className="cad-modal-field">
-        <span>Fuso UTM (1–60)</span>
-        <input className="cad-cloud-input" type="number" min={1} max={60} aria-label="Fuso UTM" value={zone} onChange={(event) => onChange({ datum, zone: event.target.value, hemisphere })} />
-      </label>
-      <label className="cad-modal-field">
-        <span>Hemisfério</span>
-        <select className="cad-cloud-input" aria-label="Hemisfério" value={hemisphere} onChange={(event) => onChange({ datum, zone, hemisphere: event.target.value as "N" | "S" })}>
-          <option value="S">Sul</option>
-          <option value="N">Norte</option>
-        </select>
-      </label>
-    </div>
-  );
-}
-
 /** Georreferência: o que o ponto (0,0) do desenho representa no UTM. As entidades não se movem. */
 export function CadGeoreferenceDialog({ cad, onClose }: { cad: CadStore; onClose(): void }) {
   const current = cad.modelDocument.georeference;
@@ -88,6 +67,9 @@ export function CadGeoreferenceDialog({ cad, onClose }: { cad: CadStore; onClose
   const [hemisphere, setHemisphere] = useState<"N" | "S">(initial.hemisphere);
   const [easting, setEasting] = useState(String(initial.originEasting));
   const [northing, setNorthing] = useState(String(initial.originNorthing));
+  // Giro (graus, anti-horário) e escala da quadrícula: vêm de uma conversão de fuso e são preservados ao editar.
+  const [rotation, setRotation] = useState(initial.rotation === undefined ? "0" : String((initial.rotation * 180) / Math.PI));
+  const [scale, setScale] = useState(initial.scale === undefined ? "1" : String(initial.scale));
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +83,24 @@ export function CadGeoreferenceDialog({ cad, onClose }: { cad: CadStore; onClose
       return null;
     }
 
-    const candidate: GeoReference = { datum, zone: zoneNumber, hemisphere, originEasting, originNorthing };
+    const turnDegrees = parseNumber(rotation);
+    const factor = parseNumber(scale);
+
+    if (turnDegrees === null || factor === null) {
+      return null;
+    }
+
+    const turn = (turnDegrees * Math.PI) / 180;
+    const candidate: GeoReference = {
+      datum,
+      zone: zoneNumber,
+      hemisphere,
+      originEasting,
+      originNorthing,
+      ...(Math.abs(turn) > 1e-12 ? { rotation: turn } : {}),
+      ...(Math.abs(factor - 1) > 1e-12 ? { scale: factor } : {})
+    };
+
     return isValidGeoReference(candidate) ? candidate : null;
   };
 
@@ -127,7 +126,7 @@ export function CadGeoreferenceDialog({ cad, onClose }: { cad: CadStore; onClose
     const next = reference();
 
     if (next === null) {
-      setError("Informe fuso de 1 a 60 e a origem E e N em metros.");
+      setError("Informe fuso de 1 a 60, a origem E e N em metros, o giro entre −360° e 360° e a escala entre 0,5 e 2.");
       return;
     }
 
@@ -179,9 +178,27 @@ export function CadGeoreferenceDialog({ cad, onClose }: { cad: CadStore; onClose
           </div>
         </fieldset>
 
+        <details>
+          <summary>Giro e escala da quadrícula (avançado)</summary>
+          <div className="cad-modal-grid">
+            <label className="cad-modal-field">
+              <span>Giro (graus, anti-horário)</span>
+              <input className="cad-cloud-input" aria-label="Giro da quadrícula" inputMode="decimal" value={rotation} onChange={(event) => setRotation(event.target.value)} />
+            </label>
+            <label className="cad-modal-field">
+              <span>Escala (distância na quadrícula ÷ no desenho)</span>
+              <input className="cad-cloud-input" aria-label="Escala da quadrícula" inputMode="decimal" value={scale} onChange={(event) => setScale(event.target.value)} />
+            </label>
+          </div>
+          <div className="cad-template-hint">
+            Normalmente 0° e 1: o eixo X do desenho aponta para o Leste da quadrícula. A conversão de fuso preenche estes valores sozinha.
+          </div>
+        </details>
+
         <div className="cad-template-hint">
           O ponto (0,0) do desenho passa a ser E/N acima; E cresce para a direita e N para cima, na unidade do desenho ({cad.modelDocument.units}).
-          As entidades não são movidas. Cotas (Z) são sempre em metros. O datum só define o elipsoide da conversão (não há transformação entre datums).
+          As entidades não são movidas e as cotas (Z) são sempre em metros. Esta janela só redefine o que o ponto (0,0) representa: para
+          trocar o datum ou o fuso do desenho (SAD 69 → SIRGAS 2000, fuso 22 → 23…) com os E/N convertidos, use o botão Datum.
         </div>
         {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
       </div>
@@ -213,6 +230,15 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
   const [datum, setDatum] = useState<GeodeticDatum>("SIRGAS2000");
   const [zone, setZone] = useState("23");
   const [hemisphere, setHemisphere] = useState<"N" | "S">("S");
+  // Sistema em que o arquivo foi gravado, quando o desenho já tem georreferência (igual ao do desenho = sem conversão).
+  const existing = document.georeference;
+  const drawingSystem = existing === undefined ? null : systemOfGeoReference(existing);
+  const [sourceDatum, setSourceDatum] = useState<GeodeticDatum>(drawingSystem?.datum ?? "SIRGAS2000");
+  const [sourceZone, setSourceZone] = useState(String(drawingSystem?.zone ?? 23));
+  const [sourceHemisphere, setSourceHemisphere] = useState<"N" | "S">(drawingSystem?.hemisphere ?? "S");
+  const { grids } = useDatumGrids();
+  // Pontos fora da grade NTv2 usariam as translações: a pessoa confirma antes (o plano guardado espera a confirmação).
+  const [pendingPlan, setPendingPlan] = useState<SurveyImportPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Camada de destino: vazio = PONTOS_TOPO; com pontos no desenho, o nome do arquivo sugere uma camada nova.
   const [layerName, setLayerName] = useState("");
@@ -281,9 +307,43 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
     }
   };
 
+  const sourceSystem = useMemo<GeoReferenceSystem | null>(() => {
+    const candidate: GeoReference = { datum: sourceDatum, zone: Math.round(Number(sourceZone)), hemisphere: sourceHemisphere, originEasting: 0, originNorthing: 0 };
+
+    return isValidGeoReference(candidate) ? { datum: candidate.datum, zone: candidate.zone, hemisphere: candidate.hemisphere } : null;
+  }, [sourceDatum, sourceHemisphere, sourceZone]);
+  // Qualquer mudança nas escolhas invalida o plano que esperava confirmação.
+  useEffect(() => {
+    setPendingPlan(null);
+  }, [text, sourceDatum, sourceZone, sourceHemisphere, layerName, label, marker, labelHeight, preset, delimiter, decimal]);
+
+  const converting = drawingSystem !== null && sourceSystem !== null && !sameGeoReferenceSystem(sourceSystem, drawingSystem);
+  // Prévia (kernel): só uma amostra dos pontos, para dizer o deslocamento e se algum cai fora da grade.
+  const preview = useMemo(
+    () => (converting && parsed !== null && parsed.points.length > 0 ? previewSurveyConversion(parsed.points, sourceSystem, drawingSystem, grids) : null),
+    [converting, drawingSystem, grids, parsed, sourceSystem]
+  );
+
+  const finish = (plan: SurveyImportPlan): void => {
+    cad.executeCommand(new ImportSurveyPointsCommand(plan));
+    // O enquadramento espera o documento novo chegar (o editor reage à mudança do desenho).
+    onImported();
+    onClose();
+  };
+
   const submit = async (): Promise<void> => {
+    if (pendingPlan !== null) {
+      finish(pendingPlan);
+      return;
+    }
+
     if (parsed === null || parsed.points.length === 0) {
       setError("Escolha um arquivo (ou cole o texto) com pelo menos um ponto válido.");
+      return;
+    }
+
+    if (drawingSystem !== null && sourceSystem === null) {
+      setError("Fuso UTM do arquivo de 1 a 60.");
       return;
     }
 
@@ -312,6 +372,7 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
           idPrefix: `pt_${crypto.randomUUID().slice(0, 8)}_`,
           layerName,
           georeference: fallback,
+          ...(converting ? { source: sourceSystem, grids } : {}),
           label,
           marker,
           ...(height !== null && height > 0 ? { labelHeight: convertUnit(height, "m", document.units) } : {})
@@ -323,10 +384,13 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
         return;
       }
 
-      cad.executeCommand(new ImportSurveyPointsCommand(plan));
-      // O enquadramento espera o documento novo chegar (o editor reage à mudança do desenho).
-      onImported();
-      onClose();
+      if (plan.conversion !== undefined && plan.conversion.gridMisses > 0) {
+        setPendingPlan(plan);
+        setError(`${plan.conversion.gridMisses} de ${plan.conversion.points} pontos estão fora da grade NTv2 e foram convertidos pelas três translações (precisão de cerca de 5 m). Clique em Importar de novo para aceitar.`);
+        return;
+      }
+
+      finish(plan);
     } catch (importError) {
       setError(importError instanceof Error ? importError.message : "Não foi possível importar os pontos.");
     }
@@ -344,7 +408,7 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
         <>
           <button type="button" className="cad-cloud-btn" onClick={onClose}>Cancelar</button>
           <button type="submit" className="cad-cloud-btn primary" disabled={parsed === null || parsed.points.length === 0 || targetLayer?.locked === true || importJob.busy || parseJob.busy}>
-            {importJob.busy ? "Importando…" : parsed === null ? "Importar" : `Importar ${parsed.points.length} pontos`}
+            {importJob.busy ? "Importando…" : pendingPlan !== null ? "Importar mesmo assim" : parsed === null ? "Importar" : `Importar ${parsed.points.length} pontos`}
           </button>
         </>
       )}
@@ -429,10 +493,16 @@ export function CadSurveyImportDialog({ cad, onClose, onImported }: { cad: CadSt
           </div>
         )}
 
-        {georeferenced ? (
-          <div className="cad-template-hint">
-            O desenho já está georreferenciado ({document.georeference!.datum}, fuso {document.georeference!.zone}{document.georeference!.hemisphere}): os pontos entram nas posições E/N reais.
-          </div>
+        {georeferenced && drawingSystem !== null ? (
+          <fieldset className="cad-template-options" data-testid="survey-source-system">
+            <legend>Sistema das coordenadas do arquivo (o desenho está em {systemLabel(drawingSystem)})</legend>
+            <DatumFields datum={sourceDatum} zone={sourceZone} hemisphere={sourceHemisphere} onChange={(next) => { setSourceDatum(next.datum); setSourceZone(next.zone); setSourceHemisphere(next.hemisphere); }} />
+            {converting && sourceSystem !== null ? (
+              <DatumTransformNote from={sourceSystem} to={drawingSystem} preview={preview} />
+            ) : (
+              <span className="cad-template-hint">Igual ao do desenho: os pontos entram nas posições E/N reais, sem conversão. Se o arquivo vem de outro datum ou fuso, escolha-o acima e os pontos serão convertidos.</span>
+            )}
+          </fieldset>
         ) : (
           <fieldset className="cad-template-options">
             <legend>Datum e fuso dos dados (o desenho ainda não tem georreferência)</legend>
@@ -773,10 +843,25 @@ export function CadSurveyExportDialog({ cad, onClose }: { cad: CadStore; onClose
   const [layerIds, setLayerIds] = useState<string[] | undefined>(undefined);
   const [scope, setScope] = useState<"layers" | "selected">(selectedPoints.length > 0 ? "selected" : "layers");
   const [error, setError] = useState<string | null>(null);
-  const points = useMemo(
-    () => (scope === "selected" ? surveyPointsOfDocument(document, selectedPoints) : surveyPointsOfDocument(document, undefined, layerIds)),
-    [document, layerIds, scope, selectedPoints]
+  // Sistema das coordenadas do CSV: por padrão o do desenho; outro datum ou fuso converte ponto a ponto no kernel.
+  const drawingSystem = document.georeference === undefined ? null : systemOfGeoReference(document.georeference);
+  const [datum, setDatum] = useState<GeodeticDatum>(drawingSystem?.datum ?? "SIRGAS2000");
+  const [zone, setZone] = useState(String(drawingSystem?.zone ?? 23));
+  const [hemisphere, setHemisphere] = useState<"N" | "S">(drawingSystem?.hemisphere ?? "S");
+  const { grids } = useDatumGrids();
+  const target = useMemo<GeoReferenceSystem | null>(() => {
+    const candidate: GeoReference = { datum, zone: Math.round(Number(zone)), hemisphere, originEasting: 0, originNorthing: 0 };
+
+    return isValidGeoReference(candidate) ? { datum: candidate.datum, zone: candidate.zone, hemisphere: candidate.hemisphere } : null;
+  }, [datum, hemisphere, zone]);
+  const converting = drawingSystem !== null && target !== null && !sameGeoReferenceSystem(target, drawingSystem);
+  const exported = useMemo(
+    () => (scope === "selected"
+      ? surveyPointsInSystem(document, selectedPoints, undefined, converting ? target : undefined, grids)
+      : surveyPointsInSystem(document, undefined, layerIds, converting ? target : undefined, grids)),
+    [converting, document, grids, layerIds, scope, selectedPoints, target]
   );
+  const points = exported.points;
   const name = layerIds !== undefined && layerIds.length === 1 ? document.layers.find((layer) => layer.id === layerIds[0])?.name : undefined;
 
   const submit = () => {
@@ -787,6 +872,11 @@ export function CadSurveyExportDialog({ cad, onClose }: { cad: CadStore; onClose
 
     if (document.georeference === undefined) {
       setError("O desenho não tem georreferência: defina-a (Topografia → Georref.) para exportar E/N reais.");
+      return;
+    }
+
+    if (target === null) {
+      setError("Fuso UTM de 1 a 60.");
       return;
     }
 
@@ -816,6 +906,22 @@ export function CadSurveyExportDialog({ cad, onClose }: { cad: CadStore; onClose
           </select>
         </label>
         {scope === "layers" && <TerrainLayerPicker document={document} value={layerIds} onChange={setLayerIds} legend="Camadas dos pontos" hint="Nenhuma marcada: saem os pontos de todas as camadas." />}
+        {drawingSystem !== null && (
+          <fieldset className="cad-template-options" data-testid="export-target-system">
+            <legend>Sistema das coordenadas do CSV (o desenho está em {systemLabel(drawingSystem)})</legend>
+            <DatumFields datum={datum} zone={zone} hemisphere={hemisphere} onChange={(next) => { setDatum(next.datum); setZone(next.zone); setHemisphere(next.hemisphere); setError(null); }} />
+            {converting && target !== null ? (
+              <>
+                <DatumTransformNote from={drawingSystem} to={target} preview={exported.report} />
+                {exported.report !== null && exported.report.gridMisses > 0 && (
+                  <div className="cad-cloud-error" role="alert">{exported.report.gridMisses} de {exported.report.points} pontos estão fora da grade NTv2 e saem convertidos pelas três translações (precisão de cerca de 5 m).</div>
+                )}
+              </>
+            ) : (
+              <span className="cad-template-hint">Igual ao do desenho: os pontos saem como estão. Escolha outro datum ou fuso para exportar já convertido.</span>
+            )}
+          </fieldset>
+        )}
         {error !== null && <div className="cad-cloud-error" role="alert">{error}</div>}
       </div>
     </Modal>
@@ -833,6 +939,8 @@ export function CadSurveyDialogs({ cad, onImported }: { cad: CadStore; onImporte
   switch (cad.surveyDialog) {
     case "georeference":
       return <CadGeoreferenceDialog cad={cad} onClose={close} />;
+    case "convertGeoreference":
+      return <CadGeoreferenceConvertDialog cad={cad} onClose={close} />;
     case "import":
       return <CadSurveyImportDialog cad={cad} onClose={close} onImported={onImported} />;
     case "surface":

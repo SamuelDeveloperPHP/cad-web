@@ -1,0 +1,57 @@
+# MVP 6.1.1 — Datums da topografia (versão completa)
+
+Fecha a limitação do 6.1: o desenho guardava um "datum" só como rótulo (que escolhia o elipsoide) e **não havia transformação entre datums nem entre fusos**. Agora o desenho, a importação e a exportação trabalham com **SIRGAS 2000, WGS 84, SAD 69, SAD 69 (realização 1996) e Córrego Alegre 1970-72**, em qualquer fuso UTM, e a pessoa pode carregar a **grade NTv2 (.gsb)** do IBGE para a transformação de maior exatidão.
+
+Três usos, os três com desfazer e sem mexer na geometria desenhada:
+
+1. **Importar pontos** de um arquivo em outro datum e/ou fuso (o programa converte ponto a ponto para o sistema do desenho).
+2. **Converter o desenho** para outro datum e/ou fuso: as entidades ficam onde estão e a georreferência é recalculada (origem E/N e, na troca de fuso, giro e escala da quadrícula).
+3. **Exportar pontos em CSV** (e o DXF em "UTM reais") em outro datum/fuso.
+
+## Modelo (`cad-geometry` e `cad-core`)
+
+- `GeodeticDatum = "SIRGAS2000" | "WGS84" | "SAD69" | "SAD69_96" | "CORREGO_ALEGRE"` (`GEODETIC_DATUMS`: rótulo, elipsoide e código EPSG 4674, 4326, 4618, 5527, 4225). A `GeoReference` do desenho continua com os mesmos campos obrigatórios e ganhou dois **opcionais**:
+  - `rotation` (rad, anti-horário na tela): giro do eixo X do desenho até o Leste da quadrícula; ausente = 0.
+  - `scale`: distância na quadrícula ÷ distância no desenho; ausente = 1.
+  Sem esses campos nada muda (desenhos antigos abrem iguais; sem migração, sem mudar o esquema). A conversão passa a ser `(E, N) = O + s·R(ρ)·(x·k, −y·k)` (`k` = unidade → metros; o Y do desenho cresce para baixo) e `utmToModel` é a inversa. Validação: `rotation` finito e |ρ| ≤ 2π; `scale` finito em (0,5; 2).
+- **Datum → datum** (`cad-geometry/src/datum.ts`): translações geocêntricas de três parâmetros para SIRGAS 2000 (SAD 69 e SAD 69/96: −67,35 · 3,88 · −38,22 m com o elipsoide aust_SA; Córrego Alegre: −206,05 · 168,28 · −3,82 m com o internacional) e **SIRGAS 2000 ≡ WGS 84** (identidade). `transformGeodetic`, `transformUtm` (inclui o fuso e o hemisfério de destino), `utmSimilarityAt` (deslocamento, giro, escala e cisalhamento locais, por diferenças centrais de ±100 m) e `describeDatumTransform`. A precisão das três translações é declarada na tela (`TRANSLATION_ACCURACY_METERS = 5`).
+- **Grade NTv2** (`cad-geometry/src/ntv2.ts`): `parseNtv2` lê os arquivos `.gsb` (little e big endian, detectado pelo cabeçalho; várias subgrades com hierarquia pai/filho; a mais fina que cobre o ponto vale), interpolação bilinear e a **inversa por iteração** (como o PROJ). Com grade carregada, ela vale no lugar das translações **onde cobrir**; fora da cobertura valem as translações e o ponto é contado como `gridMiss`.
+- **Importar** (`survey.ts`): `SurveyImportOptions.source` (sistema do arquivo) e `grids`; `convertSurveyPoints(points, from, to, grids)` converte ponto a ponto e devolve um relatório (`method` identidade/translações/grade, pontos fora da grade, maior deslocamento de datum); `planSurveyImport` converte quando o desenho já tem georreferência e o sistema do arquivo difere; `previewSurveyConversion` faz uma prévia barata (amostra de até ~260 pontos) para a janela.
+- **Exportar** (`surveyPointsInSystem(document, ids, camadas, destino, grades)`): os pontos do desenho como E/N/Z em outro sistema. `modelToLatLon` aceita um datum de destino. **DXF em "UTM reais"** (`translateDocumentToUtm`): com giro ou escala, **todas as entidades são giradas e crescem** para que as coordenadas do arquivo sejam as UTM (`transformEntityByMatrix`; blocos, textos e hachuras acompanham; as janelas dos layouts têm o centro deslocado, a vista girada ao contrário e a escala compensada, para a folha não mudar). **As cotas saem desenhadas** (linhas, setas e texto, a mesma geometria da tela) porque girar ou crescer não cabe numa cota (a medida horizontal/vertical e o valor mudam); sem giro nem escala o caminho antigo, com cota nativa, continua.
+- **Converter o desenho** (`georeferenceConversion.ts`): `planGeoReferenceConversion(document, destino, { grids })` e `createGeoReferenceConversionCommand`. O ponto de referência é o **centro da área desenhada**; a semelhança vem de `utmSimilarityAt` e a nova georreferência é `O' = T(Pc) + sT·R(θT)·(O − Pc)`, `ρ' = ρ + θT`, `s' = s·sT`. Há dois candidatos — **só a origem** (`kind: "translation"`) e **origem + giro + escala** (`"similarity"`) —, e vale o primeiro se errar no máximo 1 cm. O erro é **medido** contra a conversão exata (`transformUtm`) em 9 pontos (cantos, meios das bordas e centro) de uma área que é a desenhada ou **um quadrado de 2 km de lado, o que for maior** (sem esse piso, um desenho de um ponto só "provaria" que o giro de uma troca de fuso não importa, e o que fosse desenhado depois sairia ≈ 2° fora da quadrícula). O plano traz `kind`, `method`, `gridMiss`, `rotationChange`, `scaleChange`, `maxDeviation`, `translationOnlyDeviation`, `extent`, `checkedRadius` e avisos em português. O comando é um `SetGeoreferenceCommand` (mais um `RefreshAnnotationsCommand` para as **tabelas de coordenadas**, que são relidas) num `CompositeCommand`: **um desfazer**.
+- Sem Worker: converter 60 mil pontos leva ≈ 130 ms e o plano de um desenho de 70 mil linhas ≈ 25 ms (medido no ambiente de desenvolvimento).
+
+## Arquivos (`cad-io`) e API
+
+- JSON, SVG e o canal ao vivo já levavam a `GeoReference` inteira: os novos data, `rotation` e `scale` passam pela validação (`isValidGeoReference`) e fazem ida e volta exata; valores impossíveis são recusados.
+- `apps/api`: **sem mudança** (o documento é JSON opaco; nada de `@cad-web/*`).
+
+## App (`apps/web`)
+
+- **Datum** (botão na aba Topografia → Georreferência; comandos `CONVERTERDATUM`, `DATUM`, `CONVERTERFUSO`, `MUDARDATUM`): `CadGeoreferenceConvertDialog.tsx` — escolhe datum, fuso e hemisfério de destino e mostra, vindo do kernel, o método (translações ou grade), a nova origem, o giro e a escala somados, a diferença máxima para a conversão ponto a ponto e os avisos. Um Ctrl+Z desfaz.
+- **Georreferência** (`CadGeoreferenceDialog`): lista os cinco data; campos avançados de **giro e escala** (preservados ao editar); o texto explica que ali só se redefine o que o ponto (0,0) representa.
+- **Importar pontos**: com o desenho já georreferenciado aparece **"Sistema das coordenadas do arquivo"** (datum, fuso, hemisfério; padrão = o do desenho) com a prévia do deslocamento; pontos fora da grade NTv2 pedem confirmação ("Importar mesmo assim"). Sem georreferência, o sistema escolhido vira o do desenho.
+- **Exportar pontos em CSV**: "Sistema das coordenadas do CSV" (padrão = o do desenho).
+- **Grades NTv2** (`services/datumGrids.ts`, `CadDatumControls.tsx`): por datum (SAD 69, SAD 69/96, Córrego Alegre), "Carregar" um `.gsb` (até 256 MB; recusado com mensagem se não for NTv2); o arquivo fica no IndexedDB do navegador (`cad-web-datum-grids`), com nome, tamanho, subgrades e **cobertura em graus** à vista, e "Remover grade". SIRGAS 2000 e WGS 84 não usam grade. Vale para converter, importar e exportar.
+- **Barra de status**: item **UTM** com o datum e o fuso do E/N mostrado.
+
+## Testes
+
+- `cad-geometry` (`datum.test.ts`, 22 testes) sobre `test-vectors/datums-proj.json` e `ntv2-proj.json`, **gerados com o PROJ** (pyproj 3.8.0 / PROJ 9.8.1): 85 casos geodésicos (datum → SIRGAS e volta, erro < 1e-10°), 255 casos de projeção UTM (cada elipsoide e fuso, erro < 0,1 mm), 408 casos UTM → UTM com troca de datum e/ou fuso (erro < 1 mm) e 3 grades NTv2 sintéticas (little endian, big endian e pai/filho) com resultados diretos e inversos do `hgridshift` (erro < 2e-10°). Receita: os pipelines `+proj=pipeline` com `cart` no elipsoide de origem, `helmert` só com translações e `cart` inverso no GRS80, descartando a altura (`push v_3`/`pop v_3`), e `utm` com `+ellps`, `+zone` e `+south`; as grades foram escritas em Python (`struct`) e lidas de volta pelo PROJ com `hgridshift`. Os scripts de geração ficam fora do repositório; o resultado (os JSON) é o que está versionado.
+- `cad-core` (`georeferenceConversion.test.ts`, 23 testes): giro e escala, ida e volta em m/mm/cm, validação, SAD 69 → SIRGAS 2000 contra o PROJ, divisa dos fusos 22/23 (giro = diferença de convergência), desenho de um ponto só, trocas seguidas, desenho de 40 km, tabelas relidas num único desfazer, aviso de grade, importar e exportar noutro sistema, prévia, e a **exportação DXF em UTM com giro 90° e escala 2 para cada tipo de entidade** (linha, polilinha, retângulo, círculo, arco, elipse, spline, ponto, hachura, imagem, texto, bloco, cota e janela de layout).
+- `cad-io` (`survey.test.ts`): ida e volta e recusa dos novos campos em JSON e SVG.
+- `apps/web` (`datumGrids.test.ts`, 4 testes): grade guardada, relida do armazenamento, trocada e removida; recusa de datum sem grade, de arquivo que não é NTv2 e de arquivo grande demais.
+- E2E (`e2e/datums.spec.ts`, Chromium): importar em SAD 69 e converter para SIRGAS 2000 (valor do PROJ), desfazer, **converter com a grade NTv2 carregada (valor do PROJ com a grade) e a grade continuar depois de recarregar a página**, arquivo em SAD 69 importado num desenho SIRGAS 2000 caindo no mesmo lugar (< 2 mm) e CSV exportado de volta em SAD 69, e troca do fuso 22 → 23 gravando o giro (≈ 2,05°) e a escala num desenho de um ponto só.
+
+## Limites conhecidos
+
+- **Precisão das três translações: cerca de 5 m.** Para trabalho que exige mais (cadastro, divisas), carregue a grade NTv2 do IBGE do datum de origem; a tela diz qual método vale.
+- **As grades reais do IBGE não foram baixadas nem conferidas aqui** (o ambiente de desenvolvimento não alcança o servidor). O leitor foi conferido contra o PROJ com grades sintéticas (little/big endian, subgrades com hierarquia, pontos na borda e fora); a conferência com a grade real e com pontos de controle fica para a equipe.
+- **Altura elipsoidal ignorada** (h = 0 em todo cálculo, como no PROJ com `push v_3`): o erro é de cerca de 1 cm por quilômetro de altitude. A cota Z segue em metros, sem datum vertical (não há conversão altimétrica nem geoide).
+- **Só os cinco data acima.** SIRGAS 2000 e WGS 84 são tratados como idênticos (a diferença real é de centímetros e varia com a época). Não há SIRGAS 1995, Córrego Alegre 1961, Astro Chuá, NAD, WGS 72 etc. A conversão de uma "realização" para outra do mesmo datum não existe.
+- **Converter o desenho é uma semelhança, não uma conversão ponto a ponto**: exata no centro e com erro que cresce com a distância (≤ 1 cm até 1 km ou a área desenhada; a janela mostra o `maxDeviation`). Para levantamentos, importe os pontos já convertendo do sistema do arquivo. Dados derivados (alinhamentos, plataformas, superfícies) ficam na geometria do desenho e continuam coerentes entre si.
+- Hemisfério: cada sistema usa o falso norte de 10 000 000 m no hemisfério sul; trocar o hemisfério pelo mesmo ponto físico é suportado (muda o N).
+- DXF em UTM reais com giro ou escala: todas as entidades giram junto e **as cotas viram desenho** (não ficam como cota nativa); o resumo da exportação não avisa isso. Alinhamentos e plataformas não vão para o DXF.
+- Cálculo no fio principal (sem Worker): sem problema nos volumes medidos, mas não testado com milhões de pontos.
+- A grade carregada vale só neste navegador (IndexedDB) e não acompanha o desenho para a nuvem nem para outras pessoas; cada pessoa carrega a sua.
+- Testado no Chromium (headless); outros navegadores não.

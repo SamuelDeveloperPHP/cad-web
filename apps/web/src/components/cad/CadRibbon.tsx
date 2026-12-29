@@ -64,7 +64,8 @@ import {
   Triangle,
   ImagePlus,
   Images,
-  Crop
+  Crop,
+  ArrowRightLeft
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { ActiveCadTool, SurveyDialogKind } from "../../state/useCadStore";
@@ -351,6 +352,10 @@ export function CadRibbon(props: CadRibbonProps) {
               <button className={`cad-ribbon-btn ${props.georeferenced ? "active" : ""}`} type="button" onClick={() => props.onSurvey("georeference")} title="Georreferência UTM (GEOREF): o que o ponto 0,0 representa em E/N">
                 <Globe size={20} />
                 <span>Georref.</span>
+              </button>
+              <button className="cad-ribbon-btn" type="button" onClick={() => props.onSurvey("convertGeoreference")} title="Converter o desenho para outro datum ou fuso UTM (CONVERTERDATUM): SAD 69, SIRGAS 2000, WGS 84, Córrego Alegre">
+                <ArrowRightLeft size={20} />
+                <span>Datum</span>
               </button>
             </RibbonGroup>
             <RibbonGroup title="Pontos">

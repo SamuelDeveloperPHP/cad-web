@@ -1,4 +1,4 @@
-import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, listImageUsage, modelToUtm, surveyPointsOfDocument, terrainLayers, type CadDocument } from "@cad-web/cad-core";
+import { CreateLayerCommand, ToggleLayerLockCommand, ToggleLayerVisibilityCommand, documentBoundingBox, listImageUsage, modelToUtm, surveyPointsOfDocument, systemOfGeoReference, terrainLayers, type CadDocument } from "@cad-web/cad-core";
 import type { DxfUnitlessUnit } from "@cad-web/cad-io";
 import { ChangeDisplayUnitCommand } from "@cad-web/cad-tools";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import { CadCollabBar } from "./CadCollabBar";
 import { CadCollabOverlay } from "./CadCollabOverlay";
 import { CadRightPanel } from "./CadRightPanel";
 import { useCollaboration } from "./useCollaboration";
+import { systemLabel } from "./CadDatumControls";
 import { CadStatusBar } from "./CadStatusBar";
 import { CadTopMenu } from "./CadTopMenu";
 import { CadCloudPanel } from "./CadCloudPanel";
@@ -489,6 +490,7 @@ export function CadEditor() {
         displayUnit={cad.document.displayUnit || cad.document.units}
         documentUnits={cad.document.units}
         utm={modelToUtm(cad.modelDocument, cad.mouseWorld)}
+        utmSystem={cad.modelDocument.georeference === undefined ? null : systemLabel(systemOfGeoReference(cad.modelDocument.georeference))}
         onSnapSettingsChange={cad.setSnapSettings}
         onToggleCursorGuides={cad.toggleCursorGuides}
         onToggleAxisLines={cad.toggleAxisLines}
