@@ -26,6 +26,18 @@ test.describe("ambiente implantado", () => {
     }
   });
 
+  test("páginas, arquivos e API saem com os cabeçalhos de segurança, sem repetir", async ({ page, request }) => {
+    await page.goto(`${TARGET}/app/`);
+    const script = await page.locator("script[type=module]").first().getAttribute("src");
+    for (const path of ["/", "/entrar", "/nao-existe", "/app/", script!, "/api/v1/me"]) {
+      const headers = (await request.get(`${TARGET}${path}`)).headersArray();
+      const values = (name: string) => headers.filter((header) => header.name.toLowerCase() === name).map((header) => header.value);
+      expect(values("x-content-type-options"), path).toEqual(["nosniff"]);
+      expect(values("x-frame-options"), path).toEqual(["SAMEORIGIN"]);
+      expect(values("referrer-policy"), path).toHaveLength(1);
+    }
+  });
+
   test("com HTTPS, o HTTP só redireciona e o leitor de DWG tem o tipo certo", async ({ page, request }) => {
     test.skip(!TARGET!.startsWith("https://"), "ambiente sem HTTPS");
     await page.goto(`${TARGET}/app/`);

@@ -64,6 +64,10 @@ O mesmo comando **atualiza** depois. Ele só cria o que é do CAD (`/opt/cad-web
 se o domínio não apontar para o servidor ou já for de outro site. Segredos e SMTP ficam em
 `/opt/cad-web/deploy/vps/.env`. O cadastro de empresa é aberto a quem conhecer o endereço.
 
+As páginas do site e do editor saem com `X-Content-Type-Options`, `X-Frame-Options` e `Referrer-Policy`
+(`apps/web/nginx-security-headers.conf`, no contêiner web; a API envia os seus). O HSTS (1 ano, sem subdomínios) só
+sai quando o HTTPS é o do Nginx do servidor, como na VPS. Não há `Content-Security-Policy` nas páginas.
+
 O endereço usado no site (canônico, sitemap, redes sociais) vem de `PUBLIC_URL`, não do código.
 
 ## Conferência automática
