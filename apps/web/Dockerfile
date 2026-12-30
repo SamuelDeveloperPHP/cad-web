@@ -26,6 +26,7 @@ RUN npm run build -w @cad-web/web
 FROM nginx:1.27-alpine AS runner
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY apps/web/nginx-locations.conf /etc/nginx/cadweb/locations.conf
+COPY apps/web/nginx-security-headers.conf /etc/nginx/cadweb/security-headers.conf
 # Site institucional estatico (landing, login, termos, privacidade, robots, sitemap) na raiz.
 COPY --from=builder /app/apps/web/site /usr/share/nginx/html
 # Editor (SPA) compilado com base /app/, servido sob /app.
